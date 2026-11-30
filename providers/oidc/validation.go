@@ -374,7 +374,10 @@ func defaultDialContext(dialer *net.Dialer) dialContextFunc { return dialer.Dial
 //     (outbound.CheckRedirect)
 //   - TLS Verification: enforced (never InsecureSkipVerify)
 //
-// It is the outbound package's transport with this package's timeouts.
+// It is the outbound package's transport with this package's timeouts, so
+// its Transport is not an *http.Transport. It refuses plain http and, besides
+// loopback, private and link-local addresses, shared address space
+// (100.64.0.0/10), 6to4, benchmarking and the other special-purpose ranges.
 //
 // Example:
 //
@@ -475,6 +478,10 @@ func hostScopedPrivateIPDialContext(dialer *net.Dialer, allowedHosts []string, p
 	return egress.DialContext(dialer, egress.Policy{PrivateHosts: allowedHosts, ProxyFor: proxyFor, CheckListed: checkListed})
 }
 
+// NewHostScopedPrivateIPHTTPClient is built on the outbound package's
+// transport, so its Transport is not an *http.Transport; plain http is sent
+// to the listed hosts only.
+//
 // NewHostScopedPrivateIPHTTPClient creates an HTTP client that lets the listed
 // hostnames resolve to RFC 1918 and RFC 4193 addresses, never to loopback,
 // link-local or unspecified addresses. All other hosts go through

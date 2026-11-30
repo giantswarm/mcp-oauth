@@ -242,7 +242,7 @@ Transport: &http.Transport{
 Every guarded client (CIMD metadata, the `providers/oidc` SSRF-safe and host-scoped clients, and the public `outbound` transport) refuses the same addresses: every address that is not globally reachable, as `code.dny.dev/ssrf` classifies it. An IPv4 address in IPv6 form (`::ffff:10.0.0.1`) is checked as IPv4.
 
 - **IPv4**: loopback `127.0.0.0/8`, RFC 1918 (`10/8`, `172.16/12`, `192.168/16`), link-local `169.254.0.0/16` with the cloud metadata address, `0.0.0.0/8`, shared address space `100.64.0.0/10`, the documentation, benchmarking, multicast and reserved ranges, and broadcast.
-- **IPv6**: everything outside the global unicast range `2000::/3` (`::`, `::1`, `fc00::/7`, `fe80::/10`, multicast, IPv4-mapped forms) and the special-purpose ranges inside it (NAT64 `64:ff9b::/96`, 6to4 `2002::/16`, documentation `2001:db8::/32`, ...).
+- **IPv6**: everything outside the global unicast range `2000::/3` (`::`, `::1`, `fc00::/7`, `fe80::/10`, multicast, IPv4-mapped forms) and the special-purpose ranges inside it (6to4 `2002::/16`, documentation `2001:db8::/32`, ...). An address behind the NAT64 prefix `64:ff9b::/96` is checked as the IPv4 address it carries, so an IPv6-only cluster with DNS64 reaches public IPv4 destinations and `64:ff9b::a9fe:a9fe` stays refused.
 
 A host on a private-host list (`AllowPrivateIPJWKSHosts`, `AllowPrivateIPClientMetadataHosts`, `outbound.Options.PrivateHosts`) additionally reaches RFC 1918 and RFC 4193 addresses, never loopback, link-local or unspecified.
 
@@ -263,7 +263,7 @@ The guarded dialers (CIMD metadata, the `providers/oidc` SSRF-safe and host-scop
 
 #### Redirects
 
-net/http copies the first request's headers onto every redirect and drops only `Authorization`, `Cookie` and `WWW-Authenticate`, and only when the host leaves the original domain: a custom header such as `X-API-Key` follows every redirect. The SSRF-safe clients of `providers/oidc` and `outbound.NewClient` use `outbound.CheckRedirect` instead: once the chain leaves the first request's origin (scheme, host and port) it keeps only `Accept`, `Accept-Encoding`, `Accept-Language`, `Cache-Control`, `Content-Type`, `Mcp-Protocol-Version`, `Referer` and `User-Agent`, and it refuses a 307 or 308 that would resend a request body to another origin. A redirect target is dialed through the same guard as the first request. The host-scoped clients refuse every redirect to another host or port.
+net/http copies the first request's headers onto every redirect and drops only `Authorization`, `Cookie` and `WWW-Authenticate`, and only when the host leaves the original domain: a custom header such as `X-API-Key` follows every redirect. The SSRF-safe clients of `providers/oidc` and `outbound.NewClient` use `outbound.CheckRedirect` instead: once the chain leaves the first request's origin (scheme, host and port) it keeps only `Accept`, `Accept-Encoding`, `Accept-Language`, `Cache-Control`, `Content-Type`, `Mcp-Protocol-Version` and `User-Agent` (no `Referer`, whose query may carry a credential), and it refuses a 307 or 308 that would resend a request body to another origin. A redirect target is dialed through the same guard as the first request. The host-scoped clients refuse every redirect to another host or port.
 
 #### TLS-intercepting proxies
 

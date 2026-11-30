@@ -25,7 +25,9 @@ its context.
 - **Internal addresses**, after name resolution and at connect time, so DNS
   rebinding cannot pass: loopback, RFC 1918 and RFC 4193, link-local with the
   cloud metadata address, unspecified, shared address space and every other
-  address that is not globally reachable, IPv4-mapped IPv6 forms included. The
+  address that is not globally reachable, IPv4-mapped IPv6 forms included
+  (an address behind the NAT64 prefix is checked as the IPv4 address it
+  carries). The
   transport connects to exactly the addresses it checked. The full list is in
   [SECURITY_ARCHITECTURE.md](../SECURITY_ARCHITECTURE.md#blocked-ip-ranges).
 - **Plain http** to a host that is not a listed private destination.
@@ -33,9 +35,10 @@ its context.
   `outbound.CheckRedirect` on your own `http.Client`: net/http keeps custom
   headers such as `X-API-Key` on every redirect. Once the chain leaves the
   first origin (scheme, host and port), only `Accept`, `Accept-Encoding`,
-  `Accept-Language`, `Cache-Control`, `Content-Type`, `Mcp-Protocol-Version`,
-  `Referer` and `User-Agent` are kept, and a 307 or 308 that would resend the
-  request body is refused. A same-origin redirect keeps every header. A
+  `Accept-Language`, `Cache-Control`, `Content-Type`, `Mcp-Protocol-Version`
+  and `User-Agent` are kept (no `Referer`, whose query may carry a
+  credential), and a 307 or 308 that would resend the request body is
+  refused. A same-origin redirect keeps every header. A
   redirect to an internal address is refused like a direct call.
 
 ## Exceptions

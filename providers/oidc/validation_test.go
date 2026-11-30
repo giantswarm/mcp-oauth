@@ -986,3 +986,20 @@ func httpTransport(t *testing.T, rt http.RoundTripper) *http.Transport {
 		return nil
 	}
 }
+
+// TestSSRFSafeHTTPClientDropsCredentialsAcrossOrigins pins that the client
+// the JWKS and token exchange clients use by default follows a redirect to
+// another origin without the caller's credential headers.
+func TestSSRFSafeHTTPClientDropsCredentialsAcrossOrigins(t *testing.T) {
+	client := NewSSRFSafeHTTPClient(0, nil)
+	first, err := http.NewRequest(http.MethodGet, "https://issuer.example.com/keys", nil)
+	require.NoError(t, err)
+	next, err := http.NewRequest(http.MethodGet, "https://elsewhere.example.net/keys", nil)
+	require.NoError(t, err)
+	next.Header.Set("Authorization", "Bearer secret")
+	next.Header.Set("X-API-Key", "secret")
+
+	require.NoError(t, client.CheckRedirect(next, []*http.Request{first}))
+	require.Empty(t, next.Header.Get("Authorization"))
+	require.Empty(t, next.Header.Get("X-API-Key"))
+}

@@ -109,8 +109,8 @@ func NewClient(opts Options, timeout time.Duration) (*http.Client, error) {
 // CheckRedirect is the redirect policy for a client on the guarded transport.
 // Once a redirect chain leaves the first request's origin (scheme, host and
 // port), every request header is dropped except Accept, Accept-Encoding,
-// Accept-Language, Cache-Control, Content-Type, Mcp-Protocol-Version, Referer
-// and User-Agent: no Authorization, Cookie, Proxy-Authorization or custom
+// Accept-Language, Cache-Control, Content-Type, Mcp-Protocol-Version and
+// User-Agent: no Authorization, Cookie, Proxy-Authorization or custom
 // credential header such as X-API-Key reaches another origin. A redirect that
 // would resend a request body to another origin (307 or 308) is refused.
 // Same-origin redirects keep every header. The chain stops after 10

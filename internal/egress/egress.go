@@ -46,14 +46,25 @@ var ErrRefusedDestination = errors.New("host resolves to a restricted address")
 // the IPv6 global unicast range, and the special-purpose ranges inside it.
 var guardian = ssrf.New(ssrf.WithAnyPort())
 
+// nat64 is the well-known NAT64 prefix (RFC 6052), through which an
+// IPv6-only cluster with DNS64 reaches every IPv4 destination.
+var nat64 = netip.MustParsePrefix("64:ff9b::/96")
+
 // Restricted reports whether ip is an address the guard refuses. An IPv4
-// address in IPv6 form is checked as IPv4.
+// address in IPv6 form, IPv4-mapped or behind the NAT64 prefix, is checked as
+// the IPv4 address it carries, so 64:ff9b::808:808 is allowed and
+// 64:ff9b::a9fe:a9fe (the metadata address) is refused.
 func Restricted(ip net.IP) bool {
 	addr, ok := netip.AddrFromSlice(ip)
 	if !ok {
 		return true
 	}
-	return guardian.SafeAddr(addr.Unmap()) != nil
+	addr = addr.Unmap()
+	if nat64.Contains(addr) {
+		b := addr.As16()
+		addr = netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
+	}
+	return guardian.SafeAddr(addr) != nil
 }
 
 // Policy is the address policy of a guarded dial.
@@ -238,8 +249,9 @@ func closeBody(req *http.Request) {
 
 // keptAcrossOrigins are the request headers a redirect to another origin
 // keeps. Every other header, among them Authorization, Cookie,
-// Proxy-Authorization, Mcp-Session-Id and any custom credential header such
-// as X-API-Key, is dropped.
+// Proxy-Authorization, Mcp-Session-Id, any custom credential header such as
+// X-API-Key, and Referer (which would carry a credential in the previous
+// URL's query), is dropped.
 var keptAcrossOrigins = map[string]bool{
 	"Accept":               true,
 	"Accept-Encoding":      true,
@@ -247,7 +259,6 @@ var keptAcrossOrigins = map[string]bool{
 	"Cache-Control":        true,
 	"Content-Type":         true,
 	"Mcp-Protocol-Version": true,
-	"Referer":              true,
 	"User-Agent":           true,
 }
 

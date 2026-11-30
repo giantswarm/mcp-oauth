@@ -46,7 +46,9 @@ func TestRestricted(t *testing.T) {
 		{"0.0.0.0", false, false},
 		{"::", false, false},
 		{"100.64.0.1", false, false},
+		{"64:ff9b::808:808", true, true},
 		{"64:ff9b::7f00:1", false, false},
+		{"64:ff9b::a9fe:a9fe", false, false},
 		{"2002:7f00:1::", false, false},
 		{"224.0.0.1", false, false},
 		{"255.255.255.255", false, false},
@@ -176,6 +178,7 @@ func TestCheckRedirectDropsCredentialsAcrossOrigins(t *testing.T) {
 	require.Empty(t, header.Get("Authorization"))
 	require.Empty(t, header.Get("X-API-Key"))
 	require.Empty(t, header.Get("Cookie"))
+	require.Empty(t, header.Get("Referer"))
 	require.Equal(t, "application/json", header.Get("Accept"))
 
 	err := send(http.MethodPost, "/cross-post")
