@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"sync"
 	"time"
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/giantswarm/mcp-oauth/internal/egress"
 	"github.com/giantswarm/mcp-oauth/internal/proxytunnel"
 )
 
@@ -62,7 +64,8 @@ type cachedDocument struct {
 // DiscoveryClient fetches and caches OIDC discovery documents.
 // It validates the issuer identifier and enforces HTTPS for all discovered
 // endpoints. The issuer is operator configuration, so private addresses are
-// allowed; the default HTTP client refuses redirects to private IP literals.
+// allowed; the default HTTP client refuses a redirect to a host that is or
+// resolves to an internal address.
 //
 // The client is thread-safe and can be used concurrently from multiple goroutines.
 // Cold-cache fetches for the same issuer URL are coalesced via singleflight so
@@ -103,7 +106,7 @@ func NewDiscoveryClient(httpClient *http.Client, cacheTTL time.Duration, logger 
 				if err := ValidateExternalURL(req.URL.String(), "redirect target"); err != nil {
 					return fmt.Errorf("invalid redirect target: %w", err)
 				}
-				return nil
+				return refuseInternalRedirectTarget(req)
 			},
 		}
 	}
@@ -120,6 +123,26 @@ func NewDiscoveryClient(httpClient *http.Client, cacheTTL time.Duration, logger 
 		logger:       logger,
 		timeProvider: realTime{},
 	}
+}
+
+// refuseInternalRedirectTarget resolves a redirect target's host and refuses
+// it when any address is internal, by the guard of the outbound package. The
+// operator-configured issuer may be private; a host it redirects to may not.
+// The check runs at redirect time, not at connect time: the default discovery
+// client keeps the standard dialer so that a private issuer and a proxy that
+// allows by domain name keep working.
+func refuseInternalRedirectTarget(req *http.Request) error {
+	host := req.URL.Hostname()
+	ips, err := net.DefaultResolver.LookupIP(req.Context(), "ip", host)
+	if err != nil {
+		return fmt.Errorf("invalid redirect target: DNS resolution failed for %q: %w", host, err)
+	}
+	for _, ip := range ips {
+		if egress.Restricted(ip) {
+			return fmt.Errorf("invalid redirect target: %w: %q resolves to private/internal IP %s", ErrRestrictedAddress, host, ip)
+		}
+	}
+	return nil
 }
 
 // WithSkipValidation returns a [DiscoveryOption] that disables issuer URL

@@ -510,15 +510,18 @@ httpClient := &http.Client{
         if err := ValidateExternalURL(req.URL.String(), "redirect target"); err != nil {
             return fmt.Errorf("invalid redirect target: %w", err)
         }
-        return nil
+        // SECURITY: Resolve the target host and refuse an internal address
+        return refuseInternalRedirectTarget(req)
     },
 }
 ```
 
 **Prevents**:
 - Redirect loops (DoS)
-- SSRF via redirect to private IP after initial validation
+- SSRF via redirect to a private IP literal, or to a host name that resolves to an internal address (the same address rule as the guarded transport)
 - Redirect chain length attacks
+
+The issuer itself is operator configuration and may be private, so the default discovery client keeps the standard dialer: a private or loopback issuer and a proxy that allows by domain name keep working. The redirect check runs when the redirect is followed, not at connect time. Discovery sends no credentials.
 
 #### Connection Timeout
 
