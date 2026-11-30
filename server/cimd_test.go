@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -98,76 +97,6 @@ func TestIsClientIDMetadataDocumentURL(t *testing.T) {
 			got := isClientIDMetadataDocumentURL(tt.clientID)
 			if got != tt.want {
 				t.Errorf("isClientIDMetadataDocumentURL(%q) = %v, want %v", tt.clientID, got, tt.want)
-			}
-		})
-	}
-}
-
-// TestIsPrivateIP tests private IP detection for SSRF protection
-func TestIsPrivateIP(t *testing.T) {
-	tests := []struct {
-		name string
-		ip   string
-		want bool
-	}{
-		// Loopback addresses
-		{name: "IPv4 loopback", ip: "127.0.0.1", want: true},
-		{name: "IPv4 loopback 2", ip: "127.0.0.2", want: true},
-		{name: "IPv4 loopback 255", ip: "127.255.255.255", want: true},
-		{name: "IPv6 loopback", ip: "::1", want: true},
-
-		// Private IPv4 ranges
-		{name: "10.0.0.0/8 start", ip: "10.0.0.0", want: true},
-		{name: "10.0.0.0/8 mid", ip: "10.123.45.67", want: true},
-		{name: "10.0.0.0/8 end", ip: "10.255.255.255", want: true},
-		{name: "172.16.0.0/12 start", ip: "172.16.0.0", want: true},
-		{name: "172.16.0.0/12 mid", ip: "172.20.45.67", want: true},
-		{name: "172.16.0.0/12 end", ip: "172.31.255.255", want: true},
-		{name: "192.168.0.0/16 start", ip: "192.168.0.0", want: true},
-		{name: "192.168.0.0/16 mid", ip: "192.168.1.1", want: true},
-		{name: "192.168.0.0/16 end", ip: "192.168.255.255", want: true},
-
-		// Link-local addresses
-		{name: "IPv4 link-local", ip: "169.254.1.1", want: true},
-		{name: "IPv6 link-local", ip: "fe80::1", want: true},
-
-		// Public addresses
-		{name: "Google DNS", ip: "8.8.8.8", want: false},
-		{name: "Cloudflare DNS", ip: "1.1.1.1", want: false},
-		{name: "example.com", ip: "93.184.216.34", want: false},
-		{name: "Public IPv6", ip: "2001:4860:4860::8888", want: false},
-
-		// Edge cases
-		{name: "9.x.x.x - not private", ip: "9.255.255.255", want: false},
-		{name: "11.x.x.x - not private", ip: "11.0.0.0", want: false},
-		{name: "172.15.x.x - not private", ip: "172.15.255.255", want: false},
-		{name: "172.32.x.x - not private", ip: "172.32.0.0", want: false},
-		{name: "192.167.x.x - not private", ip: "192.167.255.255", want: false},
-		{name: "192.169.x.x - not private", ip: "192.169.0.0", want: false},
-
-		// SECURITY: IPv4-mapped IPv6 addresses (::ffff:0:0/96)
-		// These can be used to bypass IPv4 checks - must be detected as private
-		{name: "IPv4-mapped loopback", ip: "::ffff:127.0.0.1", want: true},
-		{name: "IPv4-mapped 10.x", ip: "::ffff:10.0.0.1", want: true},
-		{name: "IPv4-mapped 192.168.x", ip: "::ffff:192.168.1.1", want: true},
-		{name: "IPv4-mapped 172.16.x", ip: "::ffff:172.16.0.1", want: true},
-		{name: "IPv4-mapped public", ip: "::ffff:8.8.8.8", want: false},
-
-		// SECURITY: fd00::/8 ULA range (additional check beyond fc00::/7)
-		{name: "fd00::/8 ULA start", ip: "fd00::1", want: true},
-		{name: "fd00::/8 ULA mid", ip: "fd12:3456:789a::1", want: true},
-		{name: "fd00::/8 ULA end", ip: "fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", want: true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ip := net.ParseIP(tt.ip)
-			if ip == nil {
-				t.Fatalf("failed to parse IP: %s", tt.ip)
-			}
-			got := isPrivateIP(ip)
-			if got != tt.want {
-				t.Errorf("isPrivateIP(%s) = %v, want %v", tt.ip, got, tt.want)
 			}
 		})
 	}

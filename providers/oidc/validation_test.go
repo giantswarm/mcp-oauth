@@ -3,6 +3,7 @@ package oidc
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/giantswarm/mcp-oauth/internal/egress"
 	"github.com/giantswarm/mcp-oauth/internal/privateaddr/privateaddrtest"
 )
 
@@ -486,58 +488,6 @@ func TestValidateExternalURL(t *testing.T) {
 	}
 }
 
-// TestIsPrivateOrRestrictedIP tests the IP validation helper.
-func TestIsPrivateOrRestrictedIP(t *testing.T) {
-	tests := []struct {
-		name       string
-		ip         string
-		restricted bool
-	}{
-		// Public IPs - should NOT be restricted
-		{"public IPv4", "8.8.8.8", false},
-		{"public IPv4 Google DNS", "8.8.4.4", false},
-		{"public IPv4 Cloudflare", "1.1.1.1", false},
-
-		// Loopback - should be restricted
-		{"IPv4 loopback", "127.0.0.1", true},
-		{"IPv4 loopback alt", "127.0.0.2", true},
-		{"IPv6 loopback", "::1", true},
-
-		// Private 10.0.0.0/8 - should be restricted
-		{"private 10.x", "10.0.0.1", true},
-		{"private 10.x high", "10.255.255.255", true},
-
-		// Private 172.16.0.0/12 - should be restricted
-		{"private 172.16.x", "172.16.0.1", true},
-		{"private 172.31.x", "172.31.255.255", true},
-
-		// Private 192.168.0.0/16 - should be restricted
-		{"private 192.168.x", "192.168.0.1", true},
-		{"private 192.168.x high", "192.168.255.255", true},
-
-		// Link-local IPv4 (169.254.0.0/16) - should be restricted (AWS/cloud metadata)
-		{"link-local metadata", "169.254.169.254", true},
-		{"link-local other", "169.254.1.1", true},
-
-		// Link-local IPv6 - should be restricted
-		{"link-local IPv6", "fe80::1", true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ip := net.ParseIP(tt.ip)
-			if ip == nil {
-				t.Fatalf("Failed to parse IP: %s", tt.ip)
-			}
-
-			got := isPrivateOrRestrictedIP(ip)
-			if got != tt.restricted {
-				t.Errorf("isPrivateOrRestrictedIP(%s) = %v, want %v", tt.ip, got, tt.restricted)
-			}
-		})
-	}
-}
-
 // TestSSRFSafeDialContext tests the DNS rebinding protection.
 func TestSSRFSafeDialContext(t *testing.T) {
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
@@ -550,7 +500,7 @@ func TestSSRFSafeDialContext(t *testing.T) {
 		if err == nil {
 			t.Error("Expected error for localhost (resolves to loopback)")
 		}
-		if !strings.Contains(err.Error(), "restricted IP") {
+		if !errors.Is(err, ErrRestrictedAddress) {
 			t.Errorf("Expected 'restricted IP' error, got: %v", err)
 		}
 	})
@@ -675,17 +625,13 @@ func TestPrivateIPAllowedHTTPClient_RedirectPinning(t *testing.T) {
 func TestHostScopedPrivateIPDialContext(t *testing.T) {
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 
-	t.Run("allows loopback for listed host", func(t *testing.T) {
-		// localhost is in the allowlist — private-IP resolution is permitted.
-		// The dial will fail (nothing listening) but NOT with a restricted-IP error.
+	t.Run("refuses loopback for a listed host", func(t *testing.T) {
+		// A host list lifts RFC 1918 and RFC 4193 only: a listed host that
+		// resolves to loopback is still refused.
 		dialFunc := HostScopedPrivateIPDialContext(dialer, []string{"localhost"})
-		ctx := context.Background()
-		_, err := dialFunc(ctx, "tcp", "localhost:19999")
-		if err == nil {
-			t.Skip("unexpected successful connection on port 19999")
-		}
-		if strings.Contains(err.Error(), "restricted IP") {
-			t.Errorf("allowed host should not be blocked by restricted-IP guard, got: %v", err)
+		_, err := dialFunc(context.Background(), "tcp", "localhost:19999")
+		if !errors.Is(err, ErrRestrictedAddress) {
+			t.Errorf("expected the listed-host policy to refuse loopback, got: %v", err)
 		}
 	})
 
@@ -697,7 +643,7 @@ func TestHostScopedPrivateIPDialContext(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected restricted-IP error for unlisted loopback host")
 		}
-		if !strings.Contains(err.Error(), "restricted IP") {
+		if !errors.Is(err, ErrRestrictedAddress) {
 			t.Errorf("expected 'restricted IP' error, got: %v", err)
 		}
 	})
@@ -709,7 +655,7 @@ func TestHostScopedPrivateIPDialContext(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected restricted-IP error with empty allowlist")
 		}
-		if !strings.Contains(err.Error(), "restricted IP") {
+		if !errors.Is(err, ErrRestrictedAddress) {
 			t.Errorf("expected 'restricted IP' error, got: %v", err)
 		}
 	})
@@ -771,7 +717,7 @@ func TestNewHostScopedPrivateIPHTTPClient(t *testing.T) {
 	})
 
 	t.Run("blocks unlisted loopback host via SSRF guard", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
 		}))
 		t.Cleanup(srv.Close)
@@ -782,7 +728,7 @@ func TestNewHostScopedPrivateIPHTTPClient(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected SSRF-guard error for unlisted loopback host")
 		}
-		if !strings.Contains(err.Error(), "restricted IP") {
+		if !errors.Is(err, ErrRestrictedAddress) {
 			t.Errorf("expected 'restricted IP' error, got: %v", err)
 		}
 	})
@@ -937,10 +883,7 @@ func TestHTTPClients_ShareOneTransportShape(t *testing.T) {
 			if client.Timeout != timeout {
 				t.Errorf("Timeout = %v, want %v", client.Timeout, timeout)
 			}
-			transport, ok := client.Transport.(*http.Transport)
-			if !ok {
-				t.Fatalf("expected *http.Transport, got %T", client.Transport)
-			}
+			transport := httpTransport(t, client.Transport)
 			if transport.DialContext == nil {
 				t.Error("expected a DialContext")
 			}
@@ -985,7 +928,7 @@ func TestHTTPClients_ProxyOnlyWhereTheDialGuardIsAbsent(t *testing.T) {
 	}
 	for name, client := range guarded {
 		t.Run(name, func(t *testing.T) {
-			if client.Transport.(*http.Transport).Proxy != nil {
+			if httpTransport(t, client.Transport).Proxy != nil {
 				t.Error("a guarded client must not honor the proxy environment")
 			}
 		})
@@ -1003,7 +946,7 @@ func TestHTTPClients_ProxyOnlyWhereTheDialGuardIsAbsent(t *testing.T) {
 	}
 	for name, client := range unguarded {
 		t.Run(name, func(t *testing.T) {
-			if client.Transport.(*http.Transport).Proxy == nil {
+			if httpTransport(t, client.Transport).Proxy == nil {
 				t.Error("expected a client without a dial guard to honor the proxy environment")
 			}
 		})
@@ -1027,38 +970,19 @@ func TestHTTPClients_RedirectGuard(t *testing.T) {
 			}
 		})
 	}
-
-	t.Run("ssrf-safe relies on the dial guard", func(t *testing.T) {
-		if NewSSRFSafeHTTPClient(0, nil).CheckRedirect != nil {
-			t.Error("expected no redirect guard on the SSRF-safe client")
-		}
-	})
 }
 
-// TestCheckListedHostNeverStricterThanTheGuard pins that a listed host, the
-// provider's issuer host included, reaches every address guardSSRF allows an
-// unlisted host, plus RFC 1918 and RFC 4193, and nothing else.
-func TestCheckListedHostNeverStricterThanTheGuard(t *testing.T) {
-	for _, tt := range []struct {
-		addr     string
-		unlisted bool
-		listed   bool
-	}{
-		{"8.8.8.8", true, true},
-		{"100.64.0.1", true, true},
-		{"64:ff9b::a9fe:a9fe", true, true},
-		{"10.0.0.1", false, true},
-		{"fd00::1", false, true},
-		{"127.0.0.1", false, false},
-		{"::1", false, false},
-		{"169.254.169.254", false, false},
-		{"fe80::1", false, false},
-		{"0.0.0.0", false, false},
-	} {
-		t.Run(tt.addr, func(t *testing.T) {
-			ips := []net.IP{net.ParseIP(tt.addr)}
-			require.Equal(t, tt.unlisted, guardSSRF("dex.internal", ips) == nil)
-			require.Equal(t, tt.listed, checkListedHost("dex.internal", ips) == nil)
-		})
+// httpTransport returns the *http.Transport under a client's round tripper:
+// the transport itself, or the base of the guarded transport.
+func httpTransport(t *testing.T, rt http.RoundTripper) *http.Transport {
+	t.Helper()
+	switch transport := rt.(type) {
+	case *http.Transport:
+		return transport
+	case *egress.Transport:
+		return transport.Base
+	default:
+		t.Fatalf("unexpected transport %T", rt)
+		return nil
 	}
 }

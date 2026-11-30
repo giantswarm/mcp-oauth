@@ -1,0 +1,227 @@
+package egress_test
+
+import (
+	"bytes"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/giantswarm/mcp-oauth/internal/egress"
+	"github.com/giantswarm/mcp-oauth/internal/privateaddr"
+	"github.com/giantswarm/mcp-oauth/internal/privateaddr/privateaddrtest"
+	"github.com/giantswarm/mcp-oauth/internal/proxytunnel/proxytunneltest"
+)
+
+// TestRestricted pins the address classes the guard refuses for an unlisted
+// host, and that a listed private destination gains RFC 1918 and RFC 4193
+// only: never loopback, link-local (the metadata address), unspecified or
+// another special-purpose range.
+func TestRestricted(t *testing.T) {
+	for _, tt := range []struct {
+		addr     string
+		unlisted bool // reachable by an unlisted host
+		listed   bool // reachable by a listed private destination
+	}{
+		{"8.8.8.8", true, true},
+		{"2001:4860:4860::8888", true, true},
+		{"::ffff:8.8.8.8", true, true},
+		{"100.128.0.1", true, true},
+		{"10.0.0.1", false, true},
+		{"172.16.0.1", false, true},
+		{"192.168.1.1", false, true},
+		{"fd00::1", false, true},
+		{"::ffff:10.0.0.1", false, true},
+		{"127.0.0.1", false, false},
+		{"::1", false, false},
+		{"::ffff:127.0.0.1", false, false},
+		{"169.254.169.254", false, false},
+		{"::ffff:169.254.169.254", false, false},
+		{"fe80::1", false, false},
+		{"0.0.0.0", false, false},
+		{"::", false, false},
+		{"100.64.0.1", false, false},
+		{"64:ff9b::7f00:1", false, false},
+		{"2002:7f00:1::", false, false},
+		{"224.0.0.1", false, false},
+		{"255.255.255.255", false, false},
+	} {
+		t.Run(tt.addr, func(t *testing.T) {
+			ip := net.ParseIP(tt.addr)
+			require.Equal(t, tt.unlisted, !egress.Restricted(ip))
+			require.Equal(t, tt.listed, privateaddr.CheckListedHost("gateway.internal", []net.IP{ip}, egress.Restricted) == nil)
+		})
+	}
+}
+
+// listedLocalhost is a policy in which "localhost" stands for a listed
+// private destination (loopback accepted as private) and every other host,
+// 127.0.0.1 included, gets the production guard.
+func listedLocalhost(proxyFor func(scheme, host, port string) (*url.URL, error)) egress.Options {
+	if proxyFor == nil {
+		proxyFor = func(string, string, string) (*url.URL, error) { return nil, nil }
+	}
+	return egress.Options{Policy: egress.Policy{
+		PrivateHosts: []string{"localhost"},
+		CheckListed:  privateaddrtest.LoopbackAsPrivate(egress.Restricted),
+		ProxyFor:     proxyFor,
+	}}
+}
+
+func guardedClient(opts egress.Options) *http.Client {
+	return &http.Client{Transport: egress.NewTransport(opts), CheckRedirect: egress.CheckRedirect}
+}
+
+// localhostURL is srv's URL with the host spelled "localhost".
+func localhostURL(t *testing.T, srv *httptest.Server) string {
+	t.Helper()
+	_, port, err := net.SplitHostPort(srv.Listener.Addr().String())
+	require.NoError(t, err)
+	return srv.URL[:strings.Index(srv.URL, "://")+3] + net.JoinHostPort("localhost", port)
+}
+
+// TestTransportRefusesInternalDestinations pins that an internal address is
+// refused at connect time, directly and through a redirect from an allowed
+// origin, and that the internal server is never reached.
+func TestTransportRefusesInternalDestinations(t *testing.T) {
+	var internalHits atomic.Int32
+	internal := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		internalHits.Add(1)
+	}))
+	t.Cleanup(internal.Close)
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, internal.URL+"/secret", http.StatusFound)
+	}))
+	t.Cleanup(redirector.Close)
+
+	client := guardedClient(listedLocalhost(nil))
+
+	_, err := client.Get(internal.URL + "/secret")
+	require.ErrorIs(t, err, egress.ErrRefusedDestination)
+	require.ErrorContains(t, err, "resolves to private/internal IP")
+
+	_, err = client.Get(localhostURL(t, redirector) + "/start")
+	require.ErrorIs(t, err, egress.ErrRefusedDestination)
+	require.ErrorContains(t, err, "resolves to private/internal IP")
+
+	require.Zero(t, internalHits.Load())
+}
+
+// TestTransportSendsPlainHTTPOnlyToListedHosts pins that an unlisted host is
+// reached over https only, before any connection is made.
+func TestTransportSendsPlainHTTPOnlyToListedHosts(t *testing.T) {
+	client := guardedClient(listedLocalhost(func(string, string, string) (*url.URL, error) {
+		t.Fatal("no connection may be attempted")
+		return nil, nil
+	}))
+	_, err := client.Get("http://public.example.com/")
+	require.ErrorIs(t, err, egress.ErrRefusedDestination)
+	require.ErrorContains(t, err, "plain http")
+}
+
+// TestCheckRedirectDropsCredentialsAcrossOrigins pins that no credential
+// header reaches another origin, that a same-origin redirect keeps them, and
+// that a request body is not resent to another origin.
+func TestCheckRedirectDropsCredentialsAcrossOrigins(t *testing.T) {
+	received := make(chan http.Header, 1)
+	target := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		received <- r.Header.Clone()
+	}))
+	t.Cleanup(target.Close)
+	targetURL := localhostURL(t, target)
+
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/same":
+			http.Redirect(w, r, "/landing", http.StatusFound)
+		case "/landing":
+			received <- r.Header.Clone()
+		case "/cross":
+			http.Redirect(w, r, targetURL+"/landing", http.StatusFound)
+		case "/cross-post":
+			http.Redirect(w, r, targetURL+"/landing", http.StatusTemporaryRedirect)
+		}
+	}))
+	t.Cleanup(origin.Close)
+	originURL := localhostURL(t, origin)
+
+	client := guardedClient(listedLocalhost(nil))
+	send := func(method, path string) error {
+		req, err := http.NewRequestWithContext(t.Context(), method, originURL+path, bytes.NewReader([]byte("subject_token=secret")))
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer secret")
+		req.Header.Set("Cookie", "session=secret")
+		req.Header.Set("X-API-Key", "secret")
+		req.Header.Set("Accept", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		return resp.Body.Close()
+	}
+
+	require.NoError(t, send(http.MethodGet, "/same"))
+	header := <-received
+	require.Equal(t, "Bearer secret", header.Get("Authorization"))
+	require.Equal(t, "secret", header.Get("X-API-Key"))
+	require.Equal(t, "session=secret", header.Get("Cookie"))
+
+	require.NoError(t, send(http.MethodGet, "/cross"))
+	header = <-received
+	require.Empty(t, header.Get("Authorization"))
+	require.Empty(t, header.Get("X-API-Key"))
+	require.Empty(t, header.Get("Cookie"))
+	require.Equal(t, "application/json", header.Get("Accept"))
+
+	err := send(http.MethodPost, "/cross-post")
+	require.ErrorContains(t, err, "refusing to resend a POST request body")
+	select {
+	case <-received:
+		t.Fatal("the other origin must not receive the request")
+	default:
+	}
+}
+
+// TestTransportThroughTheProxy pins the proxy path: a request goes through a
+// CONNECT tunnel to the checked IP, never the hostname, with the proxy chosen
+// for the request's scheme; an internal destination is refused before the
+// proxy is contacted, proxied or not.
+func TestTransportThroughTheProxy(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	}))
+	t.Cleanup(backend.Close)
+	proxy := proxytunneltest.New(t, http.StatusOK)
+	var schemes []string
+	client := guardedClient(listedLocalhost(func(scheme, _, _ string) (*url.URL, error) {
+		schemes = append(schemes, scheme)
+		return proxy.URL(), nil
+	}))
+
+	resp, err := client.Get(localhostURL(t, backend) + "/")
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, []string{"http"}, schemes)
+	requests := proxy.Requests()
+	require.NotEmpty(t, requests)
+	host, _, err := net.SplitHostPort(requests[len(requests)-1].Host)
+	require.NoError(t, err)
+	require.NotNil(t, net.ParseIP(host), "CONNECT target %q must be the checked IP", requests[len(requests)-1].Host)
+
+	for name, proxyURL := range map[string]*url.URL{"proxied": proxy.URL(), "NO_PROXY match": nil} {
+		t.Run(name, func(t *testing.T) {
+			before := len(proxy.Requests())
+			client := guardedClient(egress.Options{Policy: egress.Policy{
+				ProxyFor: func(string, string, string) (*url.URL, error) { return proxyURL, nil },
+			}})
+			_, err := client.Get("https://localhost:443/")
+			require.ErrorIs(t, err, egress.ErrRefusedDestination)
+			require.Len(t, proxy.Requests(), before)
+		})
+	}
+}

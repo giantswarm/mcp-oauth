@@ -72,10 +72,7 @@ func TestNewTokenExchangeClientWithOptions(t *testing.T) {
 				AllowPrivateIP: allowPrivateIP,
 				RootCAs:        pool,
 			})
-			transport, ok := client.httpClient.Transport.(*http.Transport)
-			if !ok {
-				t.Fatalf("expected *http.Transport, got %T", client.httpClient.Transport)
-			}
+			transport := httpTransport(t, client.httpClient.Transport)
 			if transport.TLSClientConfig == nil || transport.TLSClientConfig.RootCAs != pool {
 				t.Errorf("AllowPrivateIP=%v: expected the transport to verify against the supplied pool", allowPrivateIP)
 			}

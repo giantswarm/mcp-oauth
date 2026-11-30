@@ -9,6 +9,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -207,7 +208,7 @@ func TestFetchJWKS_AllowPrivateIPHosts(t *testing.T) {
 		})
 		_, err := client.FetchJWKS(context.Background(), "https://192.168.1.1/jwks")
 		// Connection will fail but must NOT be a private-IP policy error.
-		if err != nil && (strings.Contains(err.Error(), "private IP") || strings.Contains(err.Error(), "restricted IP")) {
+		if err != nil && (strings.Contains(err.Error(), "private IP") || errors.Is(err, ErrRestrictedAddress)) {
 			t.Errorf("listed host should not be blocked by private-IP guard, got: %v", err)
 		}
 	})
@@ -971,8 +972,7 @@ func TestNewJWKSClientWithOptions_RootCAsOnEveryDialPosture(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			client := NewJWKSClientWithOptions(tc.opts)
-			transport, ok := client.httpClient.Transport.(*http.Transport)
-			require.True(t, ok, "expected *http.Transport, got %T", client.httpClient.Transport)
+			transport := httpTransport(t, client.httpClient.Transport)
 			require.NotNil(t, transport.TLSClientConfig)
 			require.Same(t, pool, transport.TLSClientConfig.RootCAs)
 			require.False(t, transport.TLSClientConfig.InsecureSkipVerify)

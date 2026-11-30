@@ -1,0 +1,66 @@
+# Guarded outbound calls
+
+The `outbound` package is the HTTP transport for calls to destinations that
+someone other than the operator chooses: an organization's connector URL, the
+authorization server that connector names, its token and JWKS endpoints, or a
+client ID metadata document. mcp-oauth's own guarded clients (JWKS, token
+exchange, client ID metadata documents) use the same transport.
+
+```go
+client, err := outbound.NewClient(outbound.Options{}, 30*time.Second)
+if err != nil {
+    return err
+}
+resp, err := client.Do(req)
+if errors.Is(err, outbound.ErrRefusedDestination) {
+    // An internal address, or plain http to a host that is not listed.
+}
+```
+
+For a streaming response (SSE), pass a zero timeout and bound the request with
+its context.
+
+## What it refuses
+
+- **Internal addresses**, after name resolution and at connect time, so DNS
+  rebinding cannot pass: loopback, RFC 1918 and RFC 4193, link-local with the
+  cloud metadata address, unspecified, shared address space and every other
+  address that is not globally reachable, IPv4-mapped IPv6 forms included. The
+  transport connects to exactly the addresses it checked. The full list is in
+  [SECURITY_ARCHITECTURE.md](../SECURITY_ARCHITECTURE.md#blocked-ip-ranges).
+- **Plain http** to a host that is not a listed private destination.
+- **Credentials on a redirect to another origin.** Use `NewClient`, or set
+  `outbound.CheckRedirect` on your own `http.Client`: net/http keeps custom
+  headers such as `X-API-Key` on every redirect. Once the chain leaves the
+  first origin (scheme, host and port), only `Accept`, `Accept-Encoding`,
+  `Accept-Language`, `Cache-Control`, `Content-Type`, `Mcp-Protocol-Version`,
+  `Referer` and `User-Agent` are kept, and a 307 or 308 that would resend the
+  request body is refused. A same-origin redirect keeps every header. A
+  redirect to an internal address is refused like a direct call.
+
+## Exceptions
+
+`Options.PrivateHosts` is the platform-managed list of private destinations.
+Each listed hostname may resolve to RFC 1918 and RFC 4193 addresses and may be
+reached over plain http; loopback, link-local and unspecified addresses stay
+refused. The list is empty by default. Hosts match case-insensitively and
+ignore one trailing dot; there are no wildcards.
+
+## Proxies
+
+The transport reads `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` (and their
+lowercase forms) when it is built:
+
+- A proxied connection is a `CONNECT` tunnel to the checked IP, never to the
+  hostname, so the proxy does not resolve the host again. The configured
+  proxy's own address is the only address reached without a check.
+- A host that `NO_PROXY` matches is dialed directly and keeps the full guard.
+- The host is resolved locally, so the process needs DNS for its destinations.
+- A proxy that admits destinations by domain name only refuses a `CONNECT` to
+  an IP address. List such hosts in `NO_PROXY`.
+- TLS runs end to end through the tunnel. A TLS-intercepting proxy needs an
+  explicit opt-in: set `Options.InterceptingProxyCA` to its PEM-encoded CA.
+  That proxy decrypts the traffic and sees every credential sent through it,
+  and its CA is trusted for every destination of the transport. Without the
+  option the system trust store (or `Options.RootCAs`) is used, and an
+  intercepting proxy fails verification.
