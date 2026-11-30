@@ -198,15 +198,20 @@ func (c *DiscoveryClient) Discover(ctx context.Context, issuerURL string) (*Disc
 	// selects on its own ctx vs the shared result channel. One caller's
 	// cancellation cannot poison the others, and the shared fetch completes
 	// and caches its result for any caller still listening or any future
-	// cache reader. The leader ctx carries the client's timeout as its
-	// deadline, so the redirect check's DNS lookup, which runs outside the
-	// http.Client.Timeout bound, shares the same budget.
+	// cache reader. When the client has a Timeout, the leader ctx carries it
+	// as its deadline, so the redirect check's DNS lookup, which runs outside
+	// the http.Client.Timeout bound, shares the same budget. A client with
+	// a zero Timeout keeps no limit, as its owner chose.
 	ch := c.fetchGroup.DoChan(issuerURL, func() (any, error) {
 		if doc, ok := c.cachedFresh(issuerURL); ok {
 			return doc, nil
 		}
-		leaderCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.fetchTimeout())
-		defer cancel()
+		leaderCtx := context.WithoutCancel(ctx)
+		if timeout := c.httpClient.Timeout; timeout > 0 {
+			var cancel context.CancelFunc
+			leaderCtx, cancel = context.WithTimeout(leaderCtx, timeout)
+			defer cancel()
+		}
 		return c.fetchAndCache(leaderCtx, issuerURL)
 	})
 	select {
@@ -218,15 +223,6 @@ func (c *DiscoveryClient) Discover(ctx context.Context, issuerURL string) (*Disc
 		}
 		return res.Val.(*DiscoveryDocument), nil
 	}
-}
-
-// fetchTimeout bounds one shared fetch: the HTTP client's timeout, or
-// DefaultHTTPTimeout when the client sets none.
-func (c *DiscoveryClient) fetchTimeout() time.Duration {
-	if c.httpClient.Timeout > 0 {
-		return c.httpClient.Timeout
-	}
-	return DefaultHTTPTimeout
 }
 
 // cachedFresh returns a cached document for issuerURL when its age is within
