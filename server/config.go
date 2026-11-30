@@ -612,7 +612,9 @@ type Config struct {
 	// A registration with any other redirect URI is refused with
 	// invalid_redirect_uri. Clients that are not registered at /oauth/register
 	// (Client ID Metadata Documents, TrustedClients, seeded clients) are not
-	// affected.
+	// affected, and clients already in the store keep their redirect URIs
+	// until they are updated. TrustedPublicRegistrationSchemes and
+	// TrustedPublicRegistrationRedirectURIs admit no URI this option accepts.
 	//
 	// Default: false
 	RestrictRegistrationToLoopbackRedirectURIs bool
