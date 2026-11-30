@@ -112,7 +112,10 @@ func NewClient(opts Options, timeout time.Duration) (*http.Client, error) {
 // Accept-Language, Cache-Control, Content-Type, Mcp-Protocol-Version and
 // User-Agent: no Authorization, Cookie, Proxy-Authorization or custom
 // credential header such as X-API-Key reaches another origin. A redirect that
-// would resend a request body to another origin (307 or 308) is refused.
+// would resend a request body to another origin (307 or 308) is refused,
+// whatever the method. The Transport applies the same rule again after the
+// client has added its cookie jar's cookies, and for a client with another
+// redirect policy.
 // Same-origin redirects keep every header. The chain stops after 10
 // redirects. A redirect target goes through the same guard as the first
 // request, so a redirect to an internal address is refused like a direct

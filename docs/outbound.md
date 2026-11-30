@@ -38,7 +38,8 @@ its context.
   `Accept-Language`, `Cache-Control`, `Content-Type`, `Mcp-Protocol-Version`
   and `User-Agent` are kept (no `Referer`, whose query may carry a
   credential), and a 307 or 308 that would resend the request body is
-  refused. A same-origin redirect keeps every header. A
+  refused. The transport applies the same rule again, so cookie jar cookies
+  and a client with its own redirect policy are covered too. A same-origin redirect keeps every header. A
   redirect to an internal address is refused like a direct call.
 
 ## Exceptions

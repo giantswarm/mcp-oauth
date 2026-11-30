@@ -221,8 +221,12 @@ func NewTransport(opts Options) *Transport {
 	}
 }
 
-// RoundTrip refuses a scheme the policy does not allow and sends the rest
-// through the guarded dialer.
+// RoundTrip refuses a scheme the policy does not allow, applies the
+// cross-origin redirect rule (see CheckRedirect) and sends the rest through
+// the guarded dialer. The redirect rule is applied here as well as in
+// CheckRedirect: here it sees the request after the client has added its
+// cookie jar's cookies, and it holds for a client whose CheckRedirect is not
+// this package's.
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	switch req.URL.Scheme {
 	case schemeHTTPS:
@@ -235,7 +239,51 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		closeBody(req)
 		return nil, fmt.Errorf("%w: unsupported scheme %q", ErrRefusedDestination, req.URL.Scheme)
 	}
-	return t.Base.RoundTrip(req.WithContext(context.WithValue(req.Context(), schemeKey{}, req.URL.Scheme)))
+	ctx := context.WithValue(req.Context(), schemeKey{}, req.URL.Scheme)
+	if !leftFirstOrigin(req) {
+		return t.Base.RoundTrip(req.WithContext(ctx))
+	}
+	if hasBody(req) {
+		closeBody(req)
+		return nil, errResendBody(req)
+	}
+	stripped := req.Clone(ctx)
+	stripCredentials(stripped.Header)
+	return t.Base.RoundTrip(stripped)
+}
+
+// leftFirstOrigin reports whether req is a redirect and the chain that led to
+// it, req included, left the first request's origin. net/http links each
+// redirected request to the response that caused it.
+func leftFirstOrigin(req *http.Request) bool {
+	urls := []*url.URL{req.URL}
+	for r := req; r.Response != nil && r.Response.Request != nil; r = r.Response.Request {
+		urls = append(urls, r.Response.Request.URL)
+	}
+	first := urls[len(urls)-1]
+	for _, u := range urls[:len(urls)-1] {
+		if !sameOrigin(u, first) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasBody(req *http.Request) bool {
+	return req.Body != nil && req.Body != http.NoBody
+}
+
+func errResendBody(req *http.Request) error {
+	return fmt.Errorf("refusing to resend a %s request body on a redirect to another origin %q", req.Method, req.URL.Redacted())
+}
+
+// stripCredentials drops every header but keptAcrossOrigins.
+func stripCredentials(header http.Header) {
+	for name := range header {
+		if !keptAcrossOrigins[http.CanonicalHeaderKey(name)] {
+			delete(header, name)
+		}
+	}
 }
 
 // CloseIdleConnections closes the idle connections of the underlying transport.
@@ -267,30 +315,23 @@ var keptAcrossOrigins = map[string]bool{
 // only Authorization, Cookie and WWW-Authenticate, and only when the host
 // leaves the original domain. CheckRedirect instead drops every header but
 // keptAcrossOrigins as soon as the chain has left the first request's origin
-// (scheme, host and port), and refuses to resend a request body to another
-// origin. Same-origin redirects keep all headers. The chain stops after 10
-// redirects. The redirect target is dialed through the same guard as the
-// first request, so a redirect to an internal address is refused there.
+// (scheme, host and port), and refuses to resend a request body (307, 308)
+// to another origin, whatever the method. Same-origin redirects keep all
+// headers. The chain stops after 10 redirects. The Transport applies the
+// same rule again after the client has added cookie jar cookies. The
+// redirect target is dialed through the same guard as the first request, so
+// a redirect to an internal address is refused there.
 func CheckRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= maxRedirects {
 		return fmt.Errorf("stopped after %d redirects", maxRedirects)
 	}
-	origin := via[0].URL
-	crossed := !sameOrigin(req.URL, origin)
-	for _, hop := range via[1:] {
-		crossed = crossed || !sameOrigin(hop.URL, origin)
-	}
-	if !crossed {
+	if !leftFirstOrigin(req) {
 		return nil
 	}
-	if req.Method != http.MethodGet && req.Method != http.MethodHead {
-		return fmt.Errorf("refusing to resend a %s request body on a redirect to another origin %q", req.Method, req.URL.Redacted())
+	if hasBody(req) {
+		return errResendBody(req)
 	}
-	for name := range req.Header {
-		if !keptAcrossOrigins[http.CanonicalHeaderKey(name)] {
-			delete(req.Header, name)
-		}
-	}
+	stripCredentials(req.Header)
 	return nil
 }
 

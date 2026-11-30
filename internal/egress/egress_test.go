@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -181,13 +182,62 @@ func TestCheckRedirectDropsCredentialsAcrossOrigins(t *testing.T) {
 	require.Empty(t, header.Get("Referer"))
 	require.Equal(t, "application/json", header.Get("Accept"))
 
-	err := send(http.MethodPost, "/cross-post")
-	require.ErrorContains(t, err, "refusing to resend a POST request body")
+	for _, method := range []string{http.MethodPost, http.MethodGet} {
+		err := send(method, "/cross-post")
+		require.ErrorContains(t, err, "refusing to resend a "+method+" request body")
+	}
 	select {
 	case <-received:
 		t.Fatal("the other origin must not receive the request")
 	default:
 	}
+}
+
+// TestTransportDropsCredentialsWithoutCheckRedirect pins that the transport
+// applies the cross-origin rule itself: to cookie jar cookies, which the
+// client adds after CheckRedirect, and for a client without this package's
+// CheckRedirect, here on a redirect that changes only the scheme.
+func TestTransportDropsCredentialsWithoutCheckRedirect(t *testing.T) {
+	received := make(chan http.Header, 1)
+	target := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		received <- r.Header.Clone()
+	}))
+	t.Cleanup(target.Close)
+	targetURL := localhostURL(t, target)
+
+	t.Run("cookie jar on a port change", func(t *testing.T) {
+		origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.SetCookie(w, &http.Cookie{Name: "session", Value: "secret", HttpOnly: true, SameSite: http.SameSiteStrictMode}) //nolint:gosec // plain-http test server: a Secure cookie would never be sent
+			http.Redirect(w, r, targetURL+"/landing", http.StatusFound)
+		}))
+		t.Cleanup(origin.Close)
+		jar, err := cookiejar.New(nil)
+		require.NoError(t, err)
+		client := guardedClient(listedLocalhost(nil))
+		client.Jar = jar
+
+		resp, err := client.Get(localhostURL(t, origin) + "/login")
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		require.Empty(t, (<-received).Get("Cookie"))
+	})
+
+	t.Run("scheme change under the default redirect policy", func(t *testing.T) {
+		_, port, err := net.SplitHostPort(target.Listener.Addr().String())
+		require.NoError(t, err)
+		previous, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+net.JoinHostPort("localhost", port)+"/start", nil)
+		require.NoError(t, err)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, targetURL+"/landing", nil)
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer secret")
+		req.Response = &http.Response{Request: previous}
+
+		resp, err := egress.NewTransport(listedLocalhost(nil)).RoundTrip(req)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		require.Empty(t, (<-received).Get("Authorization"))
+		require.Equal(t, "Bearer secret", req.Header.Get("Authorization"), "the caller's request is not modified")
+	})
 }
 
 // TestTransportThroughTheProxy pins the proxy path: a request goes through a

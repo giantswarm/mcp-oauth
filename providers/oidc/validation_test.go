@@ -998,6 +998,7 @@ func TestSSRFSafeHTTPClientDropsCredentialsAcrossOrigins(t *testing.T) {
 	require.NoError(t, err)
 	next.Header.Set("Authorization", "Bearer secret")
 	next.Header.Set("X-API-Key", "secret")
+	next.Response = &http.Response{Request: first}
 
 	require.NoError(t, client.CheckRedirect(next, []*http.Request{first}))
 	require.Empty(t, next.Header.Get("Authorization"))
