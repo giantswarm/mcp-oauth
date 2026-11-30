@@ -3,7 +3,6 @@ package server
 
 import (
 	"context"
-	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
@@ -11,14 +10,12 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
-	"code.dny.dev/ssrf"
-
+	"github.com/giantswarm/mcp-oauth/internal/egress"
 	"github.com/giantswarm/mcp-oauth/internal/helpers"
 	"github.com/giantswarm/mcp-oauth/internal/privateaddr"
 	"github.com/giantswarm/mcp-oauth/internal/proxytunnel"
@@ -104,20 +101,11 @@ func isClientIDMetadataDocumentURL(clientID string) bool {
 	return true
 }
 
-// metadataFetchGuard refuses every address that is not globally reachable:
-// the IANA special-purpose IPv4 ranges, everything outside the IPv6 global
-// unicast range, and the special-purpose ranges inside it. The port is not
-// restricted: a metadata URL may name any https port of a public host.
-var metadataFetchGuard = ssrf.New(ssrf.WithAnyPort())
-
 // isPrivateIP reports whether ip is an address a metadata fetch must not
-// reach. An IPv4 address in IPv6 form is checked as IPv4.
+// reach: every address that is not globally reachable. An IPv4 address in
+// IPv6 form is checked as IPv4. It is the guard of the outbound package.
 func isPrivateIP(ip net.IP) bool {
-	addr, ok := netip.AddrFromSlice(ip)
-	if !ok {
-		return true
-	}
-	return metadataFetchGuard.SafeAddr(addr.Unmap()) != nil
+	return egress.Restricted(ip)
 }
 
 // validateAndSanitizeMetadataURL performs SSRF protection checks and returns a sanitized URL
@@ -178,58 +166,26 @@ func validateAndSanitizeMetadataURL(clientID string, allowPrivateIP bool, allowe
 	return sanitized.String(), nil
 }
 
-// createSSRFProtectedTransport creates an HTTP transport with SSRF protection at connection time.
-// It dials only the addresses it validated, so a DNS answer that changes between
-// validation and connection (DNS rebinding) cannot reach a private address.
+// createSSRFProtectedTransport creates the guarded transport of the outbound
+// package for metadata fetches. It dials only the addresses it validated, so a
+// DNS answer that changes between validation and connection (DNS rebinding)
+// cannot reach a private address.
 //
 // allowPrivateIP lifts the guard for every host, allowedPrivateHosts for the listed
 // hostnames only. rootCAs, when non-nil, replaces the system pool for TLS verification.
 // When proxyFor names a proxy for the host, the validated addresses are reached
 // through a CONNECT tunnel to each IP, so the proxy never resolves the host again.
-func createSSRFProtectedTransport(allowPrivateIP bool, allowedPrivateHosts []string, rootCAs *x509.CertPool, proxyFor proxytunnel.Selector, checkListed listedHostCheck) *http.Transport {
-	dialer := &net.Dialer{
-		Timeout:   5 * time.Second,
-		KeepAlive: 30 * time.Second,
-	}
-	listed := privateaddr.NewHostSet(allowedPrivateHosts)
-	transport := &http.Transport{
-		DialContext: func(dialCtx context.Context, network, addr string) (net.Conn, error) {
-			host, port, err := net.SplitHostPort(addr)
-			if err != nil {
-				return nil, fmt.Errorf("invalid address format: %w", err)
-			}
-
-			ips, err := net.DefaultResolver.LookupIPAddr(dialCtx, host)
-			if err != nil {
-				return nil, fmt.Errorf("failed to resolve host %s: %w", host, err)
-			}
-
-			// CRITICAL SECURITY: validate the resolved IPs at connection time
-			switch {
-			case allowPrivateIP:
-			case listed.Contains(host):
-				if err := checkListedIPAddrs(checkListed, host, ips); err != nil {
-					return nil, err
-				}
-			default:
-				if err := rejectPrivateIPs(host, ips); err != nil {
-					return nil, err
-				}
-			}
-			proxyURL, err := proxyFor(host, port)
-			if err != nil {
-				return nil, fmt.Errorf("failed to select a proxy for %s: %w", host, err)
-			}
-			return dialFirstReachable(dialCtx, dialer, network, host, port, ips, proxyURL)
+func createSSRFProtectedTransport(allowPrivateIP bool, allowedPrivateHosts []string, rootCAs *x509.CertPool, proxyFor proxytunnel.Selector, checkListed listedHostCheck) *egress.Transport {
+	return egress.NewTransport(egress.Options{
+		Policy: egress.Policy{
+			AllowPrivateAddresses: allowPrivateIP,
+			PrivateHosts:          allowedPrivateHosts,
+			CheckListed:           checkListed,
+			ProxyFor:              proxyFor,
 		},
-	}
-	if rootCAs != nil {
-		transport.TLSClientConfig = &tls.Config{
-			RootCAs:    rootCAs,
-			MinVersion: tls.VersionTLS12,
-		}
-	}
-	return transport
+		RootCAs:     rootCAs,
+		DialTimeout: 5 * time.Second,
+	})
 }
 
 // listedHostCheck decides whether a listed host may be reached at the
@@ -240,43 +196,6 @@ type listedHostCheck func(host string, ips []net.IP) error
 // RFC 4193 addresses on top of the globally reachable ones isPrivateIP allows.
 func checkListedMetadataHost(host string, ips []net.IP) error {
 	return privateaddr.CheckListedHost(host, ips, isPrivateIP)
-}
-
-// checkListedIPAddrs applies checkListed to ips.
-func checkListedIPAddrs(checkListed listedHostCheck, host string, ips []net.IPAddr) error {
-	addrs := make([]net.IP, 0, len(ips))
-	for _, ipAddr := range ips {
-		addrs = append(addrs, ipAddr.IP)
-	}
-	if err := checkListed(host, addrs); err != nil {
-		return fmt.Errorf("SSRF protection: %w", err)
-	}
-	return nil
-}
-
-// rejectPrivateIPs returns the SSRF error for the first private/internal address host resolved to.
-func rejectPrivateIPs(host string, ips []net.IPAddr) error {
-	for _, ipAddr := range ips {
-		if isPrivateIP(ipAddr.IP) {
-			return fmt.Errorf("SSRF protection: %s resolves to private/internal IP %s", host, ipAddr.IP)
-		}
-	}
-	return nil
-}
-
-// dialFirstReachable tries the already validated addresses in order, through
-// proxyURL when it is non-nil, and returns the first connection, so the dial
-// never resolves host again.
-func dialFirstReachable(ctx context.Context, dialer *net.Dialer, network, host, port string, ips []net.IPAddr, proxyURL *url.URL) (net.Conn, error) {
-	addrs := make([]net.IP, 0, len(ips))
-	for _, ipAddr := range ips {
-		addrs = append(addrs, ipAddr.IP)
-	}
-	conn, err := proxytunnel.DialEach(ctx, dialer, network, proxyURL, addrs, port)
-	if err != nil {
-		return nil, fmt.Errorf("failed to connect to %s: %w", host, err)
-	}
-	return conn, nil
 }
 
 // fetchClientMetadata fetches and validates OAuth client metadata from an HTTPS URL

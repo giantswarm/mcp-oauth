@@ -239,30 +239,20 @@ Transport: &http.Transport{
 
 #### Blocked IP Ranges
 
-- **IPv4 Private Ranges**:
-  - `10.0.0.0/8` (10.x.x.x)
-  - `172.16.0.0/12` (172.16.x.x - 172.31.x.x)
-  - `192.168.0.0/16` (192.168.x.x)
-  - `127.0.0.0/8` (loopback)
-  - `169.254.0.0/16` (link-local)
+Every guarded client (CIMD metadata, the `providers/oidc` SSRF-safe and host-scoped clients, and the public `outbound` transport) refuses the same addresses: every address that is not globally reachable, as `code.dny.dev/ssrf` classifies it. An IPv4 address in IPv6 form (`::ffff:10.0.0.1`) is checked as IPv4.
 
-- **IPv6 Private Ranges**:
-  - `::1` (loopback)
-  - `fc00::/7` (unique local addresses)
-  - `fd00::/8` (commonly used ULA subset)
-  - `fe80::/10` (link-local)
+- **IPv4**: loopback `127.0.0.0/8`, RFC 1918 (`10/8`, `172.16/12`, `192.168/16`), link-local `169.254.0.0/16` with the cloud metadata address, `0.0.0.0/8`, shared address space `100.64.0.0/10`, the documentation, benchmarking, multicast and reserved ranges, and broadcast.
+- **IPv6**: everything outside the global unicast range `2000::/3` (`::`, `::1`, `fc00::/7`, `fe80::/10`, multicast, IPv4-mapped forms) and the special-purpose ranges inside it (6to4 `2002::/16`, documentation `2001:db8::/32`, ...). An address behind the NAT64 prefix `64:ff9b::/96` is checked as the IPv4 address it carries, so an IPv6-only cluster with DNS64 reaches public IPv4 destinations and `64:ff9b::a9fe:a9fe` stays refused.
 
-- **IPv4-Mapped IPv6 Addresses** (critical bypass prevention):
-  - `::ffff:127.0.0.1` (mapped loopback)
-  - `::ffff:10.0.0.1` (mapped private IPs)
+A host on a private-host list (`AllowPrivateIPJWKSHosts`, `AllowPrivateIPClientMetadataHosts`, `outbound.Options.PrivateHosts`) additionally reaches RFC 1918 and RFC 4193 addresses, never loopback, link-local or unspecified.
 
-**Implementation**: `server/cimd.go` - `isPrivateIP()`, `createSSRFProtectedTransport()`
+**Implementation**: `internal/egress` (the guard, the dialer and the redirect policy), used by `server/cimd.go`, `providers/oidc` and `outbound`
 
 The guarded dialers try every validated address in the order DNS returned them and use the first that connects. As `net.Dialer` does, each attempt gets the time left divided by the addresses left, with a two-second floor, so an address that drops packets does not use up the whole dial timeout.
 
 #### Egress Proxies
 
-The guarded dialers (CIMD metadata, and the `providers/oidc` SSRF-safe and host-scoped clients) honor `HTTPS_PROXY` and `NO_PROXY`. A proxied connection is a `CONNECT` tunnel to the IP the guard validated, never to the hostname, so the proxy does not resolve the host again and the connection-time check still covers the address reached. TLS through the tunnel verifies the original hostname.
+The guarded dialers (CIMD metadata, the `providers/oidc` SSRF-safe and host-scoped clients, and the `outbound` transport) honor `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`: an `https` request uses `HTTPS_PROXY`, an `http` request (only to a listed private host) uses `HTTP_PROXY`, and either way the proxy is asked for a `CONNECT` tunnel. A host that `NO_PROXY` matches is dialed directly and keeps the full guard. A proxied connection is a `CONNECT` tunnel to the IP the guard validated, never to the hostname, so the proxy does not resolve the host again and the connection-time check still covers the address reached. TLS through the tunnel verifies the original hostname.
 
 - The host is still resolved locally, so the server needs DNS for the hosts it fetches from.
 - When `HTTPS_PROXY` is set, these fetches go through the proxy even if a direct connection would work. A proxy that only admits listed domain names refuses a `CONNECT` to an IP, and the fetch fails closed; list such hosts in `NO_PROXY` to reach them directly. For CIMD, pre-register the clients in `PreRegisteredClientMetadata` instead, so no fetch happens (draft-03 §9.2), and set `RestrictClientMetadata` to refuse every other client ID without a request. A `CONNECT` by hostname is not offered: it would move the last DNS lookup, and with it the §10.7 special-use check, into the proxy.
@@ -270,6 +260,14 @@ The guarded dialers (CIMD metadata, and the `providers/oidc` SSRF-safe and host-
 - Each validated address is its own `CONNECT`, tried in turn under the same time split as a direct dial. Reaching the proxy and its answer to `CONNECT` are bounded by the attempt's share of the dialer timeout.
 
 **Implementation**: `internal/proxytunnel`
+
+#### Redirects
+
+net/http copies the first request's headers onto every redirect and drops only `Authorization`, `Cookie` and `WWW-Authenticate`, and only when the host leaves the original domain: a custom header such as `X-API-Key` follows every redirect. The SSRF-safe clients of `providers/oidc` and `outbound.NewClient` use `outbound.CheckRedirect` instead: once the chain leaves the first request's origin (scheme, host and port) it keeps only `Accept`, `Accept-Encoding`, `Accept-Language`, `Cache-Control`, `Content-Type`, `Mcp-Protocol-Version` and `User-Agent` (no `Referer`, whose query may carry a credential), and it refuses a 307 or 308 that would resend a request body to another origin. The guarded transport applies the same rule again when it sends the request, after the client has added cookie jar cookies, so the host-scoped clients and a client with another redirect policy are covered too. A redirect target is dialed through the same guard as the first request. The host-scoped clients refuse every redirect to another host or port.
+
+#### TLS-intercepting proxies
+
+TLS runs end to end through the `CONNECT` tunnel and is verified against the system trust store or the configured CA pool. A proxy that intercepts TLS fails that verification unless its CA is configured explicitly (`outbound.Options.InterceptingProxyCA`); such a proxy decrypts the traffic and sees every credential sent through it.
 
 ### DoS Protection (Multi-Level)
 
@@ -512,15 +510,18 @@ httpClient := &http.Client{
         if err := ValidateExternalURL(req.URL.String(), "redirect target"); err != nil {
             return fmt.Errorf("invalid redirect target: %w", err)
         }
-        return nil
+        // SECURITY: Resolve the target host and refuse an internal address
+        return refuseInternalRedirectTarget(req)
     },
 }
 ```
 
 **Prevents**:
 - Redirect loops (DoS)
-- SSRF via redirect to private IP after initial validation
+- SSRF via redirect to a private IP literal, or to a host name that resolves to an internal address (the same address rule as the guarded transport)
 - Redirect chain length attacks
+
+The issuer itself is operator configuration and may be private, so the default discovery client keeps the standard dialer: a private or loopback issuer and a proxy that allows by domain name keep working. The redirect check runs when the redirect is followed, not at connect time. Discovery sends no credentials.
 
 #### Connection Timeout
 

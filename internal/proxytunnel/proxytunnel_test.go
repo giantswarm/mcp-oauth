@@ -119,19 +119,24 @@ func TestDialStopsWhenTheContextEnds(t *testing.T) {
 
 func TestFromEnvironmentHonorsNoProxy(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "http://proxy.internal:3128")
+	t.Setenv("HTTP_PROXY", "http://plain-proxy.internal:3128")
 	t.Setenv("NO_PROXY", ".svc,dex.example.org")
 
 	selector := proxytunnel.FromEnvironment()
 
-	proxyURL, err := selector("client.example.com", "443")
+	proxyURL, err := selector("https", "client.example.com", "443")
 	require.NoError(t, err)
 	require.Equal(t, "http://proxy.internal:3128", proxyURL.String())
 
-	proxyURL, err = selector("dex.example.org", "443")
+	proxyURL, err = selector("http", "client.example.com", "80")
+	require.NoError(t, err)
+	require.Equal(t, "http://plain-proxy.internal:3128", proxyURL.String(), "an http request uses HTTP_PROXY")
+
+	proxyURL, err = selector("https", "dex.example.org", "443")
 	require.NoError(t, err)
 	require.Nil(t, proxyURL)
 
-	proxyURL, err = selector("keys.cluster.svc", "443")
+	proxyURL, err = selector("http", "keys.cluster.svc", "80")
 	require.NoError(t, err)
 	require.Nil(t, proxyURL)
 }
