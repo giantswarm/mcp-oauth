@@ -20,9 +20,13 @@ const omitTestIDToken = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyIn
 // removes the upstream id_token from the authorization_code response and
 // keeps it in the stored provider token.
 func TestOmitIDTokenInTokenResponse_AuthorizationCode(t *testing.T) {
-	for _, omit := range []bool{false, true} {
-		t.Run(map[bool]string{false: "off", true: "on"}[omit], func(t *testing.T) {
-			ctx := context.Background()
+	for _, testCase := range []struct {
+		name string
+		omit bool
+	}{{name: "off"}, {name: "on", omit: true}} {
+		t.Run(testCase.name, func(t *testing.T) {
+			ctx := t.Context()
+			omit := testCase.omit
 			srv, store, _ := setupFlowTestServer(t)
 			srv.Config.OmitIDTokenInTokenResponse = omit
 
@@ -77,9 +81,13 @@ func TestOmitIDTokenInTokenResponse_AuthorizationCode(t *testing.T) {
 // the upstream id_token from the refresh_token response and keeps it in the
 // stored provider token.
 func TestOmitIDTokenInTokenResponse_RefreshToken(t *testing.T) {
-	for _, omit := range []bool{false, true} {
-		t.Run(map[bool]string{false: "off", true: "on"}[omit], func(t *testing.T) {
-			ctx := context.Background()
+	for _, testCase := range []struct {
+		name string
+		omit bool
+	}{{name: "off"}, {name: "on", omit: true}} {
+		t.Run(testCase.name, func(t *testing.T) {
+			ctx := t.Context()
+			omit := testCase.omit
 			srv, store, provider := setupFlowTestServer(t)
 			srv.Config.OmitIDTokenInTokenResponse = omit
 
