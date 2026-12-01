@@ -20,6 +20,7 @@ This folder contains the documentation for the mcp-oauth library.
 | [MCP 2026-07-28](./mcp-2026-07-28.md) | Authorization audit, known gaps, and consumer inventory |
 | [MCP 2025-11-25](./mcp-2025-11-25.md) | New MCP specification features and migration |
 | [Client ID Metadata Documents](./cimd.md) | URL-based client IDs with dynamic metadata discovery |
+| [Guarded outbound calls](./outbound.md) | The `outbound` transport: internal addresses, proxies, redirects |
 | [Security Architecture](../SECURITY_ARCHITECTURE.md) | Deep technical security implementation details |
 
 ## Security Assessments

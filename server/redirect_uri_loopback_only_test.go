@@ -47,6 +47,13 @@ func TestRestrictRegistrationToLoopbackRedirectURIs(t *testing.T) {
 		require.Equal(t, RedirectURIErrorCategoryLoopbackRequired, GetRedirectURIErrorCategory(err))
 	})
 
+	t.Run("on refuses before resolving the host", func(t *testing.T) {
+		srv := newTestServerWithSecurityConfig(testSecurityConfig{productionMode: true, dnsValidation: true})
+		srv.Config.RestrictRegistrationToLoopbackRedirectURIs = true
+		err := srv.ValidateRedirectURIForRegistration(t.Context(), "https://app.example.com/callback")
+		require.Equal(t, RedirectURIErrorCategoryLoopbackRequired, GetRedirectURIErrorCategory(err))
+	})
+
 	t.Run("on refuses RegisterClient", func(t *testing.T) {
 		srv := newTestServerWithSecurityConfig(defaultTestSecurityConfig())
 		srv.Config.RestrictRegistrationToLoopbackRedirectURIs = true

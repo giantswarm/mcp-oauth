@@ -569,3 +569,18 @@ func TestDiscoveryClient_ClearCache(t *testing.T) {
 		t.Error("cache should be empty after ClearCache()")
 	}
 }
+
+// TestDiscoveryRefusesARedirectToAnInternalName pins that the default client
+// refuses a redirect to a host name that resolves to an internal address,
+// while the private issuer itself stays reachable.
+func TestDiscoveryRefusesARedirectToAnInternalName(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://localhost:1/.well-known/openid-configuration", http.StatusFound)
+	}))
+	t.Cleanup(srv.Close)
+
+	client := NewDiscoveryClientWithOptions(nil, time.Minute, slog.Default(), WithSkipValidation())
+	_, err := client.Discover(t.Context(), srv.URL)
+	require.ErrorIs(t, err, ErrRestrictedAddress)
+	require.ErrorContains(t, err, `"localhost" resolves to private/internal IP`)
+}

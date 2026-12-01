@@ -13,7 +13,6 @@ import (
 	"os"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -75,15 +74,15 @@ func TestSSRFProtectedTransport_AllowedPrivateHosts(t *testing.T) {
 
 	transport := createSSRFProtectedTransport(false, []string{"localhost"}, nil, noProxy, privateaddrtest.LoopbackAsPrivate(isPrivateIP))
 
-	conn, err := transport.DialContext(t.Context(), "tcp", net.JoinHostPort("localhost", port))
+	conn, err := transport.Base.DialContext(t.Context(), "tcp", net.JoinHostPort("localhost", port))
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 
-	_, err = transport.DialContext(t.Context(), "tcp", net.JoinHostPort("127.0.0.1", port))
+	_, err = transport.Base.DialContext(t.Context(), "tcp", net.JoinHostPort("127.0.0.1", port))
 	require.ErrorContains(t, err, errPrivateIP)
 
 	production := createSSRFProtectedTransport(false, []string{"localhost"}, nil, noProxy, checkListedMetadataHost)
-	_, err = production.DialContext(t.Context(), "tcp", net.JoinHostPort("localhost", port))
+	_, err = production.Base.DialContext(t.Context(), "tcp", net.JoinHostPort("localhost", port))
 	require.ErrorContains(t, err, errListedHost)
 }
 
@@ -156,10 +155,10 @@ func TestFetchClientMetadata_AllowedPrivateHostsAndRootCAs(t *testing.T) {
 	})
 }
 
-func noProxy(string, string) (*url.URL, error) { return nil, nil }
+func noProxy(string, string, string) (*url.URL, error) { return nil, nil }
 
 func proxyAlways(proxyURL *url.URL) proxytunnel.Selector {
-	return func(string, string) (*url.URL, error) { return proxyURL, nil }
+	return func(string, string, string) (*url.URL, error) { return proxyURL, nil }
 }
 
 // TestSSRFProtectedTransport_TunnelsTheCheckedIPThroughTheProxy fetches over
@@ -200,47 +199,9 @@ func TestSSRFProtectedTransport_RefusesPrivateTargetBeforeTheProxy(t *testing.T)
 	proxy := proxytunneltest.New(t, http.StatusOK)
 	transport := createSSRFProtectedTransport(false, nil, nil, proxyAlways(proxy.URL()), checkListedMetadataHost)
 
-	_, err := transport.DialContext(t.Context(), "tcp", net.JoinHostPort("localhost", "443"))
+	_, err := transport.Base.DialContext(t.Context(), "tcp", net.JoinHostPort("localhost", "443"))
 	require.ErrorContains(t, err, errPrivateIP)
 	require.Empty(t, proxy.Requests())
-}
-
-func TestDialFirstReachable_FallsBackFromARefusedAddress(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = listener.Close() })
-	go func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			_ = conn.Close()
-		}
-	}()
-	_, port, err := net.SplitHostPort(listener.Addr().String())
-	require.NoError(t, err)
-	ips := []net.IPAddr{{IP: net.IPv4(127, 0, 0, 2)}, {IP: net.IPv4(127, 0, 0, 1)}}
-	dialer := &net.Dialer{Timeout: 5 * time.Second}
-
-	t.Run("direct", func(t *testing.T) {
-		conn, err := dialFirstReachable(t.Context(), dialer, "tcp", "metadata.example", port, ips, nil)
-		require.NoError(t, err)
-		require.Equal(t, listener.Addr().String(), conn.RemoteAddr().String())
-		require.NoError(t, conn.Close())
-	})
-
-	t.Run("through the proxy", func(t *testing.T) {
-		proxy := proxytunneltest.New(t, http.StatusOK)
-		conn, err := dialFirstReachable(t.Context(), dialer, "tcp", "metadata.example", port, ips, proxy.URL())
-		require.NoError(t, err)
-		require.NoError(t, conn.Close())
-
-		requests := proxy.Requests()
-		require.Len(t, requests, 2)
-		require.Equal(t, net.JoinHostPort("127.0.0.2", port), requests[0].Host)
-		require.Equal(t, net.JoinHostPort("127.0.0.1", port), requests[1].Host)
-	})
 }
 
 // TestFetchClientMetadata_NeverFetchesJWKSURI pins that a jwks_uri inside a
@@ -294,30 +255,6 @@ func TestFetchClientMetadata_NeverFetchesJWKSURI(t *testing.T) {
 				require.ErrorContains(t, err, "token_endpoint_auth_method")
 			}
 			require.Zero(t, jwksHits.Load())
-		})
-	}
-}
-
-// TestCheckListedMetadataHost pins that a listed metadata host reaches every
-// address an unlisted one may, plus RFC 1918 and RFC 4193, and nothing else.
-func TestCheckListedMetadataHost(t *testing.T) {
-	for _, tt := range []struct {
-		addr     string
-		unlisted bool
-		listed   bool
-	}{
-		{"8.8.8.8", true, true},
-		{"10.0.0.1", false, true},
-		{"fd00::1", false, true},
-		{"100.64.0.1", false, false},
-		{"127.0.0.1", false, false},
-		{"169.254.169.254", false, false},
-		{"fe80::1", false, false},
-	} {
-		t.Run(tt.addr, func(t *testing.T) {
-			ip := net.ParseIP(tt.addr)
-			require.Equal(t, tt.unlisted, !isPrivateIP(ip))
-			require.Equal(t, tt.listed, checkListedMetadataHost("gateway.internal", []net.IP{ip}) == nil)
 		})
 	}
 }

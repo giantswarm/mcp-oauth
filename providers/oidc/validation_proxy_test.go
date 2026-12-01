@@ -17,7 +17,7 @@ import (
 )
 
 func proxyAlways(proxyURL *url.URL) proxytunnel.Selector {
-	return func(string, string) (*url.URL, error) { return proxyURL, nil }
+	return func(string, string, string) (*url.URL, error) { return proxyURL, nil }
 }
 
 // TestHostScopedDialTunnelsTheCheckedIP pins that a proxied guarded dial asks

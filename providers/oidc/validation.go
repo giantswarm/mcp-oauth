@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/giantswarm/mcp-oauth/internal/egress"
 	"github.com/giantswarm/mcp-oauth/internal/privateaddr"
 	"github.com/giantswarm/mcp-oauth/internal/proxytunnel"
 )
@@ -253,19 +254,13 @@ func ValidateGroups(groups []string, maxGroups int) ([]string, bool, error) {
 	return result, truncated, nil
 }
 
-// isPrivateOrRestrictedIP checks if an IP address is private, loopback, link-local, or unspecified.
-// This is used for DNS rebinding protection to validate resolved IPs.
-//
-// Blocked address types:
-//   - Loopback: 127.0.0.0/8, ::1
-//   - Private: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16
-//   - Link-local: 169.254.0.0/16, fe80::/10 (includes cloud metadata services)
-//   - Unspecified: 0.0.0.0, :: (can be abused in some SSRF scenarios)
+// isPrivateOrRestrictedIP reports whether the guarded clients refuse ip: every
+// address that is not globally reachable, among them loopback, RFC 1918 and
+// RFC 4193, link-local (with the cloud metadata address), unspecified, CGNAT
+// and multicast, with an IPv4 address in IPv6 form checked as IPv4. It is the
+// guard of the outbound package, shared by every guarded client.
 func isPrivateOrRestrictedIP(ip net.IP) bool {
-	if ip == nil {
-		return false
-	}
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+	return egress.Restricted(ip)
 }
 
 // SSRFSafeDialContext creates a DialContext function that validates resolved IPs
@@ -275,7 +270,8 @@ func isPrivateOrRestrictedIP(ip net.IP) bool {
 //
 // Security Features:
 //   - Validates each resolved IP before allowing connection
-//   - Blocks loopback, private, and link-local addresses
+//   - Blocks every address that is not globally reachable (loopback, private,
+//     link-local, unspecified, IPv4-mapped forms of these, ...)
 //   - Prevents access to cloud metadata services (169.254.169.254)
 //   - Honors HTTPS_PROXY and NO_PROXY: a proxied connection is a CONNECT
 //     tunnel to the validated IP, so the proxy never resolves the host again
@@ -286,79 +282,35 @@ func isPrivateOrRestrictedIP(ip net.IP) bool {
 //	    DialContext: SSRFSafeDialContext(&net.Dialer{Timeout: 10 * time.Second}),
 //	}
 //	client := &http.Client{Transport: transport}
+//
+// Prefer the outbound package, which also drops credentials on a redirect to
+// another origin.
 func SSRFSafeDialContext(dialer *net.Dialer) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return ssrfSafeDialContext(dialer, proxytunnel.FromEnvironment())
 }
 
 func ssrfSafeDialContext(dialer *net.Dialer, proxyFor proxytunnel.Selector) dialContextFunc {
-	return func(ctx context.Context, network, addr string) (net.Conn, error) {
-		// Extract host from address (addr is "host:port")
-		host, port, err := net.SplitHostPort(addr)
-		if err != nil {
-			return nil, fmt.Errorf("invalid address %q: %w", addr, err)
-		}
-
-		// Resolve the hostname to IP addresses
-		ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
-		if err != nil {
-			return nil, fmt.Errorf("DNS resolution failed for %q: %w", host, err)
-		}
-
-		if len(ips) == 0 {
-			return nil, fmt.Errorf("no IP addresses found for %q", host)
-		}
-
-		// SECURITY: Validate ALL resolved IPs before attempting any connection
-		// This prevents DNS rebinding attacks where the first IP is public but others are private
-		for _, ip := range ips {
-			if isPrivateOrRestrictedIP(ip) {
-				return nil, fmt.Errorf("%w: %q resolved to restricted IP %s", ErrRestrictedAddress, host, ip)
-			}
-		}
-
-		return dialValidated(ctx, dialer, network, host, port, ips, proxyFor)
-	}
-}
-
-// dialValidated tries the IPs the guard already accepted in order, through a
-// CONNECT tunnel per IP when the environment names a proxy for host, so
-// neither the dial nor the proxy resolves host again.
-func dialValidated(ctx context.Context, dialer *net.Dialer, network, host, port string, ips []net.IP, proxyFor proxytunnel.Selector) (net.Conn, error) {
-	proxyURL, err := proxyFor(host, port)
-	if err != nil {
-		return nil, fmt.Errorf("failed to select a proxy for %q: %w", host, err)
-	}
-	conn, err := proxytunnel.DialEach(ctx, dialer, network, proxyURL, ips, port)
-	if err != nil {
-		return nil, fmt.Errorf("failed to connect to %q: %w", host, err)
-	}
-	return conn, nil
+	return egress.DialContext(dialer, egress.Policy{ProxyFor: proxyFor})
 }
 
 // dialContextFunc is the DialContext signature shared by the package's HTTP
 // clients.
 type dialContextFunc = func(ctx context.Context, network, addr string) (net.Conn, error)
 
-// newHTTPClient builds every HTTP client in this package, so the transport
-// tuning and the TLS decision have a single definition. The clients differ on
-// four arguments only:
+// newHTTPClient builds the unguarded client of this package, for an
+// operator-configured endpoint. The guarded clients are built by
+// newGuardedHTTPClient on the outbound package's transport.
 //
-//   - dialFor selects the dial guard: SSRF-safe, private-IP, or host-scoped.
-//   - pinHost refuses a redirect to another host. Set it whenever dialFor
-//     cannot filter private IPs for every host, so a redirect cannot pivot the
-//     fetch to an internal target the dialer would have to allow.
+//   - dialFor selects the dialer.
+//   - pinHost refuses a redirect to another host, so a redirect cannot pivot
+//     the fetch to an internal target the dialer cannot filter.
 //   - proxy makes the transport honor the HTTP_PROXY, HTTPS_PROXY and NO_PROXY
-//     variables. Set it only where dialFor guards nothing: a transport-level
-//     proxy dials the proxy, so a guard would inspect the proxy address instead
-//     of the target. The guarded dialers reach the proxy themselves, through a
-//     CONNECT tunnel to the IP they validated.
+//     variables with a CONNECT by hostname.
 //   - rootCAs, when non-nil, is the explicit CA pool the client verifies
 //     against (for an internal-CA IdP); nil keeps the default (system pool)
 //     verification.
 //
-// Only RootCAs is set on the TLS config, never InsecureSkipVerify, so the
-// "never InsecureSkipVerify" invariant holds on every client, including the
-// permissive ones where the SSRF dial guard is relaxed.
+// Only RootCAs is set on the TLS config, never InsecureSkipVerify.
 func newHTTPClient(timeout time.Duration, dialFor func(*net.Dialer) dialContextFunc, pinHost, proxy bool, rootCAs *x509.CertPool) *http.Client {
 	if timeout == 0 {
 		timeout = DefaultHTTPTimeout
@@ -415,18 +367,43 @@ func defaultDialContext(dialer *net.Dialer) dialContextFunc { return dialer.Dial
 //
 // Security Features:
 //   - DNS Rebinding Protection: Validates resolved IPs at connection time
-//   - SSRF Protection: Blocks private, loopback, and link-local addresses
+//   - SSRF Protection: Blocks every address that is not globally reachable
+//   - HTTPS only; HTTPS_PROXY and NO_PROXY honored through a CONNECT tunnel
+//     to the validated IP
+//   - Redirects: no credential header reaches another origin
+//     (outbound.CheckRedirect)
 //   - TLS Verification: enforced (never InsecureSkipVerify)
+//
+// It is the outbound package's transport with this package's timeouts, so
+// its Transport is not an *http.Transport. It refuses plain http and, besides
+// loopback, private and link-local addresses, shared address space
+// (100.64.0.0/10), 6to4, benchmarking and the other special-purpose ranges.
 //
 // Example:
 //
 //	client := NewSSRFSafeHTTPClient(30*time.Second, nil)
 //	resp, err := client.Get("https://example.com/jwks")
 func NewSSRFSafeHTTPClient(timeout time.Duration, rootCAs *x509.CertPool) *http.Client {
-	return newHTTPClient(timeout, SSRFSafeDialContext,
-		false, // pinHost: the dial guard already blocks redirects to private IPs
-		false, // proxy: the dial guard tunnels through the proxy itself
-		rootCAs)
+	return newGuardedHTTPClient(timeout, egress.Policy{}, rootCAs, egress.CheckRedirect)
+}
+
+// newGuardedHTTPClient builds a client on the guarded transport that the
+// outbound package exports, with this package's timeouts.
+func newGuardedHTTPClient(timeout time.Duration, policy egress.Policy, rootCAs *x509.CertPool, checkRedirect func(*http.Request, []*http.Request) error) *http.Client {
+	if timeout == 0 {
+		timeout = DefaultHTTPTimeout
+	}
+	return &http.Client{
+		Transport: egress.NewTransport(egress.Options{
+			Policy:                policy,
+			RootCAs:               rootCAs,
+			DialTimeout:           timeout,
+			ResponseHeaderTimeout: timeout,
+			MaxIdleConns:          DefaultMaxIdleConns,
+		}),
+		Timeout:       timeout,
+		CheckRedirect: checkRedirect,
+	}
 }
 
 // NewPrivateIPAllowedHTTPClient returns the same client as
@@ -476,15 +453,6 @@ func refuseNonOKConnect(_ context.Context, _ *url.URL, connectReq *http.Request,
 	return &proxytunnel.ConnectRefusedError{Target: connectReq.Host, StatusCode: connectRes.StatusCode, Status: connectRes.Status}
 }
 
-func guardSSRF(host string, ips []net.IP) error {
-	for _, ip := range ips {
-		if isPrivateOrRestrictedIP(ip) {
-			return fmt.Errorf("%w: %q resolved to restricted IP %s", ErrRestrictedAddress, host, ip)
-		}
-	}
-	return nil
-}
-
 // HostScopedPrivateIPDialContext creates a DialContext that lets the listed
 // hostnames resolve to RFC 1918 and RFC 4193 addresses; loopback, link-local
 // and unspecified addresses stay refused for them. Hosts match
@@ -507,33 +475,13 @@ func checkListedHost(host string, ips []net.IP) error {
 }
 
 func hostScopedPrivateIPDialContext(dialer *net.Dialer, allowedHosts []string, proxyFor proxytunnel.Selector, checkListed listedHostCheck) dialContextFunc {
-	allowed := privateaddr.NewHostSet(allowedHosts)
-	return func(ctx context.Context, network, addr string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(addr)
-		if err != nil {
-			return nil, fmt.Errorf("invalid address %q: %w", addr, err)
-		}
-
-		ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
-		if err != nil {
-			return nil, fmt.Errorf("DNS resolution failed for %q: %w", host, err)
-		}
-		if len(ips) == 0 {
-			return nil, fmt.Errorf("no IP addresses found for %q", host)
-		}
-
-		if allowed.Contains(host) {
-			if err := checkListed(host, ips); err != nil {
-				return nil, fmt.Errorf("%w: %w", ErrRestrictedAddress, err)
-			}
-		} else if err := guardSSRF(host, ips); err != nil {
-			return nil, err
-		}
-
-		return dialValidated(ctx, dialer, network, host, port, ips, proxyFor)
-	}
+	return egress.DialContext(dialer, egress.Policy{PrivateHosts: allowedHosts, ProxyFor: proxyFor, CheckListed: checkListed})
 }
 
+// NewHostScopedPrivateIPHTTPClient is built on the outbound package's
+// transport, so its Transport is not an *http.Transport; plain http is sent
+// to the listed hosts only.
+//
 // NewHostScopedPrivateIPHTTPClient creates an HTTP client that lets the listed
 // hostnames resolve to RFC 1918 and RFC 4193 addresses, never to loopback,
 // link-local or unspecified addresses. All other hosts go through
@@ -548,13 +496,9 @@ func NewHostScopedPrivateIPHTTPClient(allowedHosts []string, timeout time.Durati
 }
 
 func newHostScopedPrivateIPHTTPClient(allowedHosts []string, timeout time.Duration, rootCAs *x509.CertPool, checkListed listedHostCheck) *http.Client {
-	dialFor := func(dialer *net.Dialer) dialContextFunc {
-		return hostScopedPrivateIPDialContext(dialer, allowedHosts, proxytunnel.FromEnvironment(), checkListed)
-	}
-	return newHTTPClient(timeout, dialFor,
-		true,  // pinHost: private IPs are allowed for the listed hosts
-		false, // proxy: the dial guard tunnels through the proxy itself
-		rootCAs)
+	// Redirects stay pinned to the original host: private IPs are allowed for
+	// the listed hosts.
+	return newGuardedHTTPClient(timeout, egress.Policy{PrivateHosts: allowedHosts, CheckListed: checkListed}, rootCAs, blockCrossHostRedirect)
 }
 
 // blockCrossHostRedirect refuses a redirect whose target host or port differs

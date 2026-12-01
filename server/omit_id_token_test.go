@@ -14,20 +14,27 @@ import (
 	"github.com/giantswarm/mcp-oauth/storage"
 )
 
+// omitTestRedirectURI is a loopback URI, so registration resolves no host in DNS.
+const omitTestRedirectURI = "http://127.0.0.1:43210/callback"
+
 const omitTestIDToken = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyIn0.signature" //nolint:gosec // test value
 
 // TestOmitIDTokenInTokenResponse_AuthorizationCode checks that the option
 // removes the upstream id_token from the authorization_code response and
 // keeps it in the stored provider token.
 func TestOmitIDTokenInTokenResponse_AuthorizationCode(t *testing.T) {
-	for _, omit := range []bool{false, true} {
-		t.Run(map[bool]string{false: "off", true: "on"}[omit], func(t *testing.T) {
-			ctx := context.Background()
+	for _, testCase := range []struct {
+		name string
+		omit bool
+	}{{name: "off"}, {name: "on", omit: true}} {
+		t.Run(testCase.name, func(t *testing.T) {
+			ctx := t.Context()
+			omit := testCase.omit
 			srv, store, _ := setupFlowTestServer(t)
 			srv.Config.OmitIDTokenInTokenResponse = omit
 
 			client, _, err := srv.RegisterClient(ctx, "Test Client", ClientTypeConfidential, "",
-				[]string{"https://example.com/callback"}, []string{"openid"}, "192.168.1.100", 10)
+				[]string{omitTestRedirectURI}, []string{"openid"}, "192.168.1.100", 10)
 			require.NoError(t, err)
 
 			verifier := testutil.GenerateRandomString(testPKCEVerifierLength)
@@ -45,7 +52,7 @@ func TestOmitIDTokenInTokenResponse_AuthorizationCode(t *testing.T) {
 			authCode := &storage.AuthorizationCode{
 				Code:                testutil.GenerateRandomString(32),
 				ClientID:            client.ClientID,
-				RedirectURI:         "https://example.com/callback",
+				RedirectURI:         omitTestRedirectURI,
 				Scope:               "openid",
 				CodeChallenge:       base64.RawURLEncoding.EncodeToString(hash[:]),
 				CodeChallengeMethod: PKCEMethodS256,
@@ -57,7 +64,7 @@ func TestOmitIDTokenInTokenResponse_AuthorizationCode(t *testing.T) {
 			require.NoError(t, store.SaveAuthorizationCode(ctx, authCode))
 
 			token, _, err := srv.ExchangeAuthorizationCode(ctx, authCode.Code, client.ClientID,
-				"https://example.com/callback", "", verifier, "")
+				omitTestRedirectURI, "", verifier, "")
 			require.NoError(t, err)
 
 			if omit {
@@ -77,9 +84,13 @@ func TestOmitIDTokenInTokenResponse_AuthorizationCode(t *testing.T) {
 // the upstream id_token from the refresh_token response and keeps it in the
 // stored provider token.
 func TestOmitIDTokenInTokenResponse_RefreshToken(t *testing.T) {
-	for _, omit := range []bool{false, true} {
-		t.Run(map[bool]string{false: "off", true: "on"}[omit], func(t *testing.T) {
-			ctx := context.Background()
+	for _, testCase := range []struct {
+		name string
+		omit bool
+	}{{name: "off"}, {name: "on", omit: true}} {
+		t.Run(testCase.name, func(t *testing.T) {
+			ctx := t.Context()
+			omit := testCase.omit
 			srv, store, provider := setupFlowTestServer(t)
 			srv.Config.OmitIDTokenInTokenResponse = omit
 

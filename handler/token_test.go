@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
+
 	oauth "github.com/giantswarm/mcp-oauth"
 	"github.com/giantswarm/mcp-oauth/internal/constants"
 	"github.com/giantswarm/mcp-oauth/internal/testutil"
@@ -398,5 +401,40 @@ func TestHandler_ServeToken_UnsupportedGrantType(t *testing.T) {
 
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want %d", w.Code, http.StatusBadRequest)
+	}
+}
+
+// TestHandler_writeTokenResponse_ExpiresIn checks that expires_in reports the
+// token's remaining lifetime, 0 for an expired token, and no value for a token
+// without expiry (RFC 6749 §5.1).
+func TestHandler_writeTokenResponse_ExpiresIn(t *testing.T) {
+	handler, store := setupTestHandler(t)
+	defer store.Stop()
+
+	for _, testCase := range []struct {
+		name      string
+		expiry    time.Time
+		wantValue bool
+		want      float64
+	}{
+		{name: "valid", expiry: time.Now().Add(10*time.Minute + 30*time.Second), wantValue: true, want: 630},
+		{name: "expired", expiry: time.Now().Add(-time.Minute), wantValue: true, want: 0},
+		{name: "no expiry"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			token := &oauth2.Token{AccessToken: "access-token", Expiry: testCase.expiry}
+
+			w := httptest.NewRecorder()
+			handler.writeTokenResponse(w, token, "")
+			require.Equal(t, http.StatusOK, w.Code)
+
+			var response map[string]any
+			require.NoError(t, json.NewDecoder(w.Body).Decode(&response))
+			expiresIn, ok := response["expires_in"]
+			require.Equal(t, testCase.wantValue, ok, "expires_in present")
+			if testCase.wantValue {
+				require.InDelta(t, testCase.want, expiresIn, 1)
+			}
+		})
 	}
 }

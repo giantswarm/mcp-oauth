@@ -83,11 +83,15 @@ const (
 // - Development: Relaxed validation
 //
 // With RestrictRegistrationToLoopbackRedirectURIs, only http and https
-// redirect URIs on a loopback host are accepted.
+// redirect URIs on a loopback host are accepted. That check runs first, so a
+// refused URI never triggers a DNS lookup of its host.
 func (s *Server) ValidateRedirectURIForRegistration(ctx context.Context, redirectURI string) error {
-	err := s.validateRedirectURIInternal(ctx, redirectURI)
-	if err == nil && s.Config.RestrictRegistrationToLoopbackRedirectURIs {
+	var err error
+	if s.Config.RestrictRegistrationToLoopbackRedirectURIs {
 		err = validateLoopbackRedirectURI(redirectURI)
+	}
+	if err == nil {
+		err = s.validateRedirectURIInternal(ctx, redirectURI)
 	}
 	if err != nil {
 		// Record security metric for monitoring/alerting

@@ -624,9 +624,14 @@ type Config struct {
 	// redirect URIs on a loopback host (localhost, 127.0.0.0/8, [::1]) in
 	// Dynamic Client Registration (RFC 7591) and client updates (RFC 7592).
 	// A registration with any other redirect URI is refused with
-	// invalid_redirect_uri. Clients that are not registered at /oauth/register
-	// (Client ID Metadata Documents, TrustedClients, seeded clients) are not
-	// affected.
+	// invalid_redirect_uri. Client ID Metadata Documents, including
+	// PreRegisteredClientMetadata, do not register at /oauth/register and are
+	// not affected. Clients already in the store keep their redirect URIs
+	// until they are updated. TrustedPublicRegistrationSchemes and
+	// TrustedPublicRegistrationRedirectURIs admit no URI this option accepts.
+	// A loopback redirect URI does not prove that a client is trusted or runs
+	// on the user's machine; TrustedClients still decides which clients skip
+	// the consent page.
 	//
 	// Default: false
 	RestrictRegistrationToLoopbackRedirectURIs bool
