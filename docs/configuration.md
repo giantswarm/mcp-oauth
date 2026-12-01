@@ -135,7 +135,7 @@ access, so the `0644` default still warns or fails strict mode.
 | `OAUTH_DEX_CLIENT_SECRET` | Secret, required for Dex |
 | `OAUTH_DEX_REDIRECT_URL` | Defaults to `OAUTH_ISSUER` + `/oauth/callback` |
 | `OAUTH_DEX_CONNECTOR_ID` | Dex connector to skip Dex's connector choice, for example `github` |
-| `OAUTH_DEX_SCOPES` | Comma-separated Dex scopes; an explicit list must contain `openid`. A client that sends its own `scope` gets only `openid`, `email`, `profile`, `groups`, `offline_access` and audience scopes from this list; list other scopes, such as `federated:id`, in `RequiredUpstreamScopes` too |
+| `OAUTH_DEX_SCOPES` | Comma-separated Dex scopes; an explicit list must contain `openid`. A client that sends its own `scope` gets only `openid`, `email`, `profile`, `groups`, `offline_access` and audience scopes from this list; list other scopes, such as `federated:id`, in the Go option [`RequiredUpstreamScopes`](#core-settings) too |
 | `OAUTH_DEX_AUDIENCES` | Comma-separated Dex cross-client IDs, requested through Dex's `audience:server:client_id:<id>` scopes |
 | `OAUTH_DEX_CA_FILE` | PEM bundle added to system trust; the combined loader shares the resolved pool between Dex and JWKS validation |
 | `OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_GOOGLE_REDIRECT_URL` | Required for Google |
