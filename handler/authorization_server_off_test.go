@@ -282,3 +282,26 @@ func TestDynamicClientRegistrationOff(t *testing.T) {
 	require.NotContains(t, metadata, "registration_endpoint")
 	require.Contains(t, metadata, "token_endpoint")
 }
+
+func TestProtectedResourceMetadata_AuthorizationServerOffMCPPathAlias(t *testing.T) {
+	const rootResource = "https://mcp.test.example"
+	h := newOffHandler(t, func(c *server.Config) {
+		c.ResourceIdentifier = rootResource
+		c.ResourceMetadataByPath = map[string]server.ProtectedResourceConfig{
+			"/": {ResourceIdentifier: rootResource, AuthorizationServers: []string{offDexIssuer}},
+		}
+	}, newOffIssuer(t).entry)
+	mux := http.NewServeMux()
+	h.RegisterOAuthRoutes(mux, OAuthRoutesOptions{IncludeMetadata: true, MCPPath: "/mcp"})
+
+	for _, target := range []string{"/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"} {
+		recorder := httptest.NewRecorder()
+		mux.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil))
+
+		require.Equal(t, http.StatusOK, recorder.Code, target)
+		var metadata map[string]any
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &metadata))
+		require.Equal(t, rootResource, metadata["resource"], target)
+		require.Equal(t, []any{offDexIssuer}, metadata["authorization_servers"], target)
+	}
+}
