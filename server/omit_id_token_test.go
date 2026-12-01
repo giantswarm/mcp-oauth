@@ -14,6 +14,9 @@ import (
 	"github.com/giantswarm/mcp-oauth/storage"
 )
 
+// omitTestRedirectURI is a loopback URI, so registration resolves no host in DNS.
+const omitTestRedirectURI = "http://127.0.0.1:43210/callback"
+
 const omitTestIDToken = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyIn0.signature" //nolint:gosec // test value
 
 // TestOmitIDTokenInTokenResponse_AuthorizationCode checks that the option
@@ -31,7 +34,7 @@ func TestOmitIDTokenInTokenResponse_AuthorizationCode(t *testing.T) {
 			srv.Config.OmitIDTokenInTokenResponse = omit
 
 			client, _, err := srv.RegisterClient(ctx, "Test Client", ClientTypeConfidential, "",
-				[]string{"https://example.com/callback"}, []string{"openid"}, "192.168.1.100", 10)
+				[]string{omitTestRedirectURI}, []string{"openid"}, "192.168.1.100", 10)
 			require.NoError(t, err)
 
 			verifier := testutil.GenerateRandomString(testPKCEVerifierLength)
@@ -49,7 +52,7 @@ func TestOmitIDTokenInTokenResponse_AuthorizationCode(t *testing.T) {
 			authCode := &storage.AuthorizationCode{
 				Code:                testutil.GenerateRandomString(32),
 				ClientID:            client.ClientID,
-				RedirectURI:         "https://example.com/callback",
+				RedirectURI:         omitTestRedirectURI,
 				Scope:               "openid",
 				CodeChallenge:       base64.RawURLEncoding.EncodeToString(hash[:]),
 				CodeChallengeMethod: PKCEMethodS256,
@@ -61,7 +64,7 @@ func TestOmitIDTokenInTokenResponse_AuthorizationCode(t *testing.T) {
 			require.NoError(t, store.SaveAuthorizationCode(ctx, authCode))
 
 			token, _, err := srv.ExchangeAuthorizationCode(ctx, authCode.Code, client.ClientID,
-				"https://example.com/callback", "", verifier, "")
+				omitTestRedirectURI, "", verifier, "")
 			require.NoError(t, err)
 
 			if omit {
