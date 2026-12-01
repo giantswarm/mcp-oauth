@@ -1418,11 +1418,11 @@ func (s *Server) generateAndStoreTokens(ctx context.Context, authCode *storage.A
 		TokenType:    tokenTypeForKeyBinding(dpopJKT),
 	}
 
-	// OIDC Compliance: Forward id_token from upstream provider to client
-	// Per OpenID Connect Core 1.0 Section 3.1.3.3, the id_token is REQUIRED in token responses
-	// for OIDC flows. This enables silent re-authentication with id_token_hint and login_hint.
+	// Forward the upstream provider's id_token to the client. The upstream
+	// token's aud is this server's upstream client, not the MCP client;
+	// OmitIDTokenInTokenResponse keeps it server-side.
 	idToken := ExtractIDToken(authCode.ProviderToken)
-	if idToken != "" {
+	if idToken != "" && !s.Config.OmitIDTokenInTokenResponse {
 		tokenResponse = tokenResponse.WithExtra(map[string]any{
 			"id_token": idToken,
 		})

@@ -59,6 +59,7 @@ func applySecureDefaults(config *Config, logger *slog.Logger) *Config {
 
 	// Validate trusted public registration HTTPS redirect URIs allowlist
 	validateTrustedPublicRegistrationRedirectURIs(config, logger)
+	warnTrustedRegistrationUnderLoopbackRestriction(config, logger)
 
 	// Validate ProviderTokenTTL configuration (SSO token forwarding)
 	validateProviderTokenTTLConfig(config, logger)
@@ -698,6 +699,24 @@ func logTrustedSchemesConfig(config *Config, logger *slog.Logger) {
 	if config.AllowPublicClientRegistration && len(config.TrustedPublicRegistrationSchemes) > 0 {
 		logger.Warn("TrustedPublicRegistrationSchemes is redundant when AllowPublicClientRegistration=true",
 			"recommendation", "Set AllowPublicClientRegistration=false")
+	}
+}
+
+// warnTrustedRegistrationUnderLoopbackRestriction warns that the trusted
+// registration allowlists cannot take effect while
+// RestrictRegistrationToLoopbackRedirectURIs is set: trusted schemes are custom
+// schemes and trusted redirect URIs are never loopback.
+func warnTrustedRegistrationUnderLoopbackRestriction(config *Config, logger *slog.Logger) {
+	if !config.RestrictRegistrationToLoopbackRedirectURIs {
+		return
+	}
+	if len(config.TrustedPublicRegistrationSchemes) > 0 {
+		logger.Warn("TrustedPublicRegistrationSchemes has no effect when RestrictRegistrationToLoopbackRedirectURIs=true",
+			"recommendation", "remove TrustedPublicRegistrationSchemes or set RestrictRegistrationToLoopbackRedirectURIs=false")
+	}
+	if len(config.TrustedPublicRegistrationRedirectURIs) > 0 {
+		logger.Warn("TrustedPublicRegistrationRedirectURIs has no effect when RestrictRegistrationToLoopbackRedirectURIs=true",
+			"recommendation", "remove TrustedPublicRegistrationRedirectURIs or set RestrictRegistrationToLoopbackRedirectURIs=false")
 	}
 }
 

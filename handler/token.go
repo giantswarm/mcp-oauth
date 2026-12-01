@@ -546,10 +546,9 @@ func (h *Handler) writeTokenResponse(w http.ResponseWriter, token *oauth2.Token,
 		response["scope"] = scope
 	}
 
-	// OIDC Compliance: Include id_token in response if present
-	// Per OpenID Connect Core 1.0 Section 3.1.3.3, the id_token is REQUIRED
-	// in token responses for OIDC flows. This enables clients to use
-	// id_token_hint and login_hint for silent re-authentication.
+	// Include the upstream provider's id_token if the token carries one. Its
+	// aud is this server's upstream client, not the MCP client;
+	// OmitIDTokenInTokenResponse keeps it server-side.
 	if idToken := server.ExtractIDToken(token); idToken != "" {
 		response["id_token"] = idToken
 	}

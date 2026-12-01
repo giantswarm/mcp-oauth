@@ -214,3 +214,56 @@ func TestServeClientManagement_DisabledByDefault(t *testing.T) {
 	require.NotContains(t, resp, "registration_access_token")
 	require.NotContains(t, resp, "registration_client_uri")
 }
+
+func TestServeClientManagement_PUT_RestrictRegistrationToLoopbackRedirectURIs(t *testing.T) {
+	h := setupManagementHandler(t)
+	h.server.Config.RestrictRegistrationToLoopbackRedirectURIs = true
+	// Loopback URIs, so no redirect URI resolves a host in DNS.
+	const registeredURI = "http://127.0.0.1:43210/callback"
+	const updatedURI = "http://[::1]:43211/callback"
+
+	body := fmt.Sprintf(`{"client_name":"loopback-client","redirect_uris":[%q]}`, registeredURI)
+	req := httptest.NewRequest(http.MethodPost, server.EndpointPathRegister, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+testRegistrationToken)
+	req.RemoteAddr = testClientRemoteAddr
+	w := httptest.NewRecorder()
+	h.ServeClientRegistration(w, req)
+	require.Equal(t, http.StatusCreated, w.Code, "body: %s", w.Body.String())
+	var registered map[string]any
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&registered))
+	clientID, ok := registered["client_id"].(string)
+	require.True(t, ok, "response should contain client_id")
+	token, ok := registered["registration_access_token"].(string)
+	require.True(t, ok, "response should contain registration_access_token")
+
+	put := func(redirectURI string) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"client_id":%q,"client_name":"updated-name","redirect_uris":[%q]}`, clientID, redirectURI)
+		req := httptest.NewRequest(http.MethodPut, server.EndpointPathClientManagement+clientID, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.RemoteAddr = testClientRemoteAddr
+		w := httptest.NewRecorder()
+		h.ServeClientManagement(w, req)
+		return w
+	}
+
+	// The trusted testapp scheme is not loopback, so the option refuses it.
+	w = put("testapp://oauth/callback")
+	require.Equal(t, http.StatusBadRequest, w.Code, "body: %s", w.Body.String())
+	var refused map[string]any
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&refused))
+	require.Equal(t, "invalid_redirect_uri", refused["error"])
+
+	// The refused update leaves the client and its registration token unchanged.
+	client, err := h.server.GetClient(t.Context(), clientID)
+	require.NoError(t, err)
+	require.Equal(t, []string{registeredURI}, client.RedirectURIs)
+	require.Equal(t, "loopback-client", client.ClientName)
+
+	w = put(updatedURI)
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	var updated map[string]any
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&updated))
+	require.Equal(t, []any{updatedURI}, updated["redirect_uris"])
+}

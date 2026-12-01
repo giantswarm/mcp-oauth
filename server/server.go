@@ -40,7 +40,8 @@ import (
 //   - ctx: the HTTP request context of the token exchange
 //   - userID: the authenticated user's identifier
 //   - familyID: the newly created token family ID (used as session ID)
-//   - token: the issued OAuth token (contains id_token in Extra for OIDC flows)
+//   - token: the token response issued to the client; it carries the upstream
+//     id_token in Extra for OIDC flows, unless OmitIDTokenInTokenResponse is set
 type SessionCreationHandler func(ctx context.Context, userID, familyID string, token *oauth2.Token)
 
 // SessionRevocationHandler is called when a token family is revoked (e.g., on logout).
