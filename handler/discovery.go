@@ -53,13 +53,8 @@ func (h *Handler) ServeProtectedResourceMetadata(w http.ResponseWriter, r *http.
 
 	resourcePath := h.extractResourcePath(r.URL.EscapedPath())
 	pathConfig := h.findPathConfig(resourcePath)
-	if resourcePath == "/" && pathConfig == nil {
-		resource := h.server.Config.GetResourceIdentifier()
-		if parsed, err := url.Parse(resource); err == nil {
-			if configuration := h.findPathConfig(parsed.EscapedPath()); configuration != nil && configuration.ResourceIdentifier == resource {
-				pathConfig = configuration
-			}
-		}
+	if pathConfig == nil {
+		pathConfig = h.mainResourceConfig()
 	}
 	metadata := h.buildProtectedResourceMetadata(resourcePath, pathConfig)
 
@@ -131,6 +126,22 @@ func (h *Handler) findPathConfig(resourcePath string) *server.ProtectedResourceC
 	}
 
 	return bestConfig
+}
+
+// mainResourceConfig returns the ResourceMetadataByPath entry whose resource
+// identifier is the server's main resource, or nil. A metadata document that
+// matches no entry describes the main resource (the root document, and the
+// MCPPath alias), so it carries that entry's authorization servers and scopes.
+func (h *Handler) mainResourceConfig() *server.ProtectedResourceConfig {
+	main := helpers.NormalizeURL(h.server.Config.GetResourceIdentifier())
+	for configPath, configuration := range h.server.Config.ResourceMetadataByPath {
+		identifier := h.server.Config.PathResourceIdentifier(configPath, configuration)
+		if helpers.NormalizeURL(identifier) == main {
+			configuration.ResourceIdentifier = identifier
+			return &configuration
+		}
+	}
+	return nil
 }
 
 // buildProtectedResourceMetadata builds the Protected Resource Metadata response.
