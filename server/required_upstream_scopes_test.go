@@ -67,7 +67,8 @@ func upstreamScope(t *testing.T, required []string, clientScope string) string {
 	}, nil)
 	require.NoError(t, err)
 
-	const redirectURI = "https://example.com/callback"
+	// A loopback redirect URI, so registration resolves no host in DNS.
+	const redirectURI = "http://127.0.0.1:43210/callback"
 	client, _, err := srv.RegisterClient(ctx, "Test Client", ClientTypeConfidential, "",
 		[]string{redirectURI}, nil, "192.168.1.100", 10)
 	require.NoError(t, err)
