@@ -222,6 +222,11 @@ Provider. `OmitIDTokenInTokenResponse` controls that upstream token's inclusion.
 for discovery compatibility. It advertises no ID-token signing algorithms,
 subject types or OpenID claims. In JWT access-token mode, `jwks_uri` and
 `access_token_signing_alg_values_supported` describe access-token verification.
+`jwks_uri` is the standard key discovery field from RFC 8414 and RFC 9068.
+`access_token_signing_alg_values_supported` is an implementation extension,
+not an IANA-registered authorization-server metadata parameter. It reports
+the configured signing algorithm; consumers must still enforce their own
+algorithm policy when verifying JWTs.
 
 ### Endpoint
 
