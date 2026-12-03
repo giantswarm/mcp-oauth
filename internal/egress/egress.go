@@ -67,7 +67,7 @@ func Restricted(ip net.IP) bool {
 	return guardian.SafeAddr(addr) != nil
 }
 
-// Policy is the address policy of a guarded dial.
+// Policy controls destination access and proxy selection and trust for a guarded dial.
 type Policy struct {
 	// AllowPrivateAddresses lifts the address check for every host. The
 	// proxy handling is unchanged.

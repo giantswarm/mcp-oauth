@@ -36,25 +36,30 @@ func protocolCertificate(t *testing.T, address string) tls.Certificate {
 
 func TestTransportSharedAddressThroughHTTPSProxy(t *testing.T) {
 	for _, test := range []struct {
-		name             string
-		destination      string
-		listed           bool
-		proxyCA          bool
-		destinationCA    bool
-		wrongProxyName   bool
-		wrongDestination bool
-		connects         int32
-		refused          bool
+		name                 string
+		destination          string
+		listed               bool
+		proxyCA              bool
+		destinationCA        bool
+		wrongProxyName       bool
+		wrongDestination     bool
+		untrustedDestination bool
+		connects             int32
+		refused              bool
 	}{
 		{name: "listed shared destination", destination: "100.64.0.1", listed: true, proxyCA: true, connects: 1},
 		{name: "proxy CA missing", destination: "100.64.0.1", listed: true},
 		{name: "destination trust does not authorize the proxy", destination: "100.64.0.1", listed: true, destinationCA: true},
 		{name: "proxy hostname mismatch", destination: "100.64.0.1", listed: true, proxyCA: true, wrongProxyName: true},
 		{name: "destination hostname mismatch", destination: "100.64.0.1", listed: true, proxyCA: true, wrongDestination: true, connects: 1},
+		{name: "destination CA missing", destination: "100.64.0.1", listed: true, proxyCA: true, untrustedDestination: true, connects: 1},
 		{name: "unlisted shared destination", destination: "100.64.0.1", proxyCA: true, refused: true},
 		{name: "listed loopback", destination: "127.0.0.1", listed: true, proxyCA: true, refused: true},
 		{name: "listed metadata", destination: "169.254.169.254", listed: true, proxyCA: true, refused: true},
 		{name: "listed shared metadata", destination: "100.100.100.200", listed: true, proxyCA: true, refused: true},
+		{name: "listed AWS IPv6 metadata", destination: "fd00:ec2::254", listed: true, proxyCA: true, refused: true},
+		{name: "listed EKS IPv6 credentials", destination: "fd00:ec2::23", listed: true, proxyCA: true, refused: true},
+		{name: "listed Google IPv6 metadata", destination: "fd20:ce::254", listed: true, proxyCA: true, refused: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			proxyAddress := "127.0.0.1"
@@ -114,20 +119,22 @@ func TestTransportSharedAddressThroughHTTPSProxy(t *testing.T) {
 				options.InterceptingProxyCA = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: proxyCertificate.Leaf.Raw})
 			}
 			options.RootCAs = x509.NewCertPool()
-			options.RootCAs.AddCert(destinationCertificate.Leaf)
+			if !test.untrustedDestination {
+				options.RootCAs.AddCert(destinationCertificate.Leaf)
+			}
 			if test.destinationCA {
 				options.RootCAs.AddCert(proxyCertificate.Leaf)
 			}
 			client, err := NewClient(options, 5*time.Second)
 			require.NoError(t, err)
 			t.Cleanup(client.CloseIdleConnections)
-			request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+test.destination+"/resource", nil)
+			request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+net.JoinHostPort(test.destination, "443")+"/resource", nil)
 			require.NoError(t, err)
 			response, err := client.Do(request)
 			switch {
 			case test.refused:
 				require.ErrorIs(t, err, ErrRefusedDestination)
-			case !test.proxyCA:
+			case !test.proxyCA || test.untrustedDestination:
 				var unknown x509.UnknownAuthorityError
 				require.ErrorAs(t, err, &unknown)
 			case test.wrongProxyName || test.wrongDestination:
