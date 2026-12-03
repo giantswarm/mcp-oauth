@@ -454,7 +454,7 @@ func refuseNonOKConnect(_ context.Context, _ *url.URL, connectReq *http.Request,
 }
 
 // HostScopedPrivateIPDialContext creates a DialContext that lets the listed
-// hostnames resolve to RFC 1918 and RFC 4193 addresses; loopback, link-local
+// hostnames resolve to RFC 1918, RFC 4193 and RFC 6598 addresses; loopback, link-local
 // and unspecified addresses stay refused for them. Hosts match
 // case-insensitively and ignore one trailing dot. All other hosts are subject
 // to the normal SSRF/DNS-rebinding guard.
@@ -468,7 +468,7 @@ func HostScopedPrivateIPDialContext(dialer *net.Dialer, allowedHosts []string) f
 // addresses it resolved to.
 type listedHostCheck func(host string, ips []net.IP) error
 
-// checkListedHost lets a listed host reach RFC 1918 and RFC 4193 addresses on
+// checkListedHost lets a listed host reach RFC 1918, RFC 4193 and RFC 6598 addresses on
 // top of what guardSSRF allows an unlisted host.
 func checkListedHost(host string, ips []net.IP) error {
 	return privateaddr.CheckListedHost(host, ips, isPrivateOrRestrictedIP)
@@ -483,7 +483,7 @@ func hostScopedPrivateIPDialContext(dialer *net.Dialer, allowedHosts []string, p
 // to the listed hosts only.
 //
 // NewHostScopedPrivateIPHTTPClient creates an HTTP client that lets the listed
-// hostnames resolve to RFC 1918 and RFC 4193 addresses, never to loopback,
+// hostnames resolve to RFC 1918, RFC 4193 and RFC 6598 addresses, never to loopback,
 // link-local or unspecified addresses. All other hosts go through
 // the normal SSRF/DNS-rebinding guard. Use this instead of
 // NewDefaultDialHTTPClient when the private endpoint is a known in-cluster

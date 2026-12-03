@@ -241,7 +241,7 @@ func logCoreSecurityWarnings(config *Config, logger *slog.Logger) {
 	if len(config.AllowPrivateIPJWKSHosts) > 0 {
 		logger.Warn("SECURITY WARNING: AllowPrivateIPJWKSHosts is set",
 			"hosts", config.AllowPrivateIPJWKSHosts,
-			"risk", "JWKS fetches from these hosts may reach RFC 1918 / RFC 4193 addresses",
+			"risk", "JWKS fetches from these hosts may reach RFC 1918 / RFC 4193 / RFC 6598 addresses",
 			"recommendation", "List only the JWKS hosts of trusted identity providers",
 			"cwe", "CWE-918")
 	}

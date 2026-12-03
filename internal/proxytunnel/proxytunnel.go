@@ -12,6 +12,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -66,11 +67,12 @@ func FromEnvironment() Selector {
 // Dial connects to ip:port: directly when proxyURL is nil, otherwise through a
 // CONNECT tunnel opened on the proxy. The proxy address itself is operator
 // configuration and is dialed without any address check.
+// proxyRootCAs verifies an HTTPS proxy; nil uses system trust.
 //
 // Reaching the proxy and the CONNECT exchange together are bounded by
 // dialer.Timeout (one minute when it is zero), because net/http dials with a
 // context that neither the request's cancellation nor its deadline ends.
-func Dial(ctx context.Context, dialer *net.Dialer, network string, proxyURL *url.URL, ip net.IP, port string) (net.Conn, error) {
+func Dial(ctx context.Context, dialer *net.Dialer, network string, proxyURL *url.URL, ip net.IP, port string, proxyRootCAs *x509.CertPool) (net.Conn, error) {
 	target := net.JoinHostPort(ip.String(), port)
 	if proxyURL == nil {
 		return dialer.DialContext(ctx, network, target)
@@ -83,7 +85,7 @@ func Dial(ctx context.Context, dialer *net.Dialer, network string, proxyURL *url
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	conn, err := dialProxy(ctx, dialer, network, proxyURL)
+	conn, err := dialProxy(ctx, dialer, network, proxyURL, proxyRootCAs)
 	if err != nil {
 		return nil, err
 	}
@@ -100,9 +102,9 @@ func Dial(ctx context.Context, dialer *net.Dialer, network string, proxyURL *url
 // like net.Dialer, each attempt gets the time left divided by the addresses
 // left, with a two-second floor, so an address that drops packets cannot use
 // up the whole budget.
-func DialEach(ctx context.Context, dialer *net.Dialer, network string, proxyURL *url.URL, ips []net.IP, port string) (net.Conn, error) {
+func DialEach(ctx context.Context, dialer *net.Dialer, network string, proxyURL *url.URL, ips []net.IP, port string, proxyRootCAs *x509.CertPool) (net.Conn, error) {
 	return dialInTurn(ctx, dialBudget(ctx, dialer, time.Now()), len(ips), func(ctx context.Context, i int) (net.Conn, error) {
-		return Dial(ctx, dialer, network, proxyURL, ips[i], port)
+		return Dial(ctx, dialer, network, proxyURL, ips[i], port, proxyRootCAs)
 	})
 }
 
@@ -172,7 +174,7 @@ func partialDeadline(now, deadline time.Time, addrsRemaining int) (time.Time, bo
 	return now.Add(share), true
 }
 
-func dialProxy(ctx context.Context, dialer *net.Dialer, network string, proxyURL *url.URL) (net.Conn, error) {
+func dialProxy(ctx context.Context, dialer *net.Dialer, network string, proxyURL *url.URL, proxyRootCAs *x509.CertPool) (net.Conn, error) {
 	addr := proxyURL.Host
 	if proxyURL.Port() == "" {
 		port := "80"
@@ -192,7 +194,7 @@ func dialProxy(ctx context.Context, dialer *net.Dialer, network string, proxyURL
 	case schemeHTTPS:
 		tlsDialer := &tls.Dialer{
 			NetDialer: dialer,
-			Config:    &tls.Config{ServerName: proxyURL.Hostname(), MinVersion: tls.VersionTLS12},
+			Config:    &tls.Config{ServerName: proxyURL.Hostname(), RootCAs: proxyRootCAs, MinVersion: tls.VersionTLS12},
 		}
 		conn, err := tlsDialer.DialContext(ctx, network, addr)
 		if err != nil {
