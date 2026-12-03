@@ -3,8 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/hkdf"
-	"crypto/sha256"
 	"fmt"
 	"slices"
 
@@ -58,19 +56,16 @@ func changedRegistrationFields(previous, current *storage.Client) []string {
 	return changed
 }
 
-func (s *Server) clientSecretEncryptor(clientID, registrationToken string) (*security.Encryptor, error) {
-	if registrationToken == "" {
-		return nil, fmt.Errorf("registration access token required")
-	}
-	key, err := hkdf.Key(sha256.New, []byte(registrationToken), []byte(s.Config.Issuer), "mcp-oauth client secret v1:"+clientID, 32)
+func (s *Server) clientSecretEncryptor(clientID, registrationAccessToken string) (*security.Encryptor, error) {
+	key, err := security.ClientSecretEncryptionKey(registrationAccessToken, s.Config.Issuer, clientID)
 	if err != nil {
-		return nil, fmt.Errorf("derive client credential key: %w", err)
+		return nil, fmt.Errorf("derive client secret encryption key: %w", err)
 	}
 	return security.NewEncryptor(key)
 }
 
 // EncryptClientSecret seals the current secret to its client's registration access token.
-func (s *Server) EncryptClientSecret(client *storage.Client, clientSecret, registrationToken string) error {
+func (s *Server) EncryptClientSecret(client *storage.Client, clientSecret, registrationAccessToken string) error {
 	if client.ClientSecretHash == "" {
 		client.ClientSecretEncrypted = ""
 		return nil
@@ -78,7 +73,7 @@ func (s *Server) EncryptClientSecret(client *storage.Client, clientSecret, regis
 	if bcrypt.CompareHashAndPassword([]byte(client.ClientSecretHash), []byte(clientSecret)) != nil {
 		return fmt.Errorf("client secret does not match registered credential")
 	}
-	encryptor, err := s.clientSecretEncryptor(client.ClientID, registrationToken)
+	encryptor, err := s.clientSecretEncryptor(client.ClientID, registrationAccessToken)
 	if err != nil {
 		return err
 	}
@@ -92,14 +87,14 @@ func (s *Server) EncryptClientSecret(client *storage.Client, clientSecret, regis
 
 // DecryptClientSecret recovers a managed credential without changing it.
 // Hash-only registrations need a PUT supplying their current secret before retrieval.
-func (s *Server) DecryptClientSecret(client *storage.Client, registrationToken string) (string, error) {
+func (s *Server) DecryptClientSecret(client *storage.Client, registrationAccessToken string) (string, error) {
 	if client.ClientSecretHash == "" {
 		return "", nil
 	}
 	if client.ClientSecretEncrypted == "" {
 		return "", fmt.Errorf("current client secret unavailable; PUT the existing client_secret to enable credential retrieval")
 	}
-	encryptor, err := s.clientSecretEncryptor(client.ClientID, registrationToken)
+	encryptor, err := s.clientSecretEncryptor(client.ClientID, registrationAccessToken)
 	if err != nil {
 		return "", err
 	}
