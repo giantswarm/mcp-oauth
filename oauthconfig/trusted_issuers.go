@@ -20,6 +20,7 @@ type trustedIssuer struct {
 	CAFile                  string            `json:"caFile,omitempty"`
 	AllowPrivateIPJWKSHosts []string          `json:"allowPrivateIPJWKSHosts,omitempty"`
 	OpenIDProvider          bool              `json:"openIDProvider,omitempty"`
+	IdPAuthorizationServer  bool              `json:"idPAuthorizationServer,omitempty"`
 }
 
 // TrustedIssuersFromEnv reads OAUTH_TRUSTED_ISSUERS, the issuers whose JWTs
@@ -39,6 +40,9 @@ type trustedIssuer struct {
 //   - allowPrivateIPJWKSHosts  hostnames whose JWKS endpoint may resolve to a private address
 //   - openIDProvider           true for the OpenID Provider people sign in with, such as Dex:
 //     handler.ProviderIDTokenFromContext returns its bearers as the ID token
+//   - idPAuthorizationServer   true for an IdP Authorization Server whose Identity Assertion JWT
+//     Authorization Grants a client may exchange for an access token of this server
+//     (draft-ietf-oauth-identity-assertion-authz-grant); requires JWT access tokens
 //
 // Trusted issuers are never advertised; OAUTH_AUTHORIZATION_SERVERS names the
 // ones a client should use. The list is a trust anchor: load it only from
@@ -116,6 +120,7 @@ func (entry trustedIssuer) resolve() (server.TrustedIssuer, error) {
 		AllowPrivateIPJWKSHosts: entry.AllowPrivateIPJWKSHosts,
 		RootCAs:                 roots,
 		OpenIDProvider:          entry.OpenIDProvider,
+		IdPAuthorizationServer:  entry.IdPAuthorizationServer,
 	}, nil
 }
 

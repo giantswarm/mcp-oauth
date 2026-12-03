@@ -1,0 +1,90 @@
+# Identity Assertion JWT Authorization Grants (ID-JAG)
+
+A server can act as the Resource Authorization Server of
+[draft-ietf-oauth-identity-assertion-authz-grant-06](https://datatracker.ietf.org/doc/draft-ietf-oauth-identity-assertion-authz-grant/):
+a client that holds an Identity Assertion JWT Authorization Grant (ID-JAG) from
+a trusted IdP Authorization Server exchanges it for an access token of this
+server, without a sign-in of its own. The MCP Enterprise-Managed Authorization
+extension uses this flow.
+
+## Enabling it
+
+Mark the IdP Authorization Server among the trusted issuers. It requires JWT
+access tokens and the authorization server.
+
+```go
+server.WithTrustedIssuers([]server.TrustedIssuer{{
+    Issuer:                 "https://dex.example.com",
+    JwksURL:                "https://dex.example.com/keys",
+    AllowedAudiences:       []string{"platform"},
+    IdPAuthorizationServer: true,
+}})
+```
+
+With `oauthconfig`, set `"idPAuthorizationServer": true` on the entry in
+`OAUTH_TRUSTED_ISSUERS`.
+
+The server then accepts `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`
+at its token endpoint and advertises it in `grant_types_supported`, with
+`authorization_grant_profiles_supported: ["urn:ietf:params:oauth:grant-profile:id-jag"]`
+(§7.2). The issuers themselves are not advertised (§9.7).
+
+## The client
+
+The client must be a registered confidential client whose `grant_types`
+include `urn:ietf:params:oauth:grant-type:jwt-bearer`. Neither dynamic
+registration nor Client ID Metadata Documents grant it: the host saves such a
+client with `Server.SaveClient`. Its client ID is the `client_id` the IdP
+Authorization Server writes into the ID-JAGs for this server (§5.1).
+
+The Access Token Request carries the ID-JAG as `assertion` and authenticates the
+client (§4.4):
+
+```http
+POST /oauth/token
+Authorization: Basic <client credentials>
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=<ID-JAG>
+```
+
+The response is a standard token response without a refresh token (§4.4.2,
+§4.4.4). A DPoP proof on the request binds the access token (RFC 9449).
+
+## What the server checks
+
+The request fails with `invalid_grant` unless the ID-JAG:
+
+- carries `typ: oauth-id-jag+jwt` (§3) and is signed by a trusted issuer
+  marked `IdPAuthorizationServer`, within the issuer's `AllowedClaims` and
+  `Actors`;
+- names this server's issuer as its only `aud` (§4.4.1);
+- names the authenticated client as `client_id` (§4.4.1);
+- carries `sub`, `iat`, `exp` and `jti`, and is not expired;
+- carries a `resource` claim whose every identifier is this server's resource
+  identifier. The draft makes the claim optional and lets the server require
+  it; this server does;
+- carries no `cnf`: sender-constrained ID-JAGs (§9.11) are not supported;
+- has not been presented before. Each `jti` is accepted once (§4.4.4), through
+  the store set with `WithClientAssertionReplayStore`, which replicas must
+  share.
+
+The access token's `aud` is that resource and its `sub` the ID-JAG's `sub`
+(or the claim the issuer's `SubjectClaim` names). Its scope is the ID-JAG's
+`scope`, bounded by the issuer's `AllowedScopes`; `invalid_scope` when nothing
+remains. The request may carry a `scope` parameter to narrow that scope (RFC
+7521 §4.1): every scope it names must be among the scopes the ID-JAG grants,
+otherwise the request fails with `invalid_scope`. An ID-JAG without a `scope`
+claim, from an issuer without `AllowedScopes`, grants no scope, so nothing can
+be requested with it. An `act` claim is carried over. The ID-JAG's `email` is carried only
+when the ID-JAG also asserts `email_verified: true`, as for every other token
+this server issues.
+
+## Not supported
+
+- Multi-tenant IdP Authorization Servers: the issuer is taken as single-tenant,
+  so `iss` alone identifies the tenant (§6.1), and `tenant`, `aud_tenant` and
+  `aud_sub` are ignored.
+- `authorization_details` (RFC 9396) is ignored, which §4.4.1 allows.
+- `sub_id` (RFC 9493) is not used for subject resolution.
+- Sender-constrained ID-JAGs and the `jwt-dpop` grant (§9.11.1).

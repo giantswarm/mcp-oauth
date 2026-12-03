@@ -198,6 +198,15 @@ type TrustedIssuer struct {
 	// informational and are not matched against this policy. All chains are
 	// bounded by maxActorChainDepth.
 	Actors *ActorPolicy
+	// IdPAuthorizationServer marks this issuer as an IdP Authorization Server:
+	// a Client may exchange the Identity Assertion JWT Authorization Grants
+	// (ID-JAGs) it issues for an access token of this server
+	// (draft-ietf-oauth-identity-assertion-authz-grant §4.4, Server.ExchangeIDJAG).
+	// An ID-JAG names this server's issuer as aud, so AllowedAudiences does not
+	// apply to it. The issuer is taken as single-tenant: iss alone identifies
+	// the tenant (§6.1). It requires JWT access tokens and the authorization
+	// server.
+	IdPAuthorizationServer bool
 }
 
 // ActorPolicy lists the acting parties a trusted issuer may name as the
@@ -291,6 +300,9 @@ func newOIDCValidatorWithClients(issuers []TrustedIssuer, safeClient *oidc.JWKSC
 		if ti.OpenIDProvider && acceptsAccessTokenTyp(ti.AcceptedTypHeaders) {
 			return nil, fmt.Errorf("trusted issuer %q: OpenIDProvider needs AcceptedTypHeaders without %q, since its bearers are returned as ID tokens", ti.Issuer, rfc9068TokenType)
 		}
+		if slices.Contains(ti.AcceptedTypHeaders, idJAGType) {
+			return nil, fmt.Errorf("trusted issuer %q: AcceptedTypHeaders must not accept %q: an ID-JAG is an authorization grant, not a bearer", ti.Issuer, idJAGType)
+		}
 		if ti.Actors != nil {
 			if err := ti.Actors.validate(); err != nil {
 				return nil, fmt.Errorf("trusted issuer %q: %w", ti.Issuer, err)
@@ -359,14 +371,20 @@ func (v *OIDCValidator) Validate(ctx context.Context, tokenString string, defaul
 	if !ok {
 		return nil, fmt.Errorf("%w: %q", ErrIssuerNotTrusted, iss)
 	}
-
-	jwksClient := v.safeClient
-	if client, ok := v.issuerClients[iss]; ok {
-		jwksClient = client
-	}
 	audiences := ti.AllowedAudiences
 	if len(audiences) == 0 {
 		audiences = defaultAudiences
+	}
+	return v.verify(ctx, tokenString, ti, rawClaims, audiences)
+}
+
+// verify checks the signature, issuer, time, audience, AllowedClaims and actor
+// policy of a token routed to ti, and maps its subject. rawClaims is the
+// token's unverified payload; it is authentic once the signature verifies.
+func (v *OIDCValidator) verify(ctx context.Context, tokenString string, ti TrustedIssuer, rawClaims map[string]any, audiences []string) (*SubjectIdentity, error) {
+	jwksClient := v.safeClient
+	if client, ok := v.issuerClients[ti.Issuer]; ok {
+		jwksClient = client
 	}
 
 	claims, err := oidc.ValidateIDToken(ctx, tokenString, jwksClient, ti.JwksURL, ti.Issuer, audiences)
@@ -380,8 +398,6 @@ func (v *OIDCValidator) Validate(ctx context.Context, tokenString string, defaul
 		return nil, err
 	}
 
-	// rawClaims is authentic here: ValidateIDToken verified the signature over
-	// the same token, so reading an additional claim from it is sound.
 	subject := claims.Subject
 	if ti.SubjectClaim != "" {
 		mapped, ok := rawClaims[ti.SubjectClaim].(string)

@@ -150,7 +150,7 @@ type BrokeredExchangeRequest struct {
 // under the default bearer session identity.
 func (s *Server) BrokeredExchange(ctx context.Context, req BrokeredExchangeRequest) (*TokenExchangeResult, error) {
 	sessionID := s.bearerSessionID(req.Subject.Token)
-	ctx = withExchangeAuditContext(ctx, req.ClientID, sessionID)
+	ctx = withExchangeAuditContext(ctx, GrantTypeTokenExchange, req.ClientID, sessionID)
 
 	if s.exchangeRateLimited(ctx, req.ClientID, req.Audience, sessionID) {
 		return nil, ErrExchangeRateLimited
