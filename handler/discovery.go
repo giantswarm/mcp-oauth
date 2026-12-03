@@ -429,7 +429,7 @@ func (h *Handler) serveAuthServerMetadata(w http.ResponseWriter, r *http.Request
 
 // buildAuthServerMetadata returns the metadata served at both
 // /.well-known/oauth-authorization-server (RFC 8414) and
-// /.well-known/openid-configuration (OIDC Discovery 1.0 §3).
+// /.well-known/openid-configuration (RFC 8414 §5 compatibility alias).
 func (h *Handler) buildAuthServerMetadata() map[string]any {
 	metadata := map[string]any{
 		"issuer":                                           h.server.Config.Issuer,
@@ -443,27 +443,10 @@ func (h *Handler) buildAuthServerMetadata() map[string]any {
 		// RFC 9207: advertise that authorization responses include the `iss` parameter
 		// so clients can verify the response came from the expected authorization server.
 		"authorization_response_iss_parameter_supported": true,
-		"claims_supported":                      []string{claimSub, "aud", "iss", "exp", "iat", "nonce"},
-		"subject_types_supported":               []string{"public"},
-		"id_token_signing_alg_values_supported": h.idTokenSigningAlgs(),
 	}
 
 	h.addOptionalMetadata(metadata)
 	return metadata
-}
-
-// idTokenSigningAlgs returns the alg values advertised in
-// id_token_signing_alg_values_supported. OIDC Discovery 1.0 §3 mandates that
-// RS256 be included; in JWT access-token mode the server's own signing alg
-// is appended when distinct.
-func (h *Handler) idTokenSigningAlgs() []string {
-	algs := []string{"RS256"}
-	if h.server.Config.IsJWTAccessTokenFormat() {
-		if alg := h.server.Config.AccessTokenSigningAlgorithm; alg != "" && alg != "RS256" {
-			algs = append(algs, alg)
-		}
-	}
-	return algs
 }
 
 // addOptionalMetadata adds optional endpoints based on configuration.
@@ -523,8 +506,8 @@ func (h *Handler) isRegistrationAvailable() bool {
 		len(h.server.Config.TrustedPublicRegistrationRedirectURIs) > 0
 }
 
-// ServeOpenIDConfiguration handles OpenID Connect Discovery 1.0 requests.
-// Returns the same metadata as the AS-metadata endpoint per RFC 8414 §5.
+// ServeOpenIDConfiguration serves the RFC 8414 metadata at the legacy
+// discovery URL. The server is not an OpenID Provider.
 func (h *Handler) ServeOpenIDConfiguration(w http.ResponseWriter, r *http.Request) {
 	r, span, endSpan := h.startHandlerSpan(r, "oauth.http.discovery.oidc")
 	defer endSpan()

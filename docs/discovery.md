@@ -214,6 +214,15 @@ curl https://auth.example.com/.well-known/oauth-authorization-server
 
 Describes the authorization server's capabilities, endpoints, and supported features.
 
+This server is an OAuth authorization server, not an OpenID Provider. It issues
+access tokens of its own; any upstream ID token returned in a token response
+is issued by the upstream provider and does not make this server an OpenID
+Provider. `OmitIDTokenInTokenResponse` controls that upstream token's inclusion.
+`/.well-known/openid-configuration` remains an alias of the RFC 8414 document
+for discovery compatibility. It advertises no ID-token signing algorithms,
+subject types or OpenID claims. In JWT access-token mode, `jwks_uri` and
+`access_token_signing_alg_values_supported` describe access-token verification.
+
 ### Endpoint
 
 **Standard Path**: `/.well-known/oauth-authorization-server`
@@ -246,21 +255,7 @@ Describes the authorization server's capabilities, endpoints, and supported feat
     "profile",
     "email"
   ],
-  "authorization_response_iss_parameter_supported": true,
-  "claims_supported": [
-    "sub",
-    "aud",
-    "iss",
-    "exp",
-    "iat",
-    "nonce"
-  ],
-  "subject_types_supported": [
-    "public"
-  ],
-  "id_token_signing_alg_values_supported": [
-    "RS256"
-  ]
+  "authorization_response_iss_parameter_supported": true
 }
 ```
 

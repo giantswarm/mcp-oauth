@@ -1341,7 +1341,7 @@ func TestHandler_ServeProtectedResourceMetadata_CacheControl(t *testing.T) {
 	require.Empty(t, w.Header().Get("Pragma"))
 }
 
-func TestHandler_ServeAuthorizationServerMetadata_OIDCRequiredFields(t *testing.T) {
+func TestHandler_ServeAuthorizationServerMetadata_DoesNotAdvertiseOpenIDProvider(t *testing.T) {
 	handler, store := setupTestHandler(t)
 	defer store.Stop()
 
@@ -1353,12 +1353,10 @@ func TestHandler_ServeAuthorizationServerMetadata_OIDCRequiredFields(t *testing.
 	var meta map[string]any
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&meta))
 
-	require.ElementsMatch(t, []any{"public"}, meta["subject_types_supported"])
-	require.Contains(t, meta["id_token_signing_alg_values_supported"], "RS256",
-		"OIDC Discovery §3 requires id_token_signing_alg_values_supported non-empty")
-	require.Subset(t, meta["claims_supported"], []any{"sub", "iss", "aud", "exp", "iat", "nonce"})
+	require.NotContains(t, meta, "subject_types_supported")
+	require.NotContains(t, meta, "id_token_signing_alg_values_supported")
+	require.NotContains(t, meta, "claims_supported")
 
-	// userinfo_endpoint is intentionally absent until /userinfo is implemented.
 	require.NotContains(t, meta, "userinfo_endpoint")
 }
 
