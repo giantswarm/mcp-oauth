@@ -105,10 +105,11 @@ type ExchangerResult struct {
 //
 // Returning an error wrapping ErrInvalidTarget signals that the audience is
 // unknown to the host. An error wrapping ErrProviderUnavailable signals that an
-// issuer the exchange depends on did not answer; the client gets 503
-// with Retry-After and retries the same request. Any
-// other error is reported to the client as a generic invalid_request without
-// leaking detail.
+// issuer the exchange depends on did not answer. Network and context errors,
+// and oidc.TokenExchangeError responses with status 5xx or 429, are classified
+// automatically, except for SSRF refusals. The client gets 503 with Retry-After
+// and retries the same request. Any other error is reported to the client as a
+// generic invalid_request without leaking detail.
 type Exchanger interface {
 	Exchange(ctx context.Context, req *ExchangerRequest) (*ExchangerResult, error)
 }
@@ -222,6 +223,9 @@ func (s *Server) dispatchDownstreamExchange(
 		Actor:              actorIdentity,
 	})
 	if err != nil {
+		if isTransientProviderError(err) {
+			err = fmt.Errorf("%w: %w", ErrProviderUnavailable, err)
+		}
 		reason := "token_exchange_downstream_failed"
 		if errors.Is(err, ErrProviderUnavailable) {
 			reason = auditReasonProviderUnavailable
