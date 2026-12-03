@@ -19,6 +19,7 @@ func clearStorageEnv(t *testing.T) {
 	for _, v := range []string{
 		"OAUTH_STORAGE_BACKEND",
 		"OAUTH_VALKEY_ADDR",
+		"OAUTH_VALKEY_USERNAME",
 		"OAUTH_VALKEY_PASSWORD",
 		"OAUTH_VALKEY_PASSWORD_FILE",
 		"OAUTH_VALKEY_DB",

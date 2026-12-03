@@ -2497,6 +2497,7 @@ func TestBuildClientOpts(t *testing.T) {
 
 	opts := buildClientOpts(Config{
 		Address:  "valkey.example.com:6379",
+		Username: "service",
 		Password: "s3cret",
 		DB:       3,
 		TLS:      tlsConfig,
@@ -2505,6 +2506,7 @@ func TestBuildClientOpts(t *testing.T) {
 	require.Equal(t, []string{"valkey.example.com:6379"}, opts.InitAddress)
 	require.Equal(t, 3, opts.SelectDB)
 	require.Equal(t, "s3cret", opts.Password)
+	require.Equal(t, "service", opts.Username)
 	require.Same(t, tlsConfig, opts.TLSConfig)
 	require.True(t, opts.DisableCache, "client-side caching must stay off so RESP2-only servers can connect")
 	require.Equal(t, 2*time.Second, opts.Dialer.Timeout, "the TCP dial must not outlive the operation budget")
@@ -2517,6 +2519,7 @@ func TestBuildClientOptsMinimal(t *testing.T) {
 
 	require.Equal(t, []string{"localhost:6379"}, opts.InitAddress)
 	require.Empty(t, opts.Password)
+	require.Empty(t, opts.Username)
 	require.Nil(t, opts.TLSConfig)
 	require.True(t, opts.DisableCache)
 	require.Equal(t, storage.DefaultOperationTimeout, opts.Dialer.Timeout)

@@ -29,6 +29,7 @@ import (
 //
 //   - OAUTH_VALKEY_ADDR                   (required when OAUTH_STORAGE_BACKEND=valkey)
 //   - OAUTH_VALKEY_PASSWORD[_FILE]           (optional)
+//   - OAUTH_VALKEY_USERNAME                  (optional; defaults to the default ACL user)
 //   - OAUTH_VALKEY_DB                        (optional; non-negative integer)
 //   - OAUTH_VALKEY_KEY_PREFIX                (optional; defaults to valkey.DefaultKeyPrefix)
 //   - OAUTH_VALKEY_TLS                       (optional; "true" enables TLS)
@@ -111,6 +112,7 @@ func storageConfigFromEnv(prefix string) (*valkey.Config, error) {
 
 	return &valkey.Config{
 		Address:          addr,
+		Username:         os.Getenv(prefix + "VALKEY_USERNAME"),
 		Password:         password,
 		DB:               db,
 		KeyPrefix:        os.Getenv(prefix + "VALKEY_KEY_PREFIX"),
