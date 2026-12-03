@@ -26,6 +26,41 @@ func parseIssuedClaims(t *testing.T, token string, pub any) rfc9068Claims {
 	return private
 }
 
+func TestSelfIssuedExchange_PreservesActorWithoutIssuer(t *testing.T) {
+	for _, extend := range []bool{false, true} {
+		t.Run(fmt.Sprintf("extend=%t", extend), func(t *testing.T) {
+			service, _ := newActorExchangeServer(t)
+			service.subjectValidators = map[string]SubjectTokenValidator{
+				SubjectTokenTypeIDToken: &stubTokenValidator{byToken: map[string]*SubjectIdentity{
+					"subject-token": {Subject: testSubject, Issuer: testIssuer, Claims: &oidc.IDTokenClaims{
+						Act: &oidc.ActorClaim{Subject: "prior-agent"},
+					}},
+					"actor-token": {Subject: "current-agent", Issuer: actorIssuerURL},
+				}},
+			}
+			exchange := SubjectExchange{
+				Subject:  TypedToken{Token: "subject-token", Type: SubjectTokenTypeIDToken},
+				Resource: service.Config.GetResourceIdentifier(), Scope: "read",
+			}
+			if extend {
+				exchange.Actor = TypedToken{Token: "actor-token", Type: SubjectTokenTypeIDToken}
+			}
+			result, err := service.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{
+				ClientID: registerExchangeClient(t, service), SubjectExchange: exchange,
+			})
+			require.NoError(t, err)
+			identity, err := service.ValidateToken(t.Context(), result.AccessToken)
+			require.NoError(t, err)
+			require.Equal(t, testSubject, identity.ID)
+			expected := []oidc.ActorClaim{{Subject: "prior-agent"}}
+			if extend {
+				expected = append([]oidc.ActorClaim{{Issuer: actorIssuerURL, Subject: "current-agent"}}, expected...)
+			}
+			require.Equal(t, expected, identity.ActorChain)
+		})
+	}
+}
+
 // TestSelfIssuedExchange_NestsPriorActorChain asserts a delegated exchange nests
 // the actor already on the subject token (RFC 8693 §4.1) beneath the new actor,
 // so a multi-hop A2A chain is preserved rather than overwritten.
@@ -40,7 +75,7 @@ func TestSelfIssuedExchange_NestsPriorActorChain(t *testing.T) {
 		}},
 	}
 
-	result, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{SubjectExchange: SubjectExchange{
+	result, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{ClientID: registerExchangeClient(t, srv), SubjectExchange: SubjectExchange{
 		Subject:  TypedToken{Token: "sub-tok", Type: SubjectTokenTypeIDToken},
 		Actor:    TypedToken{Token: "act-tok", Type: SubjectTokenTypeIDToken},
 		Resource: "https://api.example.com",
@@ -69,7 +104,7 @@ func TestSelfIssuedExchange_PreservesChainWithoutNewActor(t *testing.T) {
 		}},
 	}
 
-	result, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{SubjectExchange: SubjectExchange{
+	result, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{ClientID: registerExchangeClient(t, srv), SubjectExchange: SubjectExchange{
 		Subject:  TypedToken{Token: "sub-tok", Type: SubjectTokenTypeIDToken},
 		Resource: "https://api.example.com",
 		Scope:    "read",
@@ -99,7 +134,7 @@ func TestSelfIssuedExchange_RejectsTooDeepActorChain(t *testing.T) {
 		}},
 	}
 
-	_, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{SubjectExchange: SubjectExchange{
+	_, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{ClientID: registerExchangeClient(t, srv), SubjectExchange: SubjectExchange{
 		Subject:  TypedToken{Token: "sub-tok", Type: SubjectTokenTypeIDToken},
 		Actor:    TypedToken{Token: "act-tok", Type: SubjectTokenTypeIDToken},
 		Resource: "https://api.example.com",
@@ -126,7 +161,7 @@ func TestSelfIssuedExchange_DefaultsIdentityFromSubject(t *testing.T) {
 		}},
 	}
 
-	result, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{SubjectExchange: SubjectExchange{
+	result, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{ClientID: registerExchangeClient(t, srv), SubjectExchange: SubjectExchange{
 		Subject:  TypedToken{Token: "sub-tok", Type: SubjectTokenTypeIDToken},
 		Resource: "https://api.example.com",
 		Scope:    "read",
@@ -155,6 +190,7 @@ func TestSelfIssuedExchange_ExplicitOptionsOverrideSubjectClaims(t *testing.T) {
 	}
 
 	result, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{
+		ClientID: registerExchangeClient(t, srv),
 		SubjectExchange: SubjectExchange{
 			Subject:  TypedToken{Token: "sub-tok", Type: SubjectTokenTypeIDToken},
 			Resource: "https://api.example.com",
@@ -178,7 +214,7 @@ func TestSelfIssuedExchange_ExplicitOptionsOverrideSubjectClaims(t *testing.T) {
 func TestSelfIssuedExchange_DefaultsAudienceToResourceIdentifier(t *testing.T) {
 	srv, signingKey := newActorExchangeServer(t)
 
-	result, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{SubjectExchange: SubjectExchange{
+	result, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{ClientID: registerExchangeClient(t, srv), SubjectExchange: SubjectExchange{
 		Subject: TypedToken{Token: "sub-tok", Type: SubjectTokenTypeIDToken},
 		Scope:   "read",
 	}})
@@ -203,7 +239,7 @@ func TestSelfIssuedExchange_DeniesBareSelfRenewal(t *testing.T) {
 		}},
 	}
 
-	_, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{SubjectExchange: SubjectExchange{
+	_, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{ClientID: registerExchangeClient(t, srv), SubjectExchange: SubjectExchange{
 		Subject:  TypedToken{Token: "self-tok", Type: SubjectTokenTypeIDToken},
 		Resource: "https://api.example.com",
 		Scope:    "read",
@@ -228,7 +264,7 @@ func TestSelfIssuedExchange_DeniesSelfRenewalViaSelfActor(t *testing.T) {
 		}},
 	}
 
-	_, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{SubjectExchange: SubjectExchange{
+	_, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{ClientID: registerExchangeClient(t, srv), SubjectExchange: SubjectExchange{
 		Subject:  TypedToken{Token: "self-tok", Type: SubjectTokenTypeIDToken},
 		Actor:    TypedToken{Token: "self-tok2", Type: SubjectTokenTypeIDToken},
 		Resource: "https://api.example.com",
@@ -251,7 +287,7 @@ func TestSelfIssuedExchange_AllowsSelfSubjectChainExtension(t *testing.T) {
 		}},
 	}
 
-	result, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{SubjectExchange: SubjectExchange{
+	result, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{ClientID: registerExchangeClient(t, srv), SubjectExchange: SubjectExchange{
 		Subject:  TypedToken{Token: "self-tok", Type: SubjectTokenTypeIDToken},
 		Actor:    TypedToken{Token: "act-tok", Type: SubjectTokenTypeIDToken},
 		Resource: "https://api.example.com",
@@ -280,7 +316,7 @@ func TestSelfIssuedExchange_DeniesRepeatedActorReattachment(t *testing.T) {
 		}},
 	}
 
-	_, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{SubjectExchange: SubjectExchange{
+	_, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{ClientID: registerExchangeClient(t, srv), SubjectExchange: SubjectExchange{
 		Subject:  TypedToken{Token: "self-tok", Type: SubjectTokenTypeIDToken},
 		Actor:    TypedToken{Token: "act-a", Type: SubjectTokenTypeIDToken},
 		Resource: "https://api.example.com",
@@ -304,7 +340,7 @@ func TestSelfIssuedExchange_AllowsDifferentActorReattachment(t *testing.T) {
 		}},
 	}
 
-	result, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{SubjectExchange: SubjectExchange{
+	result, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{ClientID: registerExchangeClient(t, srv), SubjectExchange: SubjectExchange{
 		Subject:  TypedToken{Token: "self-tok", Type: SubjectTokenTypeIDToken},
 		Actor:    TypedToken{Token: "act-b", Type: SubjectTokenTypeIDToken},
 		Resource: "https://api.example.com",
@@ -329,7 +365,7 @@ func TestSelfIssuedExchange_DeniesKeyBoundSubjectWithoutProof(t *testing.T) {
 		}},
 	}
 
-	_, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{SubjectExchange: SubjectExchange{
+	_, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{ClientID: registerExchangeClient(t, srv), SubjectExchange: SubjectExchange{
 		Subject:  TypedToken{Token: "sub-tok", Type: SubjectTokenTypeIDToken},
 		Resource: "https://api.example.com",
 	}})
@@ -349,6 +385,7 @@ func TestSelfIssuedExchange_DeniesKeyBoundSubjectWithDifferentKey(t *testing.T) 
 	}
 
 	_, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{
+		ClientID: registerExchangeClient(t, srv),
 		SubjectExchange: SubjectExchange{
 			Subject:  TypedToken{Token: "sub-tok", Type: SubjectTokenTypeIDToken},
 			Resource: "https://api.example.com",
@@ -370,6 +407,7 @@ func TestSelfIssuedExchange_AllowsKeyBoundSubjectWithMatchingKey(t *testing.T) {
 	}
 
 	result, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{
+		ClientID: registerExchangeClient(t, srv),
 		SubjectExchange: SubjectExchange{
 			Subject:  TypedToken{Token: "sub-tok", Type: SubjectTokenTypeIDToken},
 			Resource: "https://api.example.com",
@@ -394,7 +432,7 @@ func TestSelfIssuedExchange_AllowsListedResource(t *testing.T) {
 		}},
 	}
 
-	_, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{SubjectExchange: SubjectExchange{
+	_, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{ClientID: registerExchangeClient(t, srv), SubjectExchange: SubjectExchange{
 		Subject:  TypedToken{Token: "sub-tok", Type: SubjectTokenTypeIDToken},
 		Resource: "https://backend.example.com",
 	}})
@@ -413,7 +451,7 @@ func TestSelfIssuedExchange_DeniesUnlistedResource(t *testing.T) {
 		}},
 	}
 
-	_, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{SubjectExchange: SubjectExchange{
+	_, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{ClientID: registerExchangeClient(t, srv), SubjectExchange: SubjectExchange{
 		Subject:  TypedToken{Token: "sub-tok", Type: SubjectTokenTypeIDToken},
 		Resource: "https://evil.example.com",
 	}})
@@ -431,14 +469,14 @@ func TestSelfIssuedExchange_ResourceAllowlistPassthrough(t *testing.T) {
 		}},
 	}
 
-	_, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{SubjectExchange: SubjectExchange{
+	_, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{ClientID: registerExchangeClient(t, srv), SubjectExchange: SubjectExchange{
 		Subject:  TypedToken{Token: "sub-tok", Type: SubjectTokenTypeIDToken},
 		Resource: "https://anything.example.com",
 	}})
 	require.NoError(t, err, "empty allowlist imposes no restriction")
 
 	srv.Config.TokenExchangeAllowedResources = []string{"https://backend.example.com"}
-	_, err = srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{SubjectExchange: SubjectExchange{
+	_, err = srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{ClientID: registerExchangeClient(t, srv), SubjectExchange: SubjectExchange{
 		Subject: TypedToken{Token: "sub-tok", Type: SubjectTokenTypeIDToken},
 	}})
 	require.NoError(t, err, "server resource identifier is always allowed")
@@ -474,7 +512,7 @@ func TestSelfIssuedExchange_TokenExpiry(t *testing.T) {
 		}
 
 		start := time.Now().UTC()
-		result, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{SubjectExchange: SubjectExchange{
+		result, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{ClientID: registerExchangeClient(t, srv), SubjectExchange: SubjectExchange{
 			Subject:  TypedToken{Token: "sub-tok", Type: SubjectTokenTypeIDToken},
 			Resource: "https://api.example.com",
 			Scope:    "read",
@@ -500,7 +538,7 @@ func TestSelfIssuedExchange_RefusesUnverifiedSubjectEmail(t *testing.T) {
 		}},
 	}
 
-	_, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{SubjectExchange: SubjectExchange{
+	_, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{ClientID: registerExchangeClient(t, srv), SubjectExchange: SubjectExchange{
 		Subject:  TypedToken{Token: "sub-tok", Type: SubjectTokenTypeIDToken},
 		Resource: "https://api.example.com",
 	}})
@@ -519,7 +557,7 @@ func TestSelfIssuedExchange_EmaillessSubjectExemptFromEmailGate(t *testing.T) {
 		}},
 	}
 
-	_, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{SubjectExchange: SubjectExchange{
+	_, err := srv.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{ClientID: registerExchangeClient(t, srv), SubjectExchange: SubjectExchange{
 		Subject:  TypedToken{Token: "sub-tok", Type: SubjectTokenTypeIDToken},
 		Resource: "https://api.example.com",
 	}})

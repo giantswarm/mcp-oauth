@@ -44,19 +44,22 @@ func (e *ConnectRefusedError) Error() string {
 	return fmt.Sprintf("proxy refused CONNECT %s: %s", e.Target, e.Status)
 }
 
-// Selector returns the proxy for a connection to host and port, or nil to
-// connect directly.
-type Selector func(host, port string) (*url.URL, error)
+// Selector returns the proxy for a connection to host and port that serves a
+// request of the given scheme ("http" or "https"), or nil to connect directly.
+type Selector func(scheme, host, port string) (*url.URL, error)
 
-// FromEnvironment reads HTTPS_PROXY and NO_PROXY (and their lowercase forms)
-// once and returns the Selector they describe. The target is treated as an
-// HTTPS URL: the guarded clients fetch HTTPS endpoints, and a CONNECT tunnel
-// is what HTTPS_PROXY means for them. NO_PROXY is matched against the
-// hostname, as net/http does.
+// FromEnvironment reads HTTP_PROXY, HTTPS_PROXY and NO_PROXY (and their
+// lowercase forms) once and returns the Selector they describe: HTTPS_PROXY
+// for an https request, HTTP_PROXY for an http one, as net/http chooses.
+// Either way the proxy is asked for a CONNECT tunnel. NO_PROXY is matched
+// against the hostname, as net/http does.
 func FromEnvironment() Selector {
 	proxyFunc := httpproxy.FromEnvironment().ProxyFunc()
-	return func(host, port string) (*url.URL, error) {
-		return proxyFunc(&url.URL{Scheme: schemeHTTPS, Host: net.JoinHostPort(host, port)})
+	return func(scheme, host, port string) (*url.URL, error) {
+		if scheme != schemeHTTP {
+			scheme = schemeHTTPS
+		}
+		return proxyFunc(&url.URL{Scheme: scheme, Host: net.JoinHostPort(host, port)})
 	}
 }
 

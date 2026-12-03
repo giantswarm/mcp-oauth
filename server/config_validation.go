@@ -10,6 +10,20 @@ import (
 	"github.com/giantswarm/mcp-oauth/internal/helpers"
 )
 
+// applyInitialAccessTokenAlias uses the deprecated RegistrationAccessToken as
+// the InitialAccessToken when only it is set, and warns whenever it is set.
+func applyInitialAccessTokenAlias(config *Config, logger *slog.Logger) {
+	if config.RegistrationAccessToken == "" { //nolint:staticcheck // the deprecated field keeps working until v2
+		return
+	}
+	if config.InitialAccessToken == "" {
+		config.InitialAccessToken = config.RegistrationAccessToken //nolint:staticcheck // the deprecated field keeps working until v2
+		logger.Warn("DEPRECATED: Config.RegistrationAccessToken is set; set InitialAccessToken (RFC 7591 initial access token) instead")
+		return
+	}
+	logger.Warn("DEPRECATED: Config.RegistrationAccessToken is ignored because InitialAccessToken is set; remove it")
+}
+
 // applySecureDefaults applies secure-by-default configuration values.
 // This follows the principle: secure by default, opt-in for less secure options.
 //
@@ -17,6 +31,7 @@ import (
 // It delegates to specialized validation functions for different configuration areas.
 func applySecureDefaults(config *Config, logger *slog.Logger) *Config {
 	logPrivateIPHostDeprecations(config, logger)
+	applyInitialAccessTokenAlias(config, logger)
 
 	// Validate provider revocation config BEFORE applying defaults (to detect invalid values)
 	validateProviderRevocationConfig(config, logger)
@@ -44,6 +59,7 @@ func applySecureDefaults(config *Config, logger *slog.Logger) *Config {
 
 	// Validate trusted public registration HTTPS redirect URIs allowlist
 	validateTrustedPublicRegistrationRedirectURIs(config, logger)
+	warnTrustedRegistrationUnderLoopbackRestriction(config, logger)
 
 	// Validate ProviderTokenTTL configuration (SSO token forwarding)
 	validateProviderTokenTTLConfig(config, logger)
@@ -594,7 +610,7 @@ func validateMaxRequestBodySizeConfig(config *Config, logger *slog.Logger) {
 
 // validateTrustedPublicRegistrationSchemes validates and sanitizes TrustedPublicRegistrationSchemes configuration.
 // This feature allows unauthenticated client registration for clients using trusted custom URI schemes
-// (e.g., cursor://, vscode://), enabling compatibility with MCP clients that don't support registration tokens.
+// (e.g., cursor://, vscode://), enabling compatibility with MCP clients that don't support initial access tokens.
 //
 // SECURITY: HTTP/HTTPS schemes are automatically REMOVED from the list because they can be hijacked
 // by attackers who control web servers. Only custom URI schemes are safe for unauthenticated registration.
@@ -683,6 +699,24 @@ func logTrustedSchemesConfig(config *Config, logger *slog.Logger) {
 	if config.AllowPublicClientRegistration && len(config.TrustedPublicRegistrationSchemes) > 0 {
 		logger.Warn("TrustedPublicRegistrationSchemes is redundant when AllowPublicClientRegistration=true",
 			"recommendation", "Set AllowPublicClientRegistration=false")
+	}
+}
+
+// warnTrustedRegistrationUnderLoopbackRestriction warns that the trusted
+// registration allowlists cannot take effect while
+// RestrictRegistrationToLoopbackRedirectURIs is set: trusted schemes are custom
+// schemes and trusted redirect URIs are never loopback.
+func warnTrustedRegistrationUnderLoopbackRestriction(config *Config, logger *slog.Logger) {
+	if !config.RestrictRegistrationToLoopbackRedirectURIs {
+		return
+	}
+	if len(config.TrustedPublicRegistrationSchemes) > 0 {
+		logger.Warn("TrustedPublicRegistrationSchemes has no effect when RestrictRegistrationToLoopbackRedirectURIs=true",
+			"recommendation", "remove TrustedPublicRegistrationSchemes or set RestrictRegistrationToLoopbackRedirectURIs=false")
+	}
+	if len(config.TrustedPublicRegistrationRedirectURIs) > 0 {
+		logger.Warn("TrustedPublicRegistrationRedirectURIs has no effect when RestrictRegistrationToLoopbackRedirectURIs=true",
+			"recommendation", "remove TrustedPublicRegistrationRedirectURIs or set RestrictRegistrationToLoopbackRedirectURIs=false")
 	}
 }
 

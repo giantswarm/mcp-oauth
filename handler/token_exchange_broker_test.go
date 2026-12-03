@@ -209,7 +209,7 @@ func TestHandleBrokeredTokenExchange_MissingClientAuth(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.handler.ServeToken(w, req)
 
-	requireOAuthError(t, w, http.StatusBadRequest, constants.ErrorCodeInvalidRequest)
+	requireOAuthError(t, w, http.StatusBadRequest, constants.ErrorCodeInvalidClient)
 	require.Nil(t, ex.gotReq)
 }
 
@@ -255,7 +255,7 @@ func TestHandleBrokeredTokenExchange_DPoPRejected(t *testing.T) {
 	require.Nil(t, ex.gotReq)
 }
 
-func TestHandleBrokeredTokenExchange_DownstreamFailure(t *testing.T) {
+func TestHandleBrokeredTokenExchange_DownstreamTimeout(t *testing.T) {
 	ex := &stubExchanger{err: context.DeadlineExceeded}
 	h := setupBrokeredExchangeHandler(t, ex, []string{"gaggle"}, "confidential")
 
@@ -264,7 +264,7 @@ func TestHandleBrokeredTokenExchange_DownstreamFailure(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.handler.ServeToken(w, req)
 
-	requireOAuthError(t, w, http.StatusBadRequest, constants.ErrorCodeInvalidGrant)
+	requireUnavailableResponse(t, w)
 }
 
 func TestHandleBrokeredTokenExchange_ActorTokenMissingType(t *testing.T) {

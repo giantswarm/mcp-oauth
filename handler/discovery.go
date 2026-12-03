@@ -53,13 +53,8 @@ func (h *Handler) ServeProtectedResourceMetadata(w http.ResponseWriter, r *http.
 
 	resourcePath := h.extractResourcePath(r.URL.EscapedPath())
 	pathConfig := h.findPathConfig(resourcePath)
-	if resourcePath == "/" && pathConfig == nil {
-		resource := h.server.Config.GetResourceIdentifier()
-		if parsed, err := url.Parse(resource); err == nil {
-			if configuration := h.findPathConfig(parsed.EscapedPath()); configuration != nil && configuration.ResourceIdentifier == resource {
-				pathConfig = configuration
-			}
-		}
+	if pathConfig == nil {
+		pathConfig = h.mainResourceConfig()
 	}
 	metadata := h.buildProtectedResourceMetadata(resourcePath, pathConfig)
 
@@ -133,12 +128,31 @@ func (h *Handler) findPathConfig(resourcePath string) *server.ProtectedResourceC
 	return bestConfig
 }
 
+// mainResourceConfig returns the ResourceMetadataByPath entry whose resource
+// identifier is the server's main resource, or nil. A metadata document that
+// matches no entry describes the main resource (the root document, and the
+// MCPPath alias), so it carries that entry's authorization servers and scopes.
+func (h *Handler) mainResourceConfig() *server.ProtectedResourceConfig {
+	main := helpers.NormalizeURL(h.server.Config.GetResourceIdentifier())
+	for configPath, configuration := range h.server.Config.ResourceMetadataByPath {
+		identifier := h.server.Config.PathResourceIdentifier(configPath, configuration)
+		if helpers.NormalizeURL(identifier) == main {
+			configuration.ResourceIdentifier = identifier
+			return &configuration
+		}
+	}
+	return nil
+}
+
 // buildProtectedResourceMetadata builds the Protected Resource Metadata response.
 // It uses path-specific configuration if provided, falling back to server defaults.
 func (h *Handler) buildProtectedResourceMetadata(resourcePath string, pathConfig *server.ProtectedResourceConfig) map[string]any {
 	// Default values from server configuration
 	resource := h.server.Config.GetResourceIdentifier()
-	authServers := []string{h.server.Config.Issuer}
+	var authServers []string
+	if !h.server.Config.DisableAuthorizationServer {
+		authServers = []string{h.server.Config.Issuer}
+	}
 	bearerMethods := []string{"header"}
 	var scopesSupported []string
 
@@ -169,8 +183,10 @@ func (h *Handler) buildProtectedResourceMetadata(resourcePath string, pathConfig
 
 	metadata := map[string]any{
 		"resource":                 resource,
-		"authorization_servers":    authServers,
 		"bearer_methods_supported": bearerMethods,
+	}
+	if len(authServers) > 0 {
+		metadata["authorization_servers"] = authServers
 	}
 
 	// Include scopes_supported if configured (MCP 2025-11-25)
@@ -298,6 +314,9 @@ func (h *Handler) validateMetadataPath(mcpPath string) error {
 //	//            (plus standard endpoints for backward compatibility)
 //	handler.RegisterAuthorizationServerMetadataRoutes(mux)
 func (h *Handler) RegisterAuthorizationServerMetadataRoutes(mux *http.ServeMux) {
+	if h.server.Config.DisableAuthorizationServer {
+		return
+	}
 	issuerPath := h.extractIssuerPath()
 
 	// Helper to register standard endpoints (always registered for backward compatibility)
@@ -382,6 +401,9 @@ func (h *Handler) ServeAuthorizationServerMetadata(w http.ResponseWriter, r *htt
 // serveAuthServerMetadata is the shared render path for AS-metadata and OIDC-config.
 // The span is opened by the caller so each endpoint carries its own span name.
 func (h *Handler) serveAuthServerMetadata(w http.ResponseWriter, r *http.Request, span trace.Span) {
+	if h.notFoundWhen(w, r, h.server.Config.DisableAuthorizationServer) {
+		return
+	}
 	startTime := time.Now()
 
 	if r.Method != http.MethodGet {
@@ -492,8 +514,11 @@ func (h *Handler) addOptionalMetadata(metadata map[string]any) {
 
 // isRegistrationAvailable checks if client registration is available.
 func (h *Handler) isRegistrationAvailable() bool {
+	if !h.server.Config.RegistrationEnabled() {
+		return false
+	}
 	return h.server.Config.AllowPublicClientRegistration ||
-		h.server.Config.RegistrationAccessToken != "" ||
+		h.server.Config.InitialAccessToken != "" ||
 		len(h.server.Config.TrustedPublicRegistrationSchemes) > 0 ||
 		len(h.server.Config.TrustedPublicRegistrationRedirectURIs) > 0
 }
@@ -504,6 +529,12 @@ func (h *Handler) ServeOpenIDConfiguration(w http.ResponseWriter, r *http.Reques
 	r, span, endSpan := h.startHandlerSpan(r, "oauth.http.discovery.oidc")
 	defer endSpan()
 	instrumentation.SetSpanAttributes(span, attribute.String(instrumentation.AttrDiscovery, "openid_configuration"))
+	if !h.server.Config.IsJWTAccessTokenFormat() {
+		// OpenID Connect Discovery 1.0 §3 requires jwks_uri, which opaque mode
+		// has no keys for, and this server issues no ID tokens of its own.
+		h.logger.Warn("DEPRECATED: OpenID Connect discovery is served in opaque access-token mode; a later release stops serving it, use /.well-known/oauth-authorization-server (RFC 8414)",
+			"path", r.URL.Path, "user_agent", r.UserAgent())
+	}
 	h.serveAuthServerMetadata(w, r, span)
 }
 

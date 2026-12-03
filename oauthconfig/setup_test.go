@@ -1,6 +1,7 @@
 package oauthconfig_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/pem"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -60,20 +62,33 @@ func TestSetupResolvedSettingsAndRoutes(t *testing.T) {
 	require.NoError(t, cleanup(t.Context()))
 }
 
-func TestSetupDexCustomTrustRoot(t *testing.T) {
-	var issuer string
+// dexDiscovery serves OIDC discovery over TLS and returns its issuer and the
+// PEM file of its certificate.
+func dexDiscovery(t *testing.T) (issuer, caFile string) {
+	t.Helper()
 	identityProvider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"issuer":%q,"authorization_endpoint":%q,"token_endpoint":%q,"jwks_uri":%q,"response_types_supported":["code"],"subject_types_supported":["public"],"id_token_signing_alg_values_supported":["RS256"]}`, issuer, issuer+"/authorize", issuer+"/token", issuer+"/keys")
 	}))
 	t.Cleanup(identityProvider.Close)
 	issuer = identityProvider.URL
-	caFile := filepath.Join(t.TempDir(), "ca.pem")
+	caFile = filepath.Join(t.TempDir(), "ca.pem")
 	require.NoError(t, os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: identityProvider.Certificate().Raw}), 0o600))
+	return issuer, caFile
+}
+
+func resolvedDexSettings(t *testing.T) oauthconfig.Settings {
+	t.Helper()
+	issuer, caFile := dexDiscovery(t)
 	settings := resolvedGoogleSettings()
 	settings.Google = nil
 	settings.RootCAFile = caFile
 	settings.Dex = &dex.Config{IssuerURL: issuer, ClientID: "client", ClientSecret: "test-secret", RedirectURL: settings.Server.Issuer + "/oauth/callback", DiscoveryTimeout: time.Second}
+	return settings
+}
+
+func TestSetupDexCustomTrustRoot(t *testing.T) {
+	settings := resolvedDexSettings(t)
 	runtime, cleanup, err := oauthconfig.Setup(settings)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, cleanup(context.WithoutCancel(t.Context()))) })
@@ -162,4 +177,42 @@ func TestSetupValkeyLive(t *testing.T) {
 	require.NoError(t, store.DeleteToken(t.Context(), "test-user"))
 	require.NoError(t, cleanup(t.Context()))
 	require.NoError(t, cleanup(t.Context()))
+}
+
+func TestSetupGivesDexTheLogger(t *testing.T) {
+	const warning = "AllowPrivateIP is deprecated"
+	for name, own := range map[string]bool{"settings logger": false, "own logger": true} {
+		var settingsLog, dexLog bytes.Buffer
+		settings := resolvedDexSettings(t)
+		settings.Logger = slog.New(slog.NewTextHandler(&settingsLog, nil))
+		settings.Dex.AllowPrivateIP = true //nolint:staticcheck // its deprecation warning is what the test observes
+		if own {
+			settings.Dex.Logger = slog.New(slog.NewTextHandler(&dexLog, nil))
+		}
+		_, cleanup, err := oauthconfig.Setup(settings)
+		require.NoError(t, err, name)
+		require.NoError(t, cleanup(context.WithoutCancel(t.Context())), name)
+		require.Equal(t, !own, strings.Contains(settingsLog.String(), warning), name)
+		require.Equal(t, own, strings.Contains(dexLog.String(), warning), name)
+		require.Equal(t, own, settings.Dex.Logger != nil, "%s: the caller's Dex config is not changed", name)
+	}
+}
+
+func TestSetupProtectedPaths(t *testing.T) {
+	settings := resolvedGoogleSettings()
+	settings.Server.ResourceMetadataByPath = map[string]server.ProtectedResourceConfig{
+		"/":    {AuthorizationServers: []string{"https://dex.example.test"}},
+		"/mcp": {AuthorizationServers: []string{"https://other.example.test"}},
+	}
+	settings.ProtectedPaths = []string{"/api/v1", "/mcp/", "", "/"}
+	runtime, cleanup, err := oauthconfig.Setup(settings)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, cleanup(context.WithoutCancel(t.Context()))) })
+
+	require.Equal(t, map[string]server.ProtectedResourceConfig{
+		"/":       {AuthorizationServers: []string{"https://dex.example.test"}},
+		"/mcp":    {AuthorizationServers: []string{"https://other.example.test"}},
+		"/api/v1": {AuthorizationServers: []string{"https://dex.example.test"}},
+	}, runtime.Server.Config.ResourceMetadataByPath)
+	require.Len(t, settings.Server.ResourceMetadataByPath, 2, "the caller's configuration is not changed")
 }

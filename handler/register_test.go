@@ -323,9 +323,9 @@ func TestHandler_ServeClientRegistration_PublicClientPolicy(t *testing.T) {
 			handler.server.Config.AllowPublicClientRegistration = tt.allowPublicClientRegistration
 			handler.server.Config.AllowPublicClientsWithoutPKCE = true // Not relevant for registration test
 
-			// Set registration token when authentication is required
+			// Set the initial access token when authentication is required
 			if !tt.allowPublicClientRegistration {
-				handler.server.Config.RegistrationAccessToken = testRegistrationToken
+				handler.server.Config.InitialAccessToken = testRegistrationToken
 			}
 
 			regReq := oauth.ClientRegistrationRequest{
@@ -536,7 +536,7 @@ func TestHandler_ServeClientRegistration_TrustedSchemes(t *testing.T) {
 			// Configure server with trusted schemes and pre-computed map
 			handler.server.Config.TrustedPublicRegistrationSchemes = tt.trustedSchemes
 			handler.server.Config.DisableStrictSchemeMatching = tt.disableStrictSchemeMatching
-			handler.server.Config.RegistrationAccessToken = tt.registrationAccessToken
+			handler.server.Config.InitialAccessToken = tt.registrationAccessToken
 			handler.server.Config.AllowPublicClientRegistration = tt.allowPublicClientRegistration
 			// Disable production mode for tests to allow custom schemes without full validation
 			handler.server.Config.ProductionMode = false
@@ -752,7 +752,7 @@ func TestHandler_authorizeClientRegistration_InvalidTokenLogs(t *testing.T) {
 	handler, store := setupTestHandler(t)
 	defer store.Stop()
 
-	handler.server.Config.RegistrationAccessToken = "correct-token"
+	handler.server.Config.InitialAccessToken = "correct-token"
 
 	req := httptest.NewRequest(http.MethodPost, "/register", nil)
 	req.Header.Set("Authorization", "Bearer wrong-token")
@@ -772,7 +772,7 @@ func TestHandler_authorizeClientRegistration_TrustedSchemeInvalidURI(t *testing.
 
 	handler.server.Config.TrustedPublicRegistrationSchemes = []string{"myapp"}
 	handler.server.Config.SetTrustedSchemesMap([]string{"myapp"})
-	handler.server.Config.RegistrationAccessToken = "secret"
+	handler.server.Config.InitialAccessToken = "secret"
 
 	// A URI with no scheme triggers the error path in CanRegisterWithTrustedScheme.
 	req := httptest.NewRequest(http.MethodPost, "/register", nil)
@@ -813,4 +813,45 @@ func TestHandler_auditTrustedAllowlistRegistration_UnknownGate(t *testing.T) {
 		RedirectURIs: []string{"https://example.com/callback"},
 	}
 	handler.auditTrustedAllowlistRegistration(t.Context(), auth, client, "192.0.2.1")
+}
+
+func TestHandler_ServeClientRegistration_LoopbackOnly(t *testing.T) {
+	for _, testCase := range []struct {
+		name         string
+		restrict     bool
+		redirectURIs []string
+		wantStatus   int
+	}{
+		{name: "off accepts https", redirectURIs: []string{"https://example.com/callback"}, wantStatus: http.StatusCreated},
+		{name: "on accepts loopback", restrict: true, redirectURIs: []string{"http://127.0.0.1:43210/callback", "http://localhost/callback"}, wantStatus: http.StatusCreated},
+		{name: "on refuses https", restrict: true, redirectURIs: []string{"https://example.com/callback"}, wantStatus: http.StatusBadRequest},
+		{name: "on refuses a mix", restrict: true, redirectURIs: []string{"http://127.0.0.1/callback", "https://example.com/callback"}, wantStatus: http.StatusBadRequest},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			handler, store := setupTestHandler(t)
+			defer store.Stop()
+			handler.server.Config.AllowPublicClientRegistration = true
+			handler.server.Config.RestrictRegistrationToLoopbackRedirectURIs = testCase.restrict
+
+			body, err := json.Marshal(oauth.ClientRegistrationRequest{
+				RedirectURIs:            testCase.redirectURIs,
+				TokenEndpointAuthMethod: "none",
+				ClientName:              "Loopback Client",
+			})
+			require.NoError(t, err)
+
+			req := httptest.NewRequest(http.MethodPost, "/oauth/register", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.RemoteAddr = testClientRemoteAddr
+			w := httptest.NewRecorder()
+			handler.ServeClientRegistration(w, req)
+			require.Equal(t, testCase.wantStatus, w.Code, "body: %s", w.Body.String())
+
+			if testCase.wantStatus == http.StatusBadRequest {
+				var resp map[string]any
+				require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+				require.Equal(t, "invalid_redirect_uri", resp["error"])
+			}
+		})
+	}
 }

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -332,6 +333,9 @@ func (s *Server) StartAuthorizationFlow(ctx context.Context, clientID string, re
 // person has not approved leaves no state behind. The parameters are those of
 // [Server.StartAuthorizationFlow].
 func (s *Server) PrepareAuthorization(ctx context.Context, clientID string, redirectURI *url.URL, scope, resource, codeChallenge, codeChallengeMethod, clientState string, authOpts *providers.AuthorizationURLOptions) (*AuthorizationRequest, error) {
+	if err := s.requireAuthorizationServer(); err != nil {
+		return nil, err
+	}
 	if err := s.validateClientStateParameter(clientState); err != nil {
 		s.logAuthFailure(ctx, "", clientID, "invalid_state_parameter")
 		return nil, newAuthorizationRequestError(ErrorCodeInvalidRequest, err.Error(), fmt.Errorf("oauth security bcp violation: %w", err))
@@ -383,6 +387,9 @@ func (s *Server) PrepareAuthorization(ctx context.Context, clientID string, redi
 // PrepareAuthorization, such as one decoded from storage, has its client and
 // redirect URI checked again, since the client's registration may have changed.
 func (s *Server) BeginAuthorization(ctx context.Context, authorizationRequest *AuthorizationRequest) (string, error) {
+	if err := s.requireAuthorizationServer(); err != nil {
+		return "", err
+	}
 	if authorizationRequest.BrowserBinding != "" {
 		if _, ok := s.flowStore.(storage.AuthorizationStateConsumer); !ok {
 			return "", fmt.Errorf("flow store does not support atomic browser callbacks")
@@ -598,8 +605,15 @@ func (s *Server) CompleteBrowserAuthorization(ctx context.Context, providerState
 // CancelBrowserAuthorization consumes a browser-bound provider error callback
 // without exchanging a code or issuing downstream credentials.
 func (s *Server) CancelBrowserAuthorization(ctx context.Context, providerState, binding string) error {
-	_, err := s.consumeProviderCallback(ctx, providerState, binding, true)
+	_, err := s.CancelBrowserAuthorizationState(ctx, providerState, binding)
 	return err
+}
+
+// CancelBrowserAuthorizationState is [Server.CancelBrowserAuthorization] that
+// also returns the consumed flow, so the caller can report the failure to the
+// client's redirect URI with the client's state (RFC 6749 §4.1.2.1).
+func (s *Server) CancelBrowserAuthorizationState(ctx context.Context, providerState, binding string) (*storage.AuthorizationState, error) {
+	return s.consumeProviderCallback(ctx, providerState, binding, true)
 }
 
 func (s *Server) consumeProviderCallback(ctx context.Context, providerState, binding string, browser bool) (*storage.AuthorizationState, error) {
@@ -624,6 +638,9 @@ func (s *Server) consumeProviderCallback(ctx context.Context, providerState, bin
 }
 
 func (s *Server) completeProviderCallback(ctx context.Context, providerState, code, binding string, browser bool) (*AuthorizationResult, error) {
+	if err := s.requireAuthorizationServer(); err != nil {
+		return nil, err
+	}
 	authState, err := s.consumeProviderCallback(ctx, providerState, binding, browser)
 	if err != nil {
 		return nil, err
@@ -648,7 +665,9 @@ func (s *Server) completeProviderCallback(ctx context.Context, providerState, co
 		issuer = s.provider.Name()
 	}
 	subject := hashBrowserBinding(issuer + "\x00" + userInfo.ID)
-	result.User = userInfo
+	user := *userInfo
+	user.Username = cmp.Or(user.Username, user.ID)
+	result.User = &user
 	result.Token = providerToken
 	result.TokenExtra = storage.ExtractTokenExtra(providerToken)
 	result.Subject = subject
@@ -658,6 +677,9 @@ func (s *Server) completeProviderCallback(ctx context.Context, providerState, co
 var ErrBrowserBinding = errors.New("authorization callback does not match this browser")
 
 func (s *Server) IssueAuthorizationCode(ctx context.Context, result *AuthorizationResult) (*storage.AuthorizationCode, string, error) {
+	if err := s.requireAuthorizationServer(); err != nil {
+		return nil, "", err
+	}
 	if result == nil || result.State == nil || result.User == nil || result.Token == nil {
 		return nil, "", fmt.Errorf("invalid authorization result")
 	}
@@ -1180,6 +1202,9 @@ func (s *Server) logAuthorizationCodeIssued(ctx context.Context, userID, clientI
 // dpopJKT is the JWK thumbprint from the DPoP proof header; empty string for
 // bearer-only clients. resource is optional per RFC 8707.
 func (s *Server) ExchangeAuthorizationCode(ctx context.Context, code, clientID, redirectURI, resource, codeVerifier, dpopJKT string) (*oauth2.Token, string, error) {
+	if err := s.requireAuthorizationServer(); err != nil {
+		return nil, "", err
+	}
 	ctx, span := s.startExchangeSpan(ctx, clientID)
 	if span != nil {
 		defer span.End()
@@ -1393,11 +1418,11 @@ func (s *Server) generateAndStoreTokens(ctx context.Context, authCode *storage.A
 		TokenType:    tokenTypeForKeyBinding(dpopJKT),
 	}
 
-	// OIDC Compliance: Forward id_token from upstream provider to client
-	// Per OpenID Connect Core 1.0 Section 3.1.3.3, the id_token is REQUIRED in token responses
-	// for OIDC flows. This enables silent re-authentication with id_token_hint and login_hint.
+	// Forward the upstream provider's id_token to the client. The upstream
+	// token's aud is this server's upstream client, not the MCP client;
+	// OmitIDTokenInTokenResponse keeps it server-side.
 	idToken := ExtractIDToken(authCode.ProviderToken)
-	if idToken != "" {
+	if idToken != "" && !s.Config.OmitIDTokenInTokenResponse {
 		tokenResponse = tokenResponse.WithExtra(map[string]any{
 			"id_token": idToken,
 		})
@@ -1423,7 +1448,7 @@ func (s *Server) generateAndStoreTokens(ctx context.Context, authCode *storage.A
 		Scopes:    tokenScopes,
 		JKT:       dpopJKT,
 	}
-	if err := s.saveTokenPairMetadata(ctx, accessToken, refreshToken, baseMetadata, refreshExpiry); err != nil {
+	if err := s.saveTokenPairMetadata(ctx, accessToken, refreshToken, baseMetadata, baseMetadata.Scopes, refreshExpiry); err != nil {
 		return nil, err
 	}
 	if idToken != "" {

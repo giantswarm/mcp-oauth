@@ -21,10 +21,12 @@ import (
 	"github.com/giantswarm/mcp-oauth/storage/valkey"
 )
 
-// Settings contains resolved configuration. Exactly one provider must be set.
+// Settings contains resolved configuration. Exactly one provider must be set,
+// or none when Server.DisableAuthorizationServer is true.
 // Nil Valkey selects in-memory storage; persistent storage requires encryption.
 // TrustedIssuers are the issuers whose JWTs are accepted besides the server's
-// own tokens; see [TrustedIssuersFromEnv].
+// own tokens; see [TrustedIssuersFromEnv]. Logger is also the Dex provider's
+// logger unless Dex sets its own.
 type Settings struct {
 	Server          *server.Config
 	TrustedIssuers  []server.TrustedIssuer
@@ -36,6 +38,12 @@ type Settings struct {
 	Encryptor       *security.Encryptor
 	Instrumentation *instrumentation.Instrumentation
 	Logger          *slog.Logger
+	// ProtectedPaths are paths of the server, such as its MCP endpoint or a
+	// REST API prefix, that Setup describes as protected resources of their
+	// own (RFC 9728) when Server.ResourceMetadataByPath does not, ignoring a
+	// trailing slash. Each advertises the main resource's authorization
+	// servers. "" and "/" are ignored.
+	ProtectedPaths []string
 }
 
 // Runtime contains the OAuth server and its routes.
@@ -59,8 +67,14 @@ func Setup(settings Settings, options ...server.Option) (*Runtime, func(context.
 		logger = slog.Default()
 	}
 	serverConfig := *settings.Server
+	serverConfig.ResourceMetadataByPath = protectedPaths(&serverConfig, settings.ProtectedPaths)
 	if err := applyRootCAs(&settings, &serverConfig); err != nil {
 		return nil, nil, err
+	}
+	if settings.Dex != nil && settings.Dex.Logger == nil {
+		dexConfig := *settings.Dex
+		dexConfig.Logger = logger
+		settings.Dex = &dexConfig
 	}
 	// Settings go first so that a caller's explicit options, such as
 	// server.WithSubjectTokenValidator, take precedence.
@@ -139,6 +153,12 @@ func configuredProvider(settings Settings) (providers.Provider, error) {
 		if present {
 			count++
 		}
+	}
+	if settings.Server != nil && settings.Server.DisableAuthorizationServer {
+		if count != 0 {
+			return nil, fmt.Errorf("an OAuth provider configuration requires the authorization server")
+		}
+		return nil, nil
 	}
 	if count != 1 {
 		return nil, fmt.Errorf("exactly one OAuth provider configuration is required")

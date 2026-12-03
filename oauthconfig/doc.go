@@ -20,9 +20,14 @@
 //
 //   - OAUTH_ENABLE_CLIENT_ID_METADATA_DOCUMENTS (default false) - enable URL-based client IDs
 //
-//   - OAUTH_REGISTRATION_ACCESS_TOKEN         — registration bearer; see _FILE note below
+//   - OAUTH_INITIAL_ACCESS_TOKEN              — RFC 7591 initial access token required at
+//     /oauth/register; see _FILE note below. OAUTH_REGISTRATION_ACCESS_TOKEN is its deprecated
+//     name and logs a warning
 //
 //   - OAUTH_ENCRYPTION_KEY                    — 32-byte AES-GCM key, base64 (preferred) or hex
+//
+//   - OAUTH_REQUEST_STATE_KEY                 — 32-byte key sealing requestState
+//     (NewRequestStateSealerFromEnv); OAUTH_REQUEST_STATE_PREVIOUS_KEY during a rotation
 //
 //   - OAUTH_SESSION_ID_HMAC_KEY               — base64 32-byte HMAC key
 //     (see server.Config.SessionIDHMACKey for the operator caveat)
@@ -38,9 +43,15 @@
 //
 //   - OAUTH_TRUST_PROXY                       (default false)
 //
+//   - OAUTH_OMIT_ID_TOKEN_IN_TOKEN_RESPONSE   (default false) — leave the upstream id_token out of
+//     token responses (server.Config.OmitIDTokenInTokenResponse)
+//
 //   - OAUTH_TRUSTED_AUDIENCES                 — comma-separated audience list
 //
 //   - OAUTH_ALLOW_LOCALHOST_REDIRECT_URIS     deprecated, no effect: loopback redirect URIs are always allowed (RFC 8252 §7.3); false logs a warning
+//
+//   - OAUTH_RESTRICT_REGISTRATION_TO_LOOPBACK_REDIRECT_URIS (default false) — accept only loopback
+//     redirect URIs at /oauth/register (server.Config.RestrictRegistrationToLoopbackRedirectURIs)
 //
 //   - OAUTH_TRUSTED_REDIRECT_SCHEMES          — comma-separated URI schemes (e.g. "cursor,vscode")
 //     populates server.Config.TrustedPublicRegistrationSchemes
@@ -91,11 +102,21 @@
 //   - OAUTH_REQUIRE_RESOURCE_ACCESS_TOKENS    (default false) — accept only tokens whose aud names
 //     this server's resource (server.Config.RequireResourceAccessTokens)
 //
-// Endpoint switches, all default false:
+// Authorization server switches, both default true:
+//
+//   - OAUTH_ENABLE_AUTHORIZATION_SERVER          — false makes the server a resource server only:
+//     no provider is read, OAUTH_PROVIDER is refused, every token is checked against
+//     OAUTH_TRUSTED_ISSUERS, which is then required, and each OAUTH_AUTHORIZATION_SERVERS value
+//     must be a trusted issuer (server.Config.DisableAuthorizationServer)
+//   - OAUTH_ENABLE_DYNAMIC_CLIENT_REGISTRATION   — RFC 7591; false removes /oauth/register and
+//     registration_endpoint (server.Config.DisableDynamicClientRegistration)
+//
+// Endpoint switches, all default false and refused with the authorization server off:
 //
 //   - OAUTH_ENABLE_INTROSPECTION_ENDPOINT          — RFC 7662
 //   - OAUTH_ENABLE_USERINFO_ENDPOINT               — OpenID Connect Core 5.3
-//   - OAUTH_ENABLE_CLIENT_CONFIGURATION_ENDPOINT   — RFC 7592 (server.Config.EnableClientManagementEndpoint)
+//   - OAUTH_ENABLE_CLIENT_CONFIGURATION_ENDPOINT   — RFC 7592 (server.Config.EnableClientManagementEndpoint);
+//     refused with Dynamic Client Registration off
 //
 // [SettingsFromEnv] reads all of the above, the provider and storage into the
 // [Settings] that [Setup] takes.
@@ -112,8 +133,10 @@
 // (explicit path > env). The file's contents are trimmed of a single trailing
 // newline (projected-volume files often have one).
 //
-//   - OAUTH_REGISTRATION_ACCESS_TOKEN_FILE
+//   - OAUTH_INITIAL_ACCESS_TOKEN_FILE (deprecated: OAUTH_REGISTRATION_ACCESS_TOKEN_FILE)
 //   - OAUTH_ENCRYPTION_KEY_FILE
+//   - OAUTH_REQUEST_STATE_KEY_FILE
+//   - OAUTH_REQUEST_STATE_PREVIOUS_KEY_FILE
 //   - OAUTH_SESSION_ID_HMAC_KEY_FILE
 //   - OAUTH_CONSENT_COOKIE_KEY_FILE
 //

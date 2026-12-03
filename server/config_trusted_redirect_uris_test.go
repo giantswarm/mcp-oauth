@@ -150,6 +150,30 @@ func TestValidateTrustedPublicRegistrationRedirectURIs_RedundantWithAllowPublic(
 	require.Contains(t, buf.String(), "TrustedPublicRegistrationRedirectURIs is redundant when AllowPublicClientRegistration=true")
 }
 
+func TestWarnTrustedRegistrationUnderLoopbackRestriction(t *testing.T) {
+	t.Parallel()
+
+	for _, restrict := range []bool{false, true} {
+		var buf bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&buf, nil))
+
+		cfg := &Config{
+			Issuer: "https://auth.example.com",
+			RestrictRegistrationToLoopbackRedirectURIs: restrict,
+			TrustedPublicRegistrationSchemes:           []string{"cursor"},
+			TrustedPublicRegistrationRedirectURIs:      []string{"https://claude.ai/cb"},
+		}
+		applySecureDefaults(cfg, logger)
+
+		for _, want := range []string{
+			"TrustedPublicRegistrationSchemes has no effect when RestrictRegistrationToLoopbackRedirectURIs=true",
+			"TrustedPublicRegistrationRedirectURIs has no effect when RestrictRegistrationToLoopbackRedirectURIs=true",
+		} {
+			require.Equal(t, restrict, bytes.Contains(buf.Bytes(), []byte(want)), want)
+		}
+	}
+}
+
 func TestNormalizeTrustedRedirectURI_Errors(t *testing.T) {
 	t.Parallel()
 

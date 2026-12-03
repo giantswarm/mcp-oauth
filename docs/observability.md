@@ -131,6 +131,7 @@ instrumentation.Config{
 | `oauth.token.reuse_detected` | - | Refresh token reuse attempts |
 | `oauth.refresh_token.legacy_rejected` | - | Legacy refresh tokens rejected for missing client binding (OAuth 2.1) |
 | `oauth.forwarded_id_token.accepted_total` | `issuer`, `audience`, `result` | Forwarded ID token acceptance attempts; `result` is a bounded enum (`ok`, `aud_mismatch`, `iss_mismatch`, `sig_invalid`, `expired`, `not_yet_valid`, `no_jwks`, `parse_error`, `actor_not_trusted`) |
+| `oauth.trusted_issuer_token.accepted_total` | `issuer`, `resource_audience` | Bearers accepted from a trusted issuer by `ValidateToken` or `AcceptTrustedIssuerToken`; `resource_audience` is `false` for a token whose `aud` does not name this server's resource, such as an ID token forwarded through the issuer's entry |
 | `oauth.redirect_uri.security_rejected` | `category`, `stage` | Redirect URI security validation failures (SSRF/XSS protection) |
 
 ### Audit and Encryption
@@ -166,6 +167,7 @@ The `oauth.redirect_uri.security_rejected` metric tracks security validation fai
 | `unspecified_address` | 0.0.0.0 or :: (always blocked) |
 | `fragment_not_allowed` | URI contains fragment (OAuth 2.0 BCP violation) |
 | `invalid_format` | Malformed URI |
+| `loopback_required` | Non-loopback URI at registration with `RestrictRegistrationToLoopbackRedirectURIs` |
 
 The `stage` label indicates when the rejection occurred:
 - `registration`: During client registration

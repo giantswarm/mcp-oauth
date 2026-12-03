@@ -64,7 +64,12 @@ func (h *Handler) ValidateToken(next http.Handler) http.Handler {
 		}
 
 		ctx := contextWithValidatedToken(r.Context(), userInfo, metadata)
-		ctx = context.WithValue(ctx, providerTokenKey{}, validatedProviderToken{bearer: accessToken, source: userInfo.TokenSource, store: h.server.TokenStore()})
+		ctx = context.WithValue(ctx, providerTokenKey{}, validatedProviderToken{
+			bearer:         accessToken,
+			source:         userInfo.TokenSource,
+			store:          h.server.TokenStore(),
+			openIDProvider: userInfo.TokenSource == providers.TokenSourceTrustedIssuer && h.server.IsOpenIDProviderIssuer(userInfo.Issuer),
+		})
 		ctx = ContextWithSessionID(ctx, h.sessionIDForToken(accessToken, metadata))
 		next.ServeHTTP(h.protectedResponseWriter(w, r), r.WithContext(ctx))
 	})
@@ -78,7 +83,7 @@ func (h *Handler) ValidateToken(next http.Handler) http.Handler {
 // rejected bearer, and a 401 would make the client discard its token and
 // start a new authorization.
 func (h *Handler) authenticateBearer(w http.ResponseWriter, r *http.Request, accessToken, clientIP string, startTime time.Time) (*providers.UserInfo, *storage.TokenMetadata, bool) {
-	userInfo, err := h.server.ValidateToken(r.Context(), accessToken)
+	userInfo, err := h.server.ValidateTokenForResource(r.Context(), accessToken, h.requestedResource(r))
 	if err != nil {
 		if errors.Is(err, server.ErrStorageUnavailable) {
 			h.writeStorageUnavailable(w, r, endpointValidateToken, r.Method, nil, startTime, err)
@@ -106,6 +111,15 @@ func (h *Handler) authenticateBearer(w http.ResponseWriter, r *http.Request, acc
 		return nil, nil, false
 	}
 	return userInfo, metadata, true
+}
+
+// requestedResource returns the identifier of the ResourceMetadataByPath
+// entry the request path falls under, or empty for the main resource.
+func (h *Handler) requestedResource(r *http.Request) string {
+	if configuration := h.findPathConfig(r.URL.EscapedPath()); configuration != nil {
+		return configuration.ResourceIdentifier
+	}
+	return ""
 }
 
 // sessionIDForToken is the single source of session identity for a validated
@@ -200,7 +214,7 @@ func (h *Handler) recordUserRateLimitExceeded(ctx context.Context, clientIP, use
 // Returns the token and true if successful, or writes an error and returns false.
 func (h *Handler) extractBearerToken(w http.ResponseWriter, r *http.Request) (string, bool) {
 	if len(r.Header.Values("Authorization")) > 1 {
-		h.writeUnauthorizedError(w, r, constants.ErrorCodeInvalidRequest, "Multiple Authorization credentials")
+		h.writeInvalidRequestError(w, r, "Multiple Authorization credentials")
 		return "", false
 	}
 	authHeader := r.Header.Get("Authorization")
@@ -209,13 +223,32 @@ func (h *Handler) extractBearerToken(w http.ResponseWriter, r *http.Request) (st
 		return "", false
 	}
 
-	parts := strings.SplitN(authHeader, " ", 2)
-	if len(parts) != 2 || !strings.EqualFold(parts[0], "bearer") || strings.TrimSpace(parts[1]) == "" {
-		h.writeUnauthorizedError(w, r, constants.ErrorCodeInvalidToken, "Invalid Authorization header format")
+	// RFC 6750 §3: a request without Bearer credentials gets a challenge with
+	// no error code; §3.1: a malformed Bearer request is invalid_request (400).
+	scheme, credentials, _ := strings.Cut(authHeader, " ")
+	if !strings.EqualFold(scheme, "bearer") {
+		h.writeUnauthorizedError(w, r, "", "")
+		return "", false
+	}
+	token := strings.TrimSpace(credentials)
+	if token == "" {
+		h.writeInvalidRequestError(w, r, "Missing Bearer token")
 		return "", false
 	}
 
-	return strings.TrimSpace(parts[1]), true
+	return token, true
+}
+
+// writeInvalidRequestError writes the RFC 6750 §3.1 invalid_request response:
+// status 400 with the Bearer challenge.
+func (h *Handler) writeInvalidRequestError(w http.ResponseWriter, r *http.Request, description string) {
+	h.setUnauthorizedChallenge(w, r, constants.ErrorCodeInvalidRequest, description)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusBadRequest)
+	h.writeJSON(w, map[string]string{
+		paramError:            constants.ErrorCodeInvalidRequest,
+		paramErrorDescription: description,
+	})
 }
 
 // writeUnauthorizedError writes a 401 Unauthorized response with endpoint-specific scope guidance.

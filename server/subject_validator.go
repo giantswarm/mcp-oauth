@@ -90,6 +90,9 @@ func subjectIdentityFromSelfIssuedClaims(claims map[string]any) (*SubjectIdentit
 }
 
 // SubjectIdentity carries the verified identity extracted from a JWT.
+// Subject must identify the intended principal uniquely in the local issuer's
+// namespace when used for local issuance. Independent issuer namespaces require
+// a canonical SubjectClaim or a validator that maps issuer and subject together.
 // Claims is the full verified payload; callers that only need the
 // canonical fields can use Subject, Issuer, and AllowedScopes directly.
 type SubjectIdentity struct {
@@ -180,13 +183,20 @@ type TrustedIssuer struct {
 	// typ header at all, so use [""] to accept them. Signature, audience,
 	// and claim checks still apply unchanged.
 	AcceptedTypHeaders []string
+	// OpenIDProvider marks the issuer people sign in with, whose bearers are
+	// their ID tokens: handler.ProviderIDTokenFromContext returns a bearer
+	// accepted through this entry, as it returns the provider's ID token with
+	// the authorization server on. AcceptedTypHeaders must then be set and
+	// must not accept RFC 9068 access tokens (at+jwt), which are not ID
+	// tokens.
+	OpenIDProvider bool
 	// Actors restricts which acting parties this issuer may name in the act
-	// claim (RFC 8693 §4.1). Nil leaves act unchecked. When set, a token
-	// carrying act is accepted only if the iss of its outermost act, the
-	// current actor, is listed in Actors.Issuers and its sub matches
-	// Actors.Subjects for that issuer, if any; an empty list refuses every
-	// token carrying act. Nested actors are informational (RFC 8693 §4.1) and
-	// not checked.
+	// claim (RFC 8693 §4.1). Nil imposes no actor identity restrictions.
+	// When set, the current actor must have a non-empty sub and an iss listed
+	// in Actors.Issuers; Actors.Subjects further restricts sub for that issuer.
+	// An empty policy refuses every token carrying act. Prior actors are
+	// informational and are not matched against this policy. All chains are
+	// bounded by maxActorChainDepth.
 	Actors *ActorPolicy
 }
 
@@ -278,6 +288,9 @@ func newOIDCValidatorWithClients(issuers []TrustedIssuer, safeClient *oidc.JWKSC
 		if ti.JwksURL == "" {
 			return nil, fmt.Errorf("trusted issuer %q must have a non-empty JwksURL", ti.Issuer)
 		}
+		if ti.OpenIDProvider && acceptsAccessTokenTyp(ti.AcceptedTypHeaders) {
+			return nil, fmt.Errorf("trusted issuer %q: OpenIDProvider needs AcceptedTypHeaders without %q, since its bearers are returned as ID tokens", ti.Issuer, rfc9068TokenType)
+		}
 		if ti.Actors != nil {
 			if err := ti.Actors.validate(); err != nil {
 				return nil, fmt.Errorf("trusted issuer %q: %w", ti.Issuer, err)
@@ -296,6 +309,23 @@ func (v *OIDCValidator) BearerTypHeaders(issuer string) []string {
 		return ti.AcceptedTypHeaders
 	}
 	return []string{rfc9068TokenType}
+}
+
+// acceptsAccessTokenTyp reports whether a bearer typ list admits RFC 9068
+// access tokens; an empty list defaults to at+jwt.
+func acceptsAccessTokenTyp(accepted []string) bool {
+	if len(accepted) == 0 {
+		return true
+	}
+	return slices.ContainsFunc(accepted, func(typ string) bool {
+		return strings.TrimPrefix(strings.ToLower(typ), "application/") == rfc9068TokenType
+	})
+}
+
+// entry returns the configuration of a trusted issuer.
+func (v *OIDCValidator) entry(issuer string) (TrustedIssuer, bool) {
+	ti, ok := v.issuers[issuer]
+	return ti, ok
 }
 
 // ErrSubjectEmailUnverified is returned by Validate when a trusted issuer maps
@@ -379,13 +409,23 @@ func (v *OIDCValidator) actorPolicy(iss string) *ActorPolicy {
 	return v.issuers[iss].Actors
 }
 
-// checkActor applies a trusted issuer's ActorPolicy to a verified act claim.
+// checkActor bounds the verified chain, then applies the configured policy
+// only to its current actor (RFC 8693 §4.1).
 func checkActor(policy *ActorPolicy, act *oidc.ActorClaim) error {
-	if policy == nil || act == nil {
+	if act == nil {
+		return nil
+	}
+	if err := checkActorChain(act); err != nil {
+		return fmt.Errorf("%w: %w", ErrActorNotTrusted, err)
+	}
+	if policy == nil {
 		return nil
 	}
 	if act.Issuer == "" || !slices.Contains(policy.Issuers, act.Issuer) {
 		return fmt.Errorf("%w: issuer %q", ErrActorNotTrusted, act.Issuer)
+	}
+	if act.Subject == "" {
+		return fmt.Errorf("%w: missing current actor subject", ErrActorNotTrusted)
 	}
 	if pattern, ok := policy.Subjects[act.Issuer]; ok {
 		if err := matchClaimPattern(pattern, act.Subject); err != nil {

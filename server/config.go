@@ -7,9 +7,11 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -208,6 +210,16 @@ type Config struct {
 	// AllowRefreshTokenRotation enables refresh token rotation (OAuth 2.1)
 	// Default: true (secure by default)
 	AllowRefreshTokenRotation bool // default: true
+
+	// OmitIDTokenInTokenResponse leaves the upstream provider's id_token out of
+	// the token responses of the authorization_code and refresh_token grants.
+	// The server still stores the provider token with its id_token, so the
+	// host reads it server-side (ExtractIDToken, ProviderIDTokenFromContext).
+	// The client receives only the tokens this server issues. The token passed
+	// to the SessionCreationHandler is the client's token response, so it
+	// carries no id_token either.
+	// Default: false (the provider's id_token is returned to the client)
+	OmitIDTokenInTokenResponse bool
 
 	// TrustProxy enables trusting X-Forwarded-For and X-Real-IP headers
 	// WARNING: Only enable if behind a trusted reverse proxy (nginx, HAProxy, etc.)
@@ -459,7 +471,7 @@ type Config struct {
 	// 2. Whether public clients (native apps, CLIs with token_endpoint_auth_method="none") can be registered
 	//
 	// When false (SECURE DEFAULT):
-	//   - DCR endpoint REQUIRES a valid RegistrationAccessToken in Authorization header
+	//   - DCR endpoint REQUIRES a valid InitialAccessToken in Authorization header
 	//   - Public client registration is DENIED (only confidential clients can be registered)
 	//   - This prevents both DoS attacks and unauthorized public client creation
 	//
@@ -468,15 +480,18 @@ type Config struct {
 	//   - Public clients CAN be registered by any requester
 	//   - Should only be used in trusted development environments
 	//
-	// SECURITY RECOMMENDATION: Keep this false in production. Use RegistrationAccessToken
+	// SECURITY RECOMMENDATION: Keep this false in production. Use InitialAccessToken
 	// to authenticate trusted client developers, and only enable public clients if your
 	// use case requires native/mobile apps.
 	//
 	// Default: false (authentication REQUIRED, public clients DENIED)
 	AllowPublicClientRegistration bool // default: false
 
-	// RegistrationAccessToken is the Bearer token required for client registration
-	// when AllowPublicClientRegistration is false (recommended for production).
+	// InitialAccessToken is the RFC 7591 §1.2 initial access token: the Bearer
+	// token a client registration request must present when
+	// AllowPublicClientRegistration is false (recommended for production). It
+	// is not the RFC 7592 registration access token, which the registration
+	// response issues to each client for its client configuration endpoint.
 	//
 	// Generate a cryptographically secure random token and share it ONLY with
 	// trusted developers who need to register OAuth clients.
@@ -489,11 +504,15 @@ type Config struct {
 	// is configured and the client uses trusted redirect URI schemes.
 	//
 	// Default: "" (no token configured)
+	InitialAccessToken string
+
+	// Deprecated: set InitialAccessToken. New uses this value when
+	// InitialAccessToken is empty and logs a deprecation warning.
 	RegistrationAccessToken string
 
 	// TrustedPublicRegistrationSchemes lists URI schemes that are allowed for
 	// unauthenticated client registration. Clients registering with redirect URIs
-	// using ONLY these schemes do NOT need a RegistrationAccessToken.
+	// using ONLY these schemes do NOT need an InitialAccessToken.
 	//
 	// Native clients without registration-token support can use this exemption
 	// when registering custom-scheme callbacks. It does not authenticate the
@@ -515,7 +534,7 @@ type Config struct {
 	trustedSchemesMap map[string]bool
 
 	// TrustedPublicRegistrationRedirectURIs lists fully-qualified HTTPS redirect URIs
-	// allowed to register without a RegistrationAccessToken. Matching is exact after
+	// allowed to register without an InitialAccessToken. Matching is exact after
 	// RFC 3986 normalization: scheme and host are lowercased, the HTTPS default port
 	// (:443) is stripped, and trailing slashes are stripped from the path. Path and
 	// query are then compared case-sensitively. All redirect URIs in a registration
@@ -537,7 +556,7 @@ type Config struct {
 	//
 	// Strict scheme matching (enabled by default when TrustedPublicRegistrationSchemes is configured):
 	//   - All redirect URIs MUST use schemes from TrustedPublicRegistrationSchemes
-	//   - A mix of trusted and untrusted schemes requires a registration token
+	//   - A mix of trusted and untrusted schemes requires the InitialAccessToken
 	//   - Provides maximum security by preventing token leakage to untrusted URIs
 	//
 	// When disabled (permissive mode):
@@ -586,6 +605,22 @@ type Config struct {
 	//
 	// Deprecated: remove it; it is ignored whatever its value.
 	AllowLocalhostRedirectURIs bool
+
+	// RestrictRegistrationToLoopbackRedirectURIs accepts only http and https
+	// redirect URIs on a loopback host (localhost, 127.0.0.0/8, [::1]) in
+	// Dynamic Client Registration (RFC 7591) and client updates (RFC 7592).
+	// A registration with any other redirect URI is refused with
+	// invalid_redirect_uri. Client ID Metadata Documents, including
+	// PreRegisteredClientMetadata, do not register at /oauth/register and are
+	// not affected. Clients already in the store keep their redirect URIs
+	// until they are updated. TrustedPublicRegistrationSchemes and
+	// TrustedPublicRegistrationRedirectURIs admit no URI this option accepts.
+	// A loopback redirect URI does not prove that a client is trusted or runs
+	// on the user's machine; TrustedClients still decides which clients skip
+	// the consent page.
+	//
+	// Default: false
+	RestrictRegistrationToLoopbackRedirectURIs bool
 
 	// AllowPrivateIPRedirectURIs accepts redirect URIs on every host that
 	// resolves to a private IPv4 (RFC 1918) or IPv6 unique-local (RFC 4193)
@@ -989,6 +1024,25 @@ type Config struct {
 	// Default: false.
 	EnableClientManagementEndpoint bool
 
+	// DisableDynamicClientRegistration turns off RFC 7591 Dynamic Client
+	// Registration: /oauth/register is not mounted, ServeClientRegistration
+	// answers 404 and registration_endpoint is left out of the authorization
+	// server metadata. EnableClientManagementEndpoint is refused with it.
+	// Default: false.
+	DisableDynamicClientRegistration bool
+
+	// DisableAuthorizationServer makes the server a resource server only: New
+	// accepts a nil provider, the authorization server routes and metadata
+	// are not mounted and their handlers answer 404, the Server methods behind
+	// them return ErrAuthorizationServerDisabled, and ValidateToken accepts
+	// only JWTs from WithTrustedIssuers, which New then requires. A bearer
+	// that is not such a JWT is refused without a store or provider lookup.
+	// The protected resource metadata advertises only the authorization
+	// servers listed in ResourceMetadataByPath. TrustedAudiences, the JWT
+	// access token format and the introspection, userinfo and client
+	// management endpoints are refused with it. Default: false.
+	DisableAuthorizationServer bool
+
 	// ClientMetadataCacheTTL is how long to cache a fetched client metadata
 	// document whose response states no freshness lifetime. Cache-Control and
 	// Expires take precedence; no-store, no-cache and expired responses are
@@ -1188,6 +1242,13 @@ func (c *Config) TokenEndpoint() string {
 	return c.Issuer + EndpointPathToken
 }
 
+// RegistrationEnabled reports whether RFC 7591 Dynamic Client Registration
+// is served: the authorization server is on and registration is not turned
+// off.
+func (c *Config) RegistrationEnabled() bool {
+	return !c.DisableAuthorizationServer && !c.DisableDynamicClientRegistration
+}
+
 // RegistrationEndpoint returns the full URL to the dynamic client registration endpoint
 func (c *Config) RegistrationEndpoint() string {
 	return c.Issuer + EndpointPathRegister
@@ -1249,20 +1310,16 @@ func (c *Config) Validate() error {
 		return ErrMissingIssuer
 	}
 
-	if err := c.validateIntrospectionResourceServers(); err != nil {
-		return err
-	}
-
-	if err := validatePreRegisteredClientMetadata(c); err != nil {
-		return err
-	}
-
-	if err := validateRestrictClientMetadata(c); err != nil {
-		return err
-	}
-
-	if err := validateTrustedClients(c.TrustedClients); err != nil {
-		return err
+	for _, check := range []func() error{
+		c.validateIntrospectionResourceServers,
+		func() error { return validatePreRegisteredClientMetadata(c) },
+		func() error { return validateRestrictClientMetadata(c) },
+		func() error { return validateTrustedClients(c.TrustedClients) },
+		c.validateServerSwitches,
+	} {
+		if err := check(); err != nil {
+			return err
+		}
 	}
 
 	if len(c.ConsentCookieKey) > 0 {
@@ -1306,6 +1363,33 @@ func (c *Config) Validate() error {
 			c.AccessTokenSigningAlgorithm, supportedSigningAlgorithmsList())
 	}
 	return validateSigningKeyMatchesAlgorithm(c.AccessTokenSigningKey, c.AccessTokenSigningAlgorithm)
+}
+
+// validateServerSwitches refuses settings that need a part of the server
+// that DisableAuthorizationServer or DisableDynamicClientRegistration turns
+// off.
+func (c *Config) validateServerSwitches() error {
+	if c.DisableDynamicClientRegistration && c.EnableClientManagementEndpoint {
+		return errors.New("EnableClientManagementEndpoint requires Dynamic Client Registration (RFC 7592)")
+	}
+	if !c.DisableAuthorizationServer {
+		return nil
+	}
+	for _, setting := range []struct {
+		name string
+		set  bool
+	}{
+		{"TrustedAudiences", len(c.TrustedAudiences) > 0},
+		{"AccessTokenFormat jwt", c.IsJWTAccessTokenFormat()},
+		{"EnableIntrospectionEndpoint", c.EnableIntrospectionEndpoint},
+		{"EnableUserInfoEndpoint", c.EnableUserInfoEndpoint},
+		{"EnableClientManagementEndpoint", c.EnableClientManagementEndpoint},
+	} {
+		if setting.set {
+			return fmt.Errorf("%s requires the authorization server, which DisableAuthorizationServer turns off", setting.name)
+		}
+	}
+	return nil
 }
 
 // validateIntrospectionResourceServers rejects empty entries in the allowlist.
@@ -1406,16 +1490,19 @@ func (c *Config) PathResourceIdentifier(resourcePath string, pathConfig Protecte
 // (scheme and host case, default port, trailing slash), as ValidateToken
 // compares a token's audience.
 func (c *Config) servesResource(resource string) bool {
-	normalizedResource := helpers.NormalizeURL(resource)
-	if normalizedResource == helpers.NormalizeURL(c.GetResourceIdentifier()) {
-		return true
+	return slices.ContainsFunc(c.resourceIdentifiers(), func(identifier string) bool {
+		return resourcesMatch(resource, identifier)
+	})
+}
+
+// resourceIdentifiers returns GetResourceIdentifier followed by the
+// identifier of every ResourceMetadataByPath entry, in path order.
+func (c *Config) resourceIdentifiers() []string {
+	identifiers := []string{c.GetResourceIdentifier()}
+	for _, resourcePath := range slices.Sorted(maps.Keys(c.ResourceMetadataByPath)) {
+		identifiers = append(identifiers, c.PathResourceIdentifier(resourcePath, c.ResourceMetadataByPath[resourcePath]))
 	}
-	for resourcePath, pathConfig := range c.ResourceMetadataByPath {
-		if normalizedResource == helpers.NormalizeURL(c.PathResourceIdentifier(resourcePath, pathConfig)) {
-			return true
-		}
-	}
-	return false
+	return identifiers
 }
 
 // SetTrustedSchemesMap builds the pre-computed trusted schemes map from the given schemes.

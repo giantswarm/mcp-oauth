@@ -20,6 +20,7 @@ import (
 	josejwt "github.com/go-jose/go-jose/v4/jwt"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/giantswarm/mcp-oauth/internal/egress"
 	"github.com/giantswarm/mcp-oauth/internal/helpers"
 	"github.com/giantswarm/mcp-oauth/internal/privateaddr"
 )
@@ -439,9 +440,9 @@ func GetAudienceFromClaims(claims map[string]any) []string {
 }
 
 // ActorClaim is the RFC 8693 §4.1 act claim decoded from an OIDC token or
-// mcp-oauth-minted access token. It identifies the acting party in a
-// delegation chain: Issuer and Subject correspond to the agent service account
-// that obtained the token on behalf of the human subject.
+// mcp-oauth-minted access token. Issuer and Subject are optional identity
+// fields supplied by the token issuer's actor profile; neither is inferred
+// from the containing token.
 //
 // Act carries the prior actor (RFC 8693 §4.1 nested act): in a multi-hop A2A
 // chain human → agentA → agentB, a token minted for the second hop has
@@ -527,7 +528,7 @@ var ErrKeyNotFound = errors.New("key not found in JWKS")
 // dial a host because it resolves to a private, loopback, link-local or
 // otherwise restricted address. The refusal is a policy decision, not a
 // failure to reach the host, so retrying the same request cannot succeed.
-var ErrRestrictedAddress = errors.New("host resolves to a restricted address")
+var ErrRestrictedAddress = egress.ErrRefusedDestination
 
 // ErrJWKSFetchFailed is returned (wrapped) by ValidateIDToken when the JWKS
 // to verify the token against could not be fetched, either at first or on the

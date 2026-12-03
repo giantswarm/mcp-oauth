@@ -3,6 +3,7 @@ package oauthconfig
 import (
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/url"
 	"os"
 	"strings"
@@ -211,10 +212,19 @@ func requireHTTPS(u *url.URL, allowInsecure bool) error {
 	}
 }
 
-// loadEndpointSwitchesFromEnv reads the optional endpoint switches, named
-// after the specifications that define the endpoints.
+// loadEndpointSwitchesFromEnv reads the optional switches, named after the
+// specifications that define what they turn on.
 func loadEndpointSwitchesFromEnv(prefix string, configuration *server.Config) error {
-	var err error
+	authorizationServer, err := optionalBool(prefix+"ENABLE_AUTHORIZATION_SERVER", true)
+	if err != nil {
+		return err
+	}
+	configuration.DisableAuthorizationServer = !authorizationServer
+	dynamicClientRegistration, err := optionalBool(prefix+"ENABLE_DYNAMIC_CLIENT_REGISTRATION", true)
+	if err != nil {
+		return err
+	}
+	configuration.DisableDynamicClientRegistration = !dynamicClientRegistration
 	if configuration.EnableIntrospectionEndpoint, err = optionalBool(prefix+"ENABLE_INTROSPECTION_ENDPOINT", false); err != nil {
 		return err
 	}
@@ -226,4 +236,41 @@ func loadEndpointSwitchesFromEnv(prefix string, configuration *server.Config) er
 	}
 	configuration.RequireResourceAccessTokens, err = optionalBool(prefix+"REQUIRE_RESOURCE_ACCESS_TOKENS", false)
 	return err
+}
+
+// protectedPaths returns the configuration's metadata entries with an entry
+// added for each of paths that no entry describes, ignoring a trailing slash.
+// An added entry advertises the main resource's authorization servers, as an
+// ADDITIONAL_RESOURCES entry without its own does. The configuration's map
+// is not changed.
+func protectedPaths(configuration *server.Config, paths []string) map[string]server.ProtectedResourceConfig {
+	if len(paths) == 0 {
+		return configuration.ResourceMetadataByPath
+	}
+	resources := maps.Clone(configuration.ResourceMetadataByPath)
+	if resources == nil {
+		resources = map[string]server.ProtectedResourceConfig{}
+	}
+	described := func(path string) (server.ProtectedResourceConfig, bool) {
+		for key, resource := range resources {
+			if strings.TrimRight(key, "/") == strings.TrimRight(path, "/") {
+				return resource, true
+			}
+		}
+		return server.ProtectedResourceConfig{}, false
+	}
+	var advertised []string
+	if main, err := url.Parse(configuration.GetResourceIdentifier()); err == nil {
+		resource, _ := described(metadataPath(main))
+		advertised = resource.AuthorizationServers
+	}
+	for _, path := range paths {
+		if path == "" || path == "/" {
+			continue
+		}
+		if _, ok := described(path); !ok {
+			resources[path] = server.ProtectedResourceConfig{AuthorizationServers: advertised}
+		}
+	}
+	return resources
 }

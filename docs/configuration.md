@@ -18,8 +18,9 @@ runtime, cleanup, err := oauthconfig.Setup(oauthconfig.Settings{
         ClientSecret: clientSecret,
         RedirectURL:  "https://manager.example.com/oauth/callback",
     },
-    RootCAFile: caFile,
-    Logger:     logger,
+    RootCAFile:     caFile,
+    Logger:         logger,
+    ProtectedPaths: []string{"/api/v1", "/mcp"},
 })
 if err != nil {
     return err
@@ -33,7 +34,14 @@ Call `cleanup` with the process shutdown context after HTTP requests drain.
 Cleanup is idempotent. `RootCAFile` extends system trust for Dex and JWKS requests;
 `oauthconfig.LoadRootCAs` provides the same trust pool for other caller-owned HTTP
 clients. Storage defaults to memory. Setting `Valkey` requires an `Encryptor`
-before any persistent connection is opened.
+before any persistent connection is opened. `Logger` is also the Dex provider's
+logger unless `Dex.Logger` is set.
+
+`ProtectedPaths` lists the server's own paths, such as its MCP endpoint or a
+REST API prefix, that get protected resource metadata of their own (RFC 9728)
+when `Server.ResourceMetadataByPath` (or `OAUTH_ADDITIONAL_RESOURCES`) does not
+already describe them. Each added path advertises the main resource's
+authorization servers.
 
 The individual environment loaders retain their environment names and secret-file
 precedence and use the same provider and storage constructors. Valkey storage
@@ -47,33 +55,155 @@ handler's routes. `SettingsFromEnvWithPrefix` supports a caller-supplied prefix.
 These environment variables and camelCase JSON objects are library configuration
 based on OAuth concepts; they are not a standardized metadata document format.
 
+The tables below list every variable `SettingsFromEnv` reads, with the default
+prefix `OAUTH_`. Unset variables keep the `server.Config` default. Each secret,
+marked "secret", also reads `<NAME>_FILE`, a path to a mounted file that wins over
+the variable; the file loses one trailing newline. Group/other write access and
+world read access log a warning, or are refused with
+`OAUTH_REQUIRE_TIGHT_SECRET_PERMISSIONS=true` (always read without a prefix).
+Group read access passes only when another user owns the file and its group is
+one of the server process's effective or supplementary groups. Unknown ownership
+does not qualify for this exemption.
+
+Every member of an exempted group must be trusted to read the secret. The check
+uses process group membership, including groups inherited from the container
+image; it does not identify a pod's `fsGroup` or evaluate ACLs and capabilities.
+
+Kubernetes Secret volumes [default to mode `0644`](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/#set-posix-permissions-for-secret-keys).
+For a root-owned Secret volume, `defaultMode: 0400` together with the pod's
+`fsGroup` produces group-readable `0440` files that a non-root server in that
+group can read. The kubelet adds group access without removing existing world
+access, so the `0644` default still warns or fails strict mode.
+
+**Server**
+
 | Variable | Behavior |
 | --- | --- |
-| `OAUTH_RESOURCE` | Main protected resource identifier, normally the MCP endpoint URL; defaults to `OAUTH_ISSUER` |
-| `OAUTH_AUTHORIZATION_SERVERS` | Comma-separated authorization server issuer identifiers advertised by the main resource; defaults to `OAUTH_ISSUER` |
+| `OAUTH_ISSUER` | Required. This server's issuer identifier (RFC 8414) and the base of its endpoints |
+| `OAUTH_ALLOW_INSECURE_HTTP` | Permit an `http://` issuer; loopback issuers never need it (RFC 8252 7.3); default `false` |
+| `OAUTH_TRUST_PROXY` | Read the client IP from `X-Forwarded-For` and `X-Real-IP`; only behind a trusted proxy; default `false` |
+| `OAUTH_OMIT_ID_TOKEN_IN_TOKEN_RESPONSE` | Leave the upstream provider's `id_token` out of token responses; the server still stores it; default `false` |
+| `OAUTH_ACCESS_TOKEN_TTL` | Go duration of issued access tokens; default `1h` |
+| `OAUTH_REFRESH_TOKEN_TTL` | Go duration of issued refresh tokens; default 90 days |
+| `OAUTH_FORWARDED_SESSION_IDENTITY` | Session identity of a forwarded token: `bearer` (default) or `principal` |
+| `OAUTH_SESSION_ID_HMAC_KEY` | Secret. Base64 32-byte key replacing the SHA-256 session ID derivation; every replica needs the same key |
+| `OAUTH_ENCRYPTION_KEY` | Secret. 32-byte AES-GCM key, base64 or hex, encrypting stored tokens; required with Valkey |
+| `OAUTH_REQUEST_STATE_KEY` | Secret. 32-byte key, base64 or hex, sealing the `requestState` a server returns in an `InputRequiredResult` ([`requeststate`](../requeststate)); one per server. Read by `NewRequestStateSealerFromEnv` |
+| `OAUTH_REQUEST_STATE_PREVIOUS_KEY` | Secret. The key before the current one, during a rotation: values it sealed still open |
+
+**Protected resources and accepted tokens**
+
+| Variable | Behavior |
+| --- | --- |
+| `OAUTH_RESOURCE` | Main protected resource identifier (RFC 8707), normally the MCP endpoint URL; defaults to `OAUTH_ISSUER` |
+| `OAUTH_AUTHORIZATION_SERVERS` | Comma-separated authorization server issuer identifiers advertised by the main resource (RFC 9728); defaults to `OAUTH_ISSUER`, or to none with the authorization server off |
 | `OAUTH_ADDITIONAL_RESOURCES` | JSON array of `{resource, scopesSupported, authorizationServers}` on the main resource's origin; an omitted authorization server list inherits the main list |
-| `OAUTH_TRUSTED_ISSUERS` | JSON array of accepted external JWT issuers; unset, `[]` and `null` select no additional issuers |
+| `OAUTH_TRUSTED_ISSUERS` | JSON array of accepted external JWT issuers; unset, `[]` and `null` select none |
 | `OAUTH_REQUIRE_RESOURCE_ACCESS_TOKENS` | Require the resource audience when validating trusted-issuer bearers and disable forwarded ID-token acceptance; default `false` for 1.x compatibility |
+| `OAUTH_TRUSTED_AUDIENCES` | Comma-separated client IDs whose forwarded provider ID tokens are accepted as bearers; characters `[a-zA-Z0-9_-]` |
+| `OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS` | Comma-separated hostnames whose JWKS endpoint may resolve to a private address |
+
+**Authorization server and endpoints**
+
+| Variable | Behavior |
+| --- | --- |
+| `OAUTH_ENABLE_AUTHORIZATION_SERVER` | `false` runs a resource server only: no provider, every bearer checked against `OAUTH_TRUSTED_ISSUERS`; default `true` |
+| `OAUTH_ENABLE_DYNAMIC_CLIENT_REGISTRATION` | `false` removes RFC 7591 `/oauth/register` and `registration_endpoint`; default `true` |
+| `OAUTH_ENABLE_CLIENT_ID_METADATA_DOCUMENTS` | Accept URL client IDs (Client ID Metadata Documents); default `false` |
 | `OAUTH_ENABLE_INTROSPECTION_ENDPOINT` | Enable RFC 7662 introspection; default `false` |
-| `OAUTH_ENABLE_USERINFO_ENDPOINT` | Enable the UserInfo endpoint; default `false` |
-| `OAUTH_ENABLE_CLIENT_CONFIGURATION_ENDPOINT` | Enable the RFC 7592 Client Configuration Endpoint; default `false` |
-| `OAUTH_DEX_CA_FILE` | PEM bundle added to system trust; the combined loader shares the resolved pool between Dex and forwarded-token JWKS validation |
+| `OAUTH_ENABLE_USERINFO_ENDPOINT` | Enable the UserInfo endpoint (OpenID Connect Core 5.3); default `false` |
+| `OAUTH_ENABLE_CLIENT_CONFIGURATION_ENDPOINT` | Enable the RFC 7592 Client Configuration Endpoint; default `false`, refused with Dynamic Client Registration off |
+
+**Clients**
+
+| Variable | Behavior |
+| --- | --- |
+| `OAUTH_INITIAL_ACCESS_TOKEN` | Secret. The RFC 7591 initial access token required at `/oauth/register`. `OAUTH_REGISTRATION_ACCESS_TOKEN` is its deprecated name and logs a warning. |
+| `OAUTH_ALLOW_PUBLIC_CLIENT_REGISTRATION` | Allow registration without the initial access token and of public clients; default `false`, for development only |
+| `OAUTH_TRUSTED_REDIRECT_SCHEMES` | Comma-separated custom URI schemes (for example `cursor,vscode`) a client may register without the initial access token |
+| `OAUTH_TRUSTED_REDIRECT_URIS` | Comma-separated HTTPS redirect URIs a client may register without the initial access token |
+| `OAUTH_RESTRICT_REGISTRATION_TO_LOOPBACK_REDIRECT_URIS` | Accept only loopback redirect URIs (`http://127.0.0.1`, `http://[::1]`, `http://localhost`) at `/oauth/register`; other redirect URIs get `invalid_redirect_uri`; clients already registered keep theirs, and `OAUTH_TRUSTED_REDIRECT_SCHEMES` and `OAUTH_TRUSTED_REDIRECT_URIS` have no effect; default `false` |
+| `OAUTH_MAX_CLIENTS_PER_IP` | Registrations allowed per client IP; default `10` |
+| `OAUTH_TRUSTED_CLIENTS` | JSON array of `{client_id, redirect_uris}` clients that skip the consent page |
+| `OAUTH_CONSENT_COOKIE_KEY` | Secret. 32-byte AES-GCM key for consent cookies, base64 or hex; defaults to a key the store derives per issuer |
+| `OAUTH_PRE_REGISTERED_CLIENT_METADATA` | JSON array of Client ID Metadata Documents used without a fetch |
+| `OAUTH_RESTRICT_CLIENT_METADATA` | Accept only pre-registered client IDs and those on `OAUTH_CLIENT_METADATA_HOSTS`; default `false` |
+| `OAUTH_CLIENT_METADATA_HOSTS` | Comma-separated hostnames whose Client ID Metadata Documents may be fetched under `OAUTH_RESTRICT_CLIENT_METADATA` |
+| `OAUTH_ALLOW_PRIVATE_IP_REDIRECT_URI_HOSTS` | Comma-separated hostnames whose redirect URIs may resolve to a private address |
+| `OAUTH_ALLOW_PRIVATE_IP_CLIENT_METADATA_HOSTS` | Deprecated: pre-register the client in `OAUTH_PRE_REGISTERED_CLIENT_METADATA` |
+| `OAUTH_ALLOW_LOCALHOST_REDIRECT_URIS` | Deprecated, no effect: loopback redirect URIs are always allowed |
+
+**Upstream provider** (refused with the authorization server off)
+
+| Variable | Behavior |
+| --- | --- |
+| `OAUTH_PROVIDER` | `dex`, `google` or `github`; required with the authorization server on |
+| `OAUTH_DEX_ISSUER_URL` | Required for Dex |
+| `OAUTH_DEX_CLIENT_ID` | Required for Dex |
+| `OAUTH_DEX_CLIENT_SECRET` | Secret, required for Dex |
+| `OAUTH_DEX_REDIRECT_URL` | Defaults to `OAUTH_ISSUER` + `/oauth/callback` |
+| `OAUTH_DEX_CONNECTOR_ID` | Dex connector to skip Dex's connector choice, for example `github` |
 | `OAUTH_DEX_SCOPES` | Comma-separated Dex scopes; an explicit list must contain `openid` |
 | `OAUTH_DEX_AUDIENCES` | Comma-separated Dex cross-client IDs, requested through Dex's `audience:server:client_id:<id>` scopes |
+| `OAUTH_DEX_CA_FILE` | PEM bundle added to system trust; the combined loader shares the resolved pool between Dex and JWKS validation |
+| `OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_GOOGLE_REDIRECT_URL` | Required for Google |
+| `OAUTH_GOOGLE_CLIENT_SECRET` | Secret, required for Google |
+| `OAUTH_GOOGLE_FORCE_CONSENT` | Show Google's consent screen on every authorization; default `true` |
+| `OAUTH_GITHUB_CLIENT_ID`, `OAUTH_GITHUB_REDIRECT_URL` | Required for GitHub |
+| `OAUTH_GITHUB_CLIENT_SECRET` | Secret, required for GitHub |
+| `OAUTH_GITHUB_ALLOWED_ORGANIZATIONS` | Comma-separated organizations whose members may sign in |
+| `OAUTH_GITHUB_REQUIRE_VERIFIED_EMAIL` | Require a verified email; default `true` |
+
+**Storage**
+
+| Variable | Behavior |
+| --- | --- |
+| `OAUTH_STORAGE_BACKEND` | `memory` (default) or `valkey` |
+| `OAUTH_VALKEY_ADDR` | Required for Valkey, `host:port` |
+| `OAUTH_VALKEY_PASSWORD` | Secret |
+| `OAUTH_VALKEY_DB` | Database number; default `0` |
+| `OAUTH_VALKEY_TLS` | Connect with TLS; default `false` |
+| `OAUTH_VALKEY_TLS_INSECURE_SKIP_VERIFY` | Skip certificate verification; default `false`, for development only |
+| `OAUTH_VALKEY_KEY_PREFIX` | Key prefix; default `mcp:` |
+| `OAUTH_VALKEY_REFRESH_TOKEN_TTL` | Go duration a refresh token is kept; default 90 days |
+| `OAUTH_VALKEY_MAX_TOKEN_DATA_SIZE` | Largest stored token record in bytes; default 600 KiB |
+| `OAUTH_VALKEY_STARTUP_TIMEOUT` | Go duration to wait for Valkey at startup; default `60s` |
 
 Accepted token issuers and advertised authorization servers are separate policies.
 Each advertised issuer must be `OAUTH_ISSUER` or an entry in
+`OAUTH_TRUSTED_ISSUERS`; with the authorization server off, only an entry in
 `OAUTH_TRUSTED_ISSUERS`. Root discovery uses the main resource's configured metadata
 when no separate root resource is configured. Additional resources can advertise
-their own authorization server list.
+their own authorization server list. A request under an additional resource's path accepts a
+token whose audience names that resource or the main resource. Elsewhere, a token this
+server issued for an additional resource is refused, and so is a trusted issuer token
+under `OAUTH_REQUIRE_RESOURCE_ACCESS_TOKENS`; without it, a trusted issuer token is
+accepted on every path when its audience is in the entry's `audiences`.
 
 Each trusted issuer object requires `issuer`, `jwksURI` and a non-empty `audiences`
 array. Optional fields are `subjectClaim`, `acceptedTypHeaders`, `allowedClaims`,
-`caFile` and `allowPrivateIPJWKSHosts`. `subjectClaim` is `sub` by default; `email`
+`caFile`, `allowPrivateIPJWKSHosts` and `openIDProvider`. `subjectClaim` is `sub` by default; `email`
 requires verified email and is a compatibility mapping, not a stable OIDC identity.
 The `jwksURI` spelling describes the JWKS endpoint; RFC 8414 metadata itself uses
 `jwks_uri`. The `audiences` array constrains the JWT `aud` claim. These trust
 settings also apply to token-exchange subject validation.
+
+`openIDProvider: true` marks the OpenID Provider people sign in with, such as Dex:
+`handler.ProviderIDTokenFromContext` returns a bearer accepted through that entry
+as the ID token. The entry needs `acceptedTypHeaders` without `at+jwt`, since an
+RFC 9068 access token is not an ID token.
+
+With `OAUTH_ENABLE_AUTHORIZATION_SERVER=false`, `OAUTH_PROVIDER` is refused and
+`OAUTH_TRUSTED_ISSUERS` is required. The authorization server routes answer 404 and
+their metadata is not served. Settings that need the authorization server are
+refused: `TrustedAudiences`, JWT access tokens, and the introspection, UserInfo and
+client configuration endpoints. A resource that advertises no authorization server
+starts with a warning; MCP requires one. A client registers with the advertised
+authorization server, not with this server: Dex supports neither Dynamic Client
+Registration nor Client ID Metadata Documents, so each MCP client needs a static
+client in Dex. With `OAUTH_REQUIRE_RESOURCE_ACCESS_TOKENS`
+also set, an issuer whose `audiences` do not name the main resource is refused at
+startup.
 
 Unknown fields, trailing JSON values, duplicate issuer entries and invalid resource
 paths are refused at load time. `Setup` and the server constructors return an error
@@ -95,9 +225,39 @@ See [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728.html#section-3) for discov
 Configuration Endpoint, and [Dex cross-client trust](https://dexidp.io/docs/configuration/custom-scopes-claims-clients/#cross-client-trust-and-authorized-party)
 for Dex audience scopes.
 
+## Values shape for charts
+
+A chart that deploys an MCP server built on this library takes one `oauth:` block in
+the two roles RFC 6749 defines and renders it into the variables above. Secrets are
+`secretKeyRef: {name, key}` and reach the container as `_FILE` paths.
+
+| Key | Holds | Variables |
+| --- | --- | --- |
+| `resourceServer.resource` | the main protected resource, by its full URL | `OAUTH_RESOURCE` |
+| `resourceServer.additionalResources[]` | extra protected resources, each by its full URL | `OAUTH_ADDITIONAL_RESOURCES` |
+| `resourceServer.authorizationServers[]` | issuer identifiers the main resource advertises; extras use it unless they set their own | `OAUTH_AUTHORIZATION_SERVERS` |
+| `resourceServer.trustedIssuers[]` | the issuers whose tokens are accepted: `issuer`, `audiences`, `jwksURI`, CA, subject claim | `OAUTH_TRUSTED_ISSUERS` |
+| `resourceServer.requireResourceAccessTokens` | accept only tokens for this resource | `OAUTH_REQUIRE_RESOURCE_ACCESS_TOKENS` |
+| `authorizationServer.enabled`, `issuer` | this server's own authorization server | `OAUTH_ENABLE_AUTHORIZATION_SERVER`, `OAUTH_ISSUER` |
+| `authorizationServer.upstream` | the OpenID Provider people sign in with: type, issuer, client, scopes, connector, CA | `OAUTH_PROVIDER`, `OAUTH_DEX_*`, `OAUTH_GOOGLE_*`, `OAUTH_GITHUB_*` |
+| `authorizationServer.dynamicClientRegistration` | `enabled`, `initialAccessToken` | `OAUTH_ENABLE_DYNAMIC_CLIENT_REGISTRATION`, `OAUTH_INITIAL_ACCESS_TOKEN` |
+| `authorizationServer.clientIDMetadataDocuments` | `enabled` | `OAUTH_ENABLE_CLIENT_ID_METADATA_DOCUMENTS` |
+| `authorizationServer.endpoints` | introspection, userinfo and client management; revocation is always served | `OAUTH_ENABLE_*_ENDPOINT` |
+| `authorizationServer.storage` | memory or Valkey; Valkey requires an encryption key | `OAUTH_STORAGE_BACKEND`, `OAUTH_VALKEY_*`, `OAUTH_ENCRYPTION_KEY` |
+
+The trusted issuer list and its CA are trust anchors: whoever can change them can get
+tokens accepted. Take them only from the release's own values or from a
+GitOps-managed ConfigMap in a namespace only installation administrators write, and
+the CA only from a Secret or ConfigMap the chart creates.
+
 ## Validated request identity
 
 `handler.UserInfoFromContext` exposes `providers.UserInfo` after `ValidateToken`.
+`ID` is the account's identifier at its issuer, the `sub` claim for OpenID
+Connect; with `Issuer` it identifies one account (OpenID Connect Core 5.7), so key
+stored state on that pair. `Username` is the name this server knows the user by:
+the claim a trusted issuer's `subjectClaim` selects, such as a verified email, and
+`ID` otherwise.
 `Issuer` identifies the validated bearer issuer, including forwarded ID tokens
 and locally issued tokens. `IsOBO` recognizes a validated actor for every token
 source, including self-issued access tokens. Applications must use these fields
@@ -152,6 +312,7 @@ config := &server.Config{
 | `RequirePKCE` | `bool` | `true` | Require PKCE for all authorization requests |
 | `AllowPKCEPlain` | `bool` | `false` | Allow insecure 'plain' PKCE method |
 | `AllowRefreshTokenRotation` | `bool` | `true` | Enable refresh token rotation |
+| `OmitIDTokenInTokenResponse` | `bool` | `false` | Leave the upstream provider's `id_token` out of `authorization_code` and `refresh_token` token responses; the server still stores it for `ExtractIDToken` and `ProviderIDTokenFromContext` |
 | `MinStateLength` | `int` | `22` | Minimum length of the state sent to the provider and checked on its callback; the client's `state` has no minimum |
 
 ### Discovery Settings
@@ -494,7 +655,7 @@ The response carries no `WWW-Authenticate` challenge and no OAuth `error` code: 
 | Bearer validation, `handler.ValidateToken` middleware in front of the protected resource (MCP endpoints, `/userinfo`) | for a self-issued JWT the revocation list and family record; for an opaque token the provider token behind it and its audience metadata; for both the token's stored metadata (scopes, session). A forwarded ID token or a trusted-issuer JWT is validated by signature alone and does not read the store | `401 invalid_token` — the client keeps its access token and retries; a 401 would make it discard the token and start a new authorization |
 | Token introspection, `/introspect` | the same reads as bearer validation, plus the token's metadata for the requester gate | `200 {"active": false}` — which a resource server reads as a dead token |
 
-In-process callers see the same classification as `server.ErrStorageUnavailable` (match with `errors.Is`) from `RefreshAccessToken`, `ExchangeAuthorizationCode`, `SelfIssuedExchange`, `BrokeredExchange`, `GetClient`, `ValidateClientCredentials`, `ValidateToken`, `TokenMetadata` and `IntrospectToken`. Every other `ValidateToken` error is a rejection to answer as 401. The audit log records the failure as an authentication failure with reason `transient_storage_error` and the failed operation; the HTTP metric counts the 503 under the endpoint it hit (`token`, `validate_token`, `introspect`).
+In-process callers see the same classification as `server.ErrStorageUnavailable` (match with `errors.Is`) from `RefreshAccessToken`, `ExchangeAuthorizationCode`, `SelfIssuedExchange`, `BrokeredExchange`, `GetClient`, `ValidateClientCredentials`, `ValidateToken`, `ValidateTokenForResource`, `TokenMetadata` and `IntrospectToken`. Every other `ValidateToken` error is a rejection to answer as 401. The audit log records the failure as an authentication failure with reason `transient_storage_error` and the failed operation; the HTTP metric counts the 503 under the endpoint it hit (`token`, `validate_token`, `introspect`).
 
 ## Session & Token Lifecycle Callbacks
 
@@ -566,6 +727,15 @@ The [specification's deprecated registry](https://modelcontextprotocol.io/specif
 allows removal in the first specification revision released on or after
 2027-07-28. This is not a library removal date.
 
+[MCP 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization#dynamic-client-registration)
+keeps DCR as an optional mechanism without deprecation, and clients written
+against it may support only DCR. DCR therefore stays on by default.
+`DisableDynamicClientRegistration` (`OAUTH_ENABLE_DYNAMIC_CLIENT_REGISTRATION=false`)
+turns it off: `/oauth/register` is not mounted and `registration_endpoint` is left
+out of the metadata. Turn it off only when every client is pre-registered or
+supports CIMD; with both DCR and `EnableClientIDMetadataDocuments` off the server
+logs a warning.
+
 Control dynamic client registration:
 
 ```go
@@ -573,8 +743,11 @@ config := &server.Config{
     // Require authentication for /oauth/register
     AllowPublicClientRegistration: false,
 
-    // Registration access token (share only with trusted developers)
-    RegistrationAccessToken: os.Getenv("REGISTRATION_TOKEN"),
+    // Initial access token (share only with trusted developers)
+    InitialAccessToken: os.Getenv("INITIAL_ACCESS_TOKEN"),
+
+    // Accept only loopback redirect URIs (RFC 8252 §7.3) at /oauth/register
+    RestrictRegistrationToLoopbackRedirectURIs: true,
 
     // Limit registrations per IP
     MaxClientsPerIP: 10,

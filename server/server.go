@@ -40,7 +40,8 @@ import (
 //   - ctx: the HTTP request context of the token exchange
 //   - userID: the authenticated user's identifier
 //   - familyID: the newly created token family ID (used as session ID)
-//   - token: the issued OAuth token (contains id_token in Extra for OIDC flows)
+//   - token: the token response issued to the client; it carries the upstream
+//     id_token in Extra for OIDC flows, unless OmitIDTokenInTokenResponse is set
 type SessionCreationHandler func(ctx context.Context, userID, familyID string, token *oauth2.Token)
 
 // SessionRevocationHandler is called when a token family is revoked (e.g., on logout).
@@ -163,11 +164,10 @@ func New(
 	logger *slog.Logger,
 	opts ...Option,
 ) (*Server, error) {
-	if err := validateServerDependencies(provider, tokenStore, clientStore, flowStore); err != nil {
+	config, logger = applyDefaults(config, logger)
+	if err := validateServerDependencies(provider, tokenStore, clientStore, flowStore, config.DisableAuthorizationServer); err != nil {
 		return nil, err
 	}
-
-	config, logger = applyDefaults(config, logger)
 
 	// Create cleanup context for background goroutines
 	cleanupCtx, cleanupCancel := context.WithCancel(context.Background())
@@ -221,9 +221,10 @@ func New(
 	for _, opt := range opts {
 		opt(srv)
 	}
-	if srv.initializationError != nil {
-		return nil, srv.initializationError
+	if err := srv.validateOptions(); err != nil {
+		return nil, err
 	}
+	srv.logIDTokenBearerDeprecations()
 	if err := srv.initializeConsentCookieKey(cleanupCtx); err != nil {
 		return nil, err
 	}
@@ -275,6 +276,7 @@ func (s *Server) initializeAccessTokenIssuer() error {
 		if err != nil {
 			return fmt.Errorf("initialize JWT access token issuer: %w", err)
 		}
+		issuer.logger = s.Logger
 		s.accessTokenIssuer = issuer
 		s.Logger.Debug("Access token format: JWT (RFC 9068)",
 			"alg", s.Config.AccessTokenSigningAlgorithm,
@@ -304,8 +306,9 @@ func (s *Server) attachRevokedTokenStore(tokenStore storage.TokenStore) {
 }
 
 // validateServerDependencies checks that all required dependencies are provided.
-func validateServerDependencies(provider providers.Provider, tokenStore storage.TokenStore, clientStore storage.ClientStore, flowStore storage.FlowStore) error {
-	if provider == nil {
+// A nil provider is accepted only with the authorization server off.
+func validateServerDependencies(provider providers.Provider, tokenStore storage.TokenStore, clientStore storage.ClientStore, flowStore storage.FlowStore, authorizationServerDisabled bool) error {
+	if provider == nil && !authorizationServerDisabled {
 		return fmt.Errorf("provider is required")
 	}
 	if tokenStore == nil {
@@ -363,6 +366,9 @@ func (s *Server) initializeMetadataSupport() {
 // Logs warnings for any provider defaults that aren't in the server's supported scopes list.
 // Also logs informational messages about mandatory audience scopes that will be auto-merged.
 func (s *Server) validateProviderDefaultScopes(logger *slog.Logger) {
+	if s.provider == nil {
+		return
+	}
 	providerDefaults := s.provider.DefaultScopes()
 
 	// Log mandatory audience scopes (these will be auto-merged into all requests)
@@ -483,11 +489,14 @@ func (s *Server) saveTokenMetadata(ctx context.Context, tokenID string, metadata
 
 // saveTokenPairMetadata saves metadata for an AT/RT pair. base.ExpiresAt is the access-token expiry;
 // refreshExpiresAt is used for the refresh token.
-func (s *Server) saveTokenPairMetadata(ctx context.Context, accessToken, refreshToken string, base storage.TokenMetadata, refreshExpiresAt time.Time) error {
+// saveTokenPairMetadata stores the pair's metadata. The refresh token keeps
+// base.Scopes, the grant's scope; the access token carries accessScopes.
+func (s *Server) saveTokenPairMetadata(ctx context.Context, accessToken, refreshToken string, base storage.TokenMetadata, accessScopes []string, refreshExpiresAt time.Time) error {
 	if base.Audience == "" {
 		base.Audience = s.Config.GetResourceIdentifier()
 	}
 	at := base
+	at.Scopes = accessScopes
 	at.TokenType = "access"
 	if err := s.saveTokenMetadata(ctx, accessToken, at); err != nil {
 		return err

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -30,6 +31,9 @@ const (
 
 // ServeToken handles the OAuth token endpoint
 func (h *Handler) ServeToken(w http.ResponseWriter, r *http.Request) {
+	if h.notFoundWhen(w, r, h.server.Config.DisableAuthorizationServer) {
+		return
+	}
 	startTime := time.Now()
 
 	r, span, endSpan := h.startHandlerSpan(r, "oauth.http.token")
@@ -63,6 +67,14 @@ func (h *Handler) ServeToken(w http.ResponseWriter, r *http.Request) {
 	}
 
 	grantType := r.Form.Get("grant_type")
+	if len(r.Form["grant_type"]) > 1 {
+		h.logAuthFailure(r.Context(), "", clientIP, "token_request_duplicate_grant_type", "Token request rejected: duplicate grant_type")
+		h.recordTokenFailure(r.Context(), grantType, constants.ErrorCodeInvalidRequest)
+		h.recordHTTPMetrics(r.Context(), endpointToken, http.MethodPost, http.StatusBadRequest, startTime)
+		instrumentation.SetSpanError(span, "duplicate grant_type")
+		h.writeError(w, constants.ErrorCodeInvalidRequest, "grant_type must not be repeated", http.StatusBadRequest)
+		return
+	}
 
 	if len(r.Form["resource"]) > 1 {
 		h.logAuthFailure(r.Context(), "", clientIP, auditReasonMultipleResources, "Token request rejected: more than one resource parameter")
@@ -212,6 +224,7 @@ func (h *Handler) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Request
 	refreshToken := r.Form.Get(grantTypeRefreshToken)
 	clientID := r.Form.Get("client_id")
 	resource := r.Form.Get("resource")
+	requestedScope := strings.Fields(r.Form.Get("scope"))
 
 	if refreshToken == "" {
 		h.recordTokenFailure(r.Context(), grantTypeRefreshToken, constants.ErrorCodeInvalidRequest)
@@ -253,7 +266,9 @@ func (h *Handler) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Request
 		h.writeTokenDPoPError(w, r, grantTypeRefreshToken, clientID, span, startTime, err)
 		return
 	}
-	tokenResponse, err := h.server.RefreshAccessTokenWithDPoP(r.Context(), refreshToken, client, resource, dpopJKT)
+	tokenResponse, scope, err := h.server.RefreshAccessTokenWithOptions(r.Context(), refreshToken, client, server.RefreshOptions{
+		Resource: resource, Thumbprint: dpopJKT, Scope: requestedScope,
+	})
 	if err != nil {
 		if errors.Is(err, server.ErrStorageUnavailable) {
 			h.writeTokenStorageUnavailable(w, r, grantTypeRefreshToken, span, startTime, err)
@@ -289,8 +304,7 @@ func (h *Handler) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Request
 	h.recordHTTPMetrics(r.Context(), endpointToken, http.MethodPost, http.StatusOK, startTime)
 	instrumentation.SetSpanSuccess(span)
 
-	// Return tokens
-	h.writeTokenResponse(w, tokenResponse, "")
+	h.writeTokenResponse(w, tokenResponse, scope)
 }
 
 // authenticateRefreshTokenClient authenticates the client for refresh token grant.
@@ -406,6 +420,10 @@ func (h *Handler) authenticateClientWithLookup(r *http.Request, clientID, client
 		return h.authenticateAssertion(r, clientID, clientIP)
 	}
 	basicClientID, basicClientSecret := h.parseBasicAuth(r)
+	if r.Header.Get("Authorization") != "" && basicClientID == "" {
+		h.logAuthFailure(r.Context(), clientID, clientIP, "client_authentication_failed", "Client authentication failed")
+		return nil, oauth.ErrInvalidClient("Client authentication failed")
+	}
 	formClientID := clientID
 
 	// RFC 6749 §2.3.1: if both Basic Auth and form client_id are supplied,
@@ -504,11 +522,6 @@ func (h *Handler) validatePublicClientMetadata(ctx context.Context, client *stor
 func (h *Handler) writeTokenResponse(w http.ResponseWriter, token *oauth2.Token, scope string) {
 	security.SetSecurityHeaders(w, h.server.Config.Issuer)
 
-	expiresIn := int64(time.Until(token.Expiry).Seconds())
-	if expiresIn < 0 {
-		expiresIn = 3600
-	}
-
 	tokenType := token.TokenType
 	if tokenType == "" {
 		tokenType = tokenTypeBearer
@@ -517,7 +530,12 @@ func (h *Handler) writeTokenResponse(w http.ResponseWriter, token *oauth2.Token,
 	response := map[string]any{
 		"access_token": token.AccessToken,
 		"token_type":   tokenType,
-		"expires_in":   expiresIn,
+	}
+
+	// expires_in reports the remaining lifetime (RFC 6749 §5.1): 0 for a token
+	// that expired before the response, no value for a token without expiry.
+	if !token.Expiry.IsZero() {
+		response["expires_in"] = max(int64(time.Until(token.Expiry).Seconds()), 0)
 	}
 
 	if token.RefreshToken != "" {
@@ -528,10 +546,9 @@ func (h *Handler) writeTokenResponse(w http.ResponseWriter, token *oauth2.Token,
 		response["scope"] = scope
 	}
 
-	// OIDC Compliance: Include id_token in response if present
-	// Per OpenID Connect Core 1.0 Section 3.1.3.3, the id_token is REQUIRED
-	// in token responses for OIDC flows. This enables clients to use
-	// id_token_hint and login_hint for silent re-authentication.
+	// Include the upstream provider's id_token if the token carries one. Its
+	// aud is this server's upstream client, not the MCP client;
+	// OmitIDTokenInTokenResponse keeps it server-side.
 	if idToken := server.ExtractIDToken(token); idToken != "" {
 		response["id_token"] = idToken
 	}

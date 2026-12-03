@@ -1,8 +1,8 @@
 package server
 
 import (
+	"cmp"
 	"context"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"slices"
@@ -386,18 +386,27 @@ func (s *Server) ValidateToken(ctx context.Context, accessToken string) (*provid
 		return userInfo, err
 	}
 
+	// Without an authorization server there are no stored tokens and no
+	// provider to ask.
+	if s.Config.DisableAuthorizationServer {
+		return nil, s.rejectUnknownBearer(ctx, accessToken)
+	}
+
 	// Provider credentials are usable only through a local access-token mapping.
-	storedToken, err := s.validateStoredToken(ctx, accessToken)
+	storedToken, metadata, err := s.validateStoredToken(ctx, accessToken)
 	if err != nil {
 		return nil, err
 	}
 	if storedToken == nil {
 		return nil, s.rejectUnknownBearer(ctx, accessToken)
 	}
-	return s.validateProviderAccessToken(ctx, storedToken)
+	return s.validateProviderAccessToken(ctx, storedToken, metadata.ClientID)
 }
 
-func (s *Server) validateProviderAccessToken(ctx context.Context, storedToken *oauth2.Token) (*providers.UserInfo, error) {
+// validateProviderAccessToken answers the provider's account for an access
+// token this server issued to clientID. The provider's own idea of the
+// client is dropped: the client is the one the token was issued to.
+func (s *Server) validateProviderAccessToken(ctx context.Context, storedToken *oauth2.Token, clientID string) (*providers.UserInfo, error) {
 	userInfo, err := s.provider.ValidateToken(ctx, storedToken.AccessToken)
 	if err != nil {
 		if isTransientProviderError(err) {
@@ -414,8 +423,9 @@ func (s *Server) validateProviderAccessToken(ctx context.Context, storedToken *o
 	}
 	validatedUserInfo := *userInfo
 	userInfo = &validatedUserInfo
+	userInfo.Username = cmp.Or(userInfo.Username, userInfo.ID)
 	userInfo.Issuer = s.Config.Issuer
-	userInfo.ClientID = ""
+	userInfo.ClientID = clientID
 	userInfo.TokenSource = providers.TokenSourceOAuth
 
 	if err := s.tokenStore.SaveUserInfo(ctx, userInfo.ID, providerUserInfoToStorage(userInfo)); err != nil {
@@ -544,8 +554,9 @@ func (s *Server) refreshExpiredProviderToken(ctx context.Context, accessToken st
 }
 
 // validateStoredToken checks if a stored token exists and validates it locally.
-// Returns the stored token (may be nil if not found) or an error if validation fails.
-func (s *Server) validateStoredToken(ctx context.Context, accessToken string) (*oauth2.Token, error) {
+// It returns the stored token and the metadata it was issued with, both nil
+// when the token is unknown, or an error if validation fails.
+func (s *Server) validateStoredToken(ctx context.Context, accessToken string) (*oauth2.Token, *storage.TokenMetadata, error) {
 	storedToken, err := s.resolveProviderToken(ctx, accessToken)
 	if err != nil {
 		if storage.IsTransientError(err) {
@@ -554,20 +565,20 @@ func (s *Server) validateStoredToken(ctx context.Context, accessToken string) (*
 			// the issued token to the provider's userinfo endpoint, which
 			// rejects it — a storage outage read by the client as a dead
 			// token.
-			return nil, s.storageUnavailable(ctx, "read provider token", "", "", err)
+			return nil, nil, s.storageUnavailable(ctx, "read provider token", "", "", err)
 		}
-		return nil, nil
+		return nil, nil, nil
 	}
 	metadata, err := s.TokenMetadata(ctx, accessToken)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if storedToken == nil || storedToken.AccessToken == "" || metadata == nil || metadata.TokenType != "access" || metadata.Audience == "" {
 		s.Auditor.LogAuthFailure(ctx, "", "", "", "invalid_access_token_metadata")
-		return nil, errInvalidAccessToken
+		return nil, nil, errInvalidAccessToken
 	}
 	if err := s.validateIssuedTokenBinding(ctx, accessToken, metadata); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// Token found - validate expiry with grace period for clock skew
@@ -580,12 +591,12 @@ func (s *Server) validateStoredToken(ctx context.Context, accessToken string) (*
 
 			s.Auditor.LogAuthFailure(ctx, "", "", "", "token_expired_locally")
 
-			return nil, fmt.Errorf("access token expired (local validation)")
+			return nil, nil, fmt.Errorf("access token expired (local validation)")
 		}
 
 		refreshed, err := s.refreshExpiredProviderToken(ctx, accessToken, storedToken)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		storedToken = refreshed
 	}
@@ -601,7 +612,7 @@ func (s *Server) validateStoredToken(ctx context.Context, accessToken string) (*
 		go s.attemptProactiveRefresh(context.WithoutCancel(ctx), accessToken, storedToken)
 	}
 
-	return storedToken, nil
+	return storedToken, metadata, nil
 }
 
 func (s *Server) validateIssuedTokenBinding(ctx context.Context, accessToken string, metadata *storage.TokenMetadata) error {
@@ -644,14 +655,10 @@ func (s *Server) TokenMetadata(ctx context.Context, accessToken string) (*storag
 }
 
 // validateTokenAudience validates RFC 8707 audience binding for the token.
-// The token's audience must match this server's ResourceIdentifier.
+// The token's audience must name a resource from acceptedAudiences.
 func (s *Server) validateTokenAudience(ctx context.Context, accessToken string, metadata *storage.TokenMetadata) error {
-	expectedAudience := s.Config.GetResourceIdentifier()
-	normalizedAudience := helpers.NormalizeURL(metadata.Audience)
-	normalizedExpected := helpers.NormalizeURL(expectedAudience)
-
-	// Check if audience matches this server's own resource identifier
-	if subtle.ConstantTimeCompare([]byte(normalizedAudience), []byte(normalizedExpected)) == 1 {
+	accepted := s.acceptedAudiences(ctx)
+	if slices.ContainsFunc(accepted, func(resource string) bool { return resourcesMatch(metadata.Audience, resource) }) {
 		s.Logger.Debug("Token audience validation passed",
 			paramAudience, metadata.Audience,
 			"token_suffix", helpers.TokenSuffix(accessToken, 8))
@@ -659,7 +666,7 @@ func (s *Server) validateTokenAudience(ctx context.Context, accessToken string, 
 	}
 
 	// Audience mismatch - log and return error
-	s.logAudienceMismatch(ctx, accessToken, metadata, expectedAudience)
+	s.logAudienceMismatch(ctx, accessToken, metadata, strings.Join(accepted, " "))
 	return fmt.Errorf("token not intended for this resource server (RFC 8707 audience mismatch)")
 }
 
@@ -674,7 +681,7 @@ func (s *Server) validateTrustedIssuerJWT(ctx context.Context, accessToken strin
 	if s.trustedIssuerValidator == nil {
 		return nil, nil
 	}
-	identity, err := s.trustedIssuerValidator.Validate(ctx, accessToken, []string{s.Config.GetResourceIdentifier()})
+	identity, err := s.trustedIssuerValidator.Validate(ctx, accessToken, s.acceptedAudiences(ctx))
 	if errors.Is(err, ErrIssuerNotTrusted) {
 		return nil, nil
 	}
@@ -695,18 +702,13 @@ func (s *Server) validateTrustedIssuerJWT(ctx context.Context, accessToken strin
 		s.Auditor.LogAuthFailure(ctx, identity.Subject, "", "", "trusted_issuer_typ_invalid")
 		return nil, fmt.Errorf("trusted issuer JWT: %w", err)
 	}
-	if identity.Claims == nil || (s.Config.RequireResourceAccessTokens && helpers.FindMatchingAudience(identity.Claims.Audience, []string{s.Config.GetResourceIdentifier()}) == "") {
-		s.Auditor.LogAuthFailure(ctx, identity.Subject, "", "", "trusted_issuer_audience_invalid")
-		return nil, errors.New("trusted issuer JWT is not intended for this resource server")
+	resourceAudience, err := s.checkTrustedIssuerAudience(ctx, identity)
+	if err != nil {
+		return nil, err
 	}
-	userInfo := s.idTokenClaimsToUserInfo(identity.Claims)
-	userInfo.ClientID = identity.Claims.ClientID
-	if userInfo.ClientID == "" {
-		userInfo.ClientID = identity.Claims.AuthorizedParty
-	}
-	userInfo.Issuer = identity.Issuer
-	userInfo.TokenSource = providers.TokenSourceTrustedIssuer
+	userInfo := s.trustedIssuerUserInfo(identity)
 	s.logTrustedIssuerJWTAccepted(ctx, accessToken, s.deriveForwardedSessionID(accessToken), identity.Issuer, userInfo)
+	s.Instrumentation.Metrics().RecordTrustedIssuerTokenAccepted(ctx, identity.Issuer, resourceAudience)
 	return userInfo, nil
 }
 
