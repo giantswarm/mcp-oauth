@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -727,25 +728,27 @@ func TestHandler_ServeClientRegistration_InvalidJSON(t *testing.T) {
 // Empty redirect URIs are apparently allowed, so this test is removed
 
 func TestHandler_checkClientRegistrationRateLimit_Reject(t *testing.T) {
-	handler, store := setupTestHandler(t)
-	defer store.Stop()
+	synctest.Test(t, func(t *testing.T) {
+		handler, store := setupTestHandler(t)
+		defer store.Stop()
 
-	// Limit of 1 with sub-second window so retryAfter<1 branch is also hit.
-	rl := security.NewClientRegistrationRateLimiterWithConfig(1, time.Millisecond, 100, nil)
-	t.Cleanup(rl.Stop)
-	handler.server.ClientRegistrationRateLimiter = rl
-	handler.server.Config.MaxRegistrationsPerHour = 1
-	handler.server.Config.RegistrationRateLimitWindow = 0
+		// Limit of 1 with sub-second window so retryAfter<1 branch is also hit.
+		rl := security.NewClientRegistrationRateLimiterWithConfig(1, time.Millisecond, 100, nil)
+		t.Cleanup(rl.Stop)
+		handler.server.ClientRegistrationRateLimiter = rl
+		handler.server.Config.MaxRegistrationsPerHour = 1
+		handler.server.Config.RegistrationRateLimitWindow = 0
 
-	const ip = "192.0.2.77"
-	rl.Allow(security.RateLimitBucket(ip)) // consume the one allowed slot
+		const ip = "192.0.2.77"
+		require.True(t, rl.Allow(security.RateLimitBucket(ip)))
 
-	w := httptest.NewRecorder()
-	rejected := handler.checkClientRegistrationRateLimit(t.Context(), w, ip, time.Now())
+		w := httptest.NewRecorder()
+		rejected := handler.checkClientRegistrationRateLimit(t.Context(), w, ip, time.Now())
 
-	require.True(t, rejected)
-	require.Equal(t, http.StatusTooManyRequests, w.Code)
-	require.NotEmpty(t, w.Header().Get("Retry-After"))
+		require.True(t, rejected)
+		require.Equal(t, http.StatusTooManyRequests, w.Code)
+		require.Equal(t, "60", w.Header().Get("Retry-After"))
+	})
 }
 
 func TestHandler_authorizeClientRegistration_InvalidTokenLogs(t *testing.T) {
