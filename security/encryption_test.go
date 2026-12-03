@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"io"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestGenerateKey(t *testing.T) {
@@ -748,4 +750,107 @@ func fullByteAlphabet() []byte {
 		b[i] = byte(i)
 	}
 	return b
+}
+
+// Each derived key is pinned: changing its HKDF info invalidates what the
+// key sealed. The expected values come from openssl kdf ... HKDF with the same
+// inputs.
+func TestDerivedKeysArePinned(t *testing.T) {
+	const (
+		issuer        = "https://auth.example.com"
+		encryptionKey = "0123456789abcdef0123456789ABCDEF" // #nosec G101 gitleaks:allow -- a test value
+	)
+	encryptor, err := NewEncryptor([]byte(encryptionKey))
+	require.NoError(t, err)
+
+	requestStateKey, ok := encryptor.RequestStateKey()
+	require.True(t, ok)
+	consentCookieKey, err := encryptor.ConsentCookieKey(issuer)
+	require.NoError(t, err)
+	clientSecretEncryptionKey, err := ClientSecretEncryptionKey("registration-access-token", issuer, "client-1")
+	require.NoError(t, err)
+
+	for info, tc := range map[string]struct {
+		key  []byte
+		want string
+	}{
+		infoRequestState:       {requestStateKey.Secret, "70b9bcfdee18a2b6b2b1f532745ff316afb173fd1ce28e22efce1702911de0d1"},    // gitleaks:allow -- a test value
+		infoConsentCookie:      {consentCookieKey, "4550bf15d3ddb1a250197423e4ff8e199f1fd9317bcbb4ef150e8fc2a8f70ad1"},          // gitleaks:allow -- a test value
+		infoClientSecretPrefix: {clientSecretEncryptionKey, "7f5c43bd948a914d514063d02a956e489c10398eb61385043c534079ee363f5e"}, // gitleaks:allow -- a test value
+	} {
+		t.Run(info, func(t *testing.T) {
+			require.Equal(t, tc.want, hex.EncodeToString(tc.key))
+		})
+	}
+	require.Equal(t, KeyID(requestStateKey.Secret), requestStateKey.ID)
+}
+
+func TestClientSecretEncryptionKeyRequiresARegistrationAccessToken(t *testing.T) {
+	_, err := ClientSecretEncryptionKey("", "https://auth.example.com", "client-1")
+	require.ErrorContains(t, err, "registration access token required")
+}
+
+func newTestEncryptor(t *testing.T, encryptionKey []byte) *Encryptor {
+	t.Helper()
+	encryptor, err := NewEncryptor(encryptionKey)
+	require.NoError(t, err)
+	return encryptor
+}
+
+func TestRequestStateKey(t *testing.T) {
+	encryptionKey, err := GenerateKey()
+	require.NoError(t, err)
+	otherEncryptionKey, err := GenerateKey()
+	require.NoError(t, err)
+
+	key, ok := newTestEncryptor(t, encryptionKey).RequestStateKey()
+	require.True(t, ok)
+	sameEncryptionKey, _ := newTestEncryptor(t, encryptionKey).RequestStateKey()
+	otherKey, _ := newTestEncryptor(t, otherEncryptionKey).RequestStateKey()
+
+	require.Equal(t, key, sameEncryptionKey, "replicas sharing the encryption key derive the same key")
+	require.NotEqual(t, encryptionKey, key.Secret, "the encryption key itself never seals requestState")
+	require.NotEqual(t, key.Secret, otherKey.Secret)
+
+	_, ok = newTestEncryptor(t, nil).RequestStateKey()
+	require.False(t, ok, "no key without encryption")
+	var none *Encryptor
+	_, ok = none.RequestStateKey()
+	require.False(t, ok, "no key from a nil encryptor")
+}
+
+func TestRequestStateKeyReturnsIndependentSecret(t *testing.T) {
+	encryptionKey, err := GenerateKey()
+	require.NoError(t, err)
+	encryptor := newTestEncryptor(t, encryptionKey)
+	key, ok := encryptor.RequestStateKey()
+	require.True(t, ok)
+	expected := bytes.Clone(key.Secret)
+	key.Secret[0] ^= 0xff
+	again, ok := encryptor.RequestStateKey()
+	require.True(t, ok)
+	require.Equal(t, expected, again.Secret)
+	require.Equal(t, KeyID(again.Secret), again.ID)
+}
+
+func TestConsentCookieKey(t *testing.T) {
+	const issuer, otherIssuer = "https://auth.example.com/a", "https://auth.example.com/b"
+	encryptionKey, err := GenerateKey()
+	require.NoError(t, err)
+
+	key, err := newTestEncryptor(t, encryptionKey).ConsentCookieKey(issuer)
+	require.NoError(t, err)
+	sameEncryptionKey, err := newTestEncryptor(t, encryptionKey).ConsentCookieKey(issuer)
+	require.NoError(t, err)
+	otherIssuerKey, err := newTestEncryptor(t, encryptionKey).ConsentCookieKey(otherIssuer)
+	require.NoError(t, err)
+
+	require.Len(t, key, keySize)
+	require.Equal(t, key, sameEncryptionKey, "replicas sharing the encryption key derive the same key")
+	require.NotEqual(t, encryptionKey, key, "the encryption key itself never encrypts a cookie")
+	require.NotEqual(t, key, otherIssuerKey)
+
+	none, err := newTestEncryptor(t, nil).ConsentCookieKey(issuer)
+	require.NoError(t, err)
+	require.Nil(t, none, "no key without encryption")
 }

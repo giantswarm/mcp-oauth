@@ -32,8 +32,8 @@ func NewKeyRing(active Key, previous ...Key) (KeyRing, error) {
 		if _, dup := ring.aeads[key.ID]; dup {
 			return nil, fmt.Errorf("key ID %d given twice", key.ID)
 		}
-		if len(key.Secret) != 32 {
-			return nil, fmt.Errorf("key %d must be 32 bytes for AES-256, got %d", key.ID, len(key.Secret))
+		if err := validateKeySize(key.Secret); err != nil {
+			return nil, fmt.Errorf("key %d: %w", key.ID, err)
 		}
 		if err := ValidateKeyEntropy(key.Secret); err != nil {
 			return nil, fmt.Errorf("key %d: %w", key.ID, err)

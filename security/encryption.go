@@ -7,10 +7,21 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 )
+
+const keySize = 32
+
+func validateKeySize(key []byte) error {
+	if len(key) != keySize {
+		return fmt.Errorf("key must be %d bytes for AES-256, got %d", keySize, len(key))
+	}
+	return nil
+}
 
 // MinKeyDistinctBytes is the minimum number of distinct byte values an
 // AES-256 key must contain. 16 bounds the effective keyspace from a key
@@ -87,11 +98,28 @@ type KeyRing interface {
 }
 
 // Encryptor handles token encryption at rest using AES-256-GCM. Emits v1
-// envelopes; decrypts v0 (legacy) and v1.
+// envelopes; decrypts v0 (legacy) and v1. It derives separate keys for
+// consent cookies ([Encryptor.ConsentCookieKey]) and MCP requestState
+// ([Encryptor.RequestStateKey]) from the same encryption key.
 type Encryptor struct {
-	ring        KeyRing
-	enabled     bool
-	consentRoot []byte
+	ring                 KeyRing
+	enabled              bool
+	consentCookieRootKey []byte
+	requestStateKey      Key
+}
+
+// The HKDF info (RFC 5869) of every key this package derives. Each names its
+// purpose, so no two purposes share a key; changing one invalidates what its
+// key sealed.
+const (
+	infoConsentCookieRoot  = "mcp-oauth consent root v1"
+	infoConsentCookie      = "mcp-oauth consent cookies v1"
+	infoRequestState       = "mcp-oauth requestState v1"
+	infoClientSecretPrefix = "mcp-oauth client secret v1:" //nolint:gosec // G101: an HKDF info label, not a credential
+)
+
+func deriveKey(secret, salt []byte, info string) ([]byte, error) {
+	return hkdf.Key(sha256.New, secret, salt, info, keySize)
 }
 
 // NewEncryptor creates a new encryptor.
@@ -104,8 +132,8 @@ func NewEncryptor(key []byte) (*Encryptor, error) {
 		return &Encryptor{enabled: false}, nil
 	}
 
-	if len(key) != 32 {
-		return nil, fmt.Errorf("encryption key must be exactly 32 bytes for AES-256, got %d", len(key))
+	if err := validateKeySize(key); err != nil {
+		return nil, fmt.Errorf("encryption key: %w", err)
 	}
 	if err := ValidateKeyEntropy(key); err != nil {
 		return nil, err
@@ -115,20 +143,55 @@ func NewEncryptor(key []byte) (*Encryptor, error) {
 	if err != nil {
 		return nil, err
 	}
-	consentRoot, err := hkdf.Key(sha256.New, key, nil, "mcp-oauth consent root v1", 32)
+	consentCookieRootKey, err := deriveKey(key, nil, infoConsentCookieRoot)
 	if err != nil {
-		return nil, fmt.Errorf("derive consent root: %w", err)
+		return nil, fmt.Errorf("derive consent cookie root key: %w", err)
 	}
-	return &Encryptor{ring: ring, enabled: true, consentRoot: consentRoot}, nil
+	requestStateSecret, err := deriveKey(key, nil, infoRequestState)
+	if err != nil {
+		return nil, fmt.Errorf("derive requestState key: %w", err)
+	}
+	return &Encryptor{
+		ring:                 ring,
+		enabled:              true,
+		consentCookieRootKey: consentCookieRootKey,
+		requestStateKey:      Key{ID: KeyID(requestStateSecret), Secret: requestStateSecret},
+	}, nil
 }
 
-// ConsentCookieKey derives an issuer-specific key without exposing the token
-// encryption key. Key rings without derivation material return no key.
+// ConsentCookieKey returns the key that encrypts the consent cookies of
+// issuer, derived from the token encryption key with HKDF-SHA256 so the
+// token encryption key itself encrypts no cookie. It returns no key when
+// encryption is disabled.
 func (e *Encryptor) ConsentCookieKey(issuer string) ([]byte, error) {
-	if e == nil || len(e.consentRoot) == 0 {
+	if e == nil || len(e.consentCookieRootKey) == 0 {
 		return nil, nil
 	}
-	return hkdf.Key(sha256.New, e.consentRoot, []byte(issuer), "mcp-oauth consent cookies v1", 32)
+	return deriveKey(e.consentCookieRootKey, []byte(issuer), infoConsentCookie)
+}
+
+// RequestStateKey returns the key that seals the requestState an MCP server
+// returns in an InputRequiredResult (see package requeststate). It is derived
+// from the token encryption key with HKDF-SHA256, so every replica sharing
+// that key opens what another sealed, and the token encryption key itself
+// seals nothing a client sees. The returned secret is an independent copy.
+// ok is false when encryption is disabled.
+func (e *Encryptor) RequestStateKey() (key Key, ok bool) {
+	if e == nil || !e.enabled {
+		return Key{}, false
+	}
+	return Key{ID: e.requestStateKey.ID, Secret: slices.Clone(e.requestStateKey.Secret)}, true
+}
+
+// ClientSecretEncryptionKey returns the key that encrypts a client's stored
+// client_secret for client configuration responses (RFC 7592), derived with
+// HKDF-SHA256 from the client's registration access token and bound to the
+// issuer and the client_id.
+func ClientSecretEncryptionKey(registrationAccessToken, issuer, clientID string) ([]byte, error) {
+	if registrationAccessToken == "" {
+		return nil, errors.New("registration access token required")
+	}
+	return deriveKey([]byte(registrationAccessToken), []byte(issuer), infoClientSecretPrefix+clientID)
 }
 
 // Encrypt encrypts plaintext using AES-256-GCM. The output is a base64-encoded
@@ -215,7 +278,7 @@ func (e *Encryptor) IsEnabled() bool {
 
 // GenerateKey generates a new 32-byte encryption key for AES-256
 func GenerateKey() ([]byte, error) {
-	key := make([]byte, 32)
+	key := make([]byte, keySize)
 	if _, err := rand.Read(key); err != nil {
 		return nil, fmt.Errorf("failed to generate key: %w", err)
 	}
@@ -228,8 +291,8 @@ func KeyFromBase64(s string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to decode base64 key: %w", err)
 	}
-	if len(key) != 32 {
-		return nil, fmt.Errorf("key must be 32 bytes, got %d", len(key))
+	if err := validateKeySize(key); err != nil {
+		return nil, err
 	}
 	return key, nil
 }
@@ -247,8 +310,8 @@ func KeyFromHex(s string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to decode hex key: %w", err)
 	}
-	if len(key) != 32 {
-		return nil, fmt.Errorf("key must be 32 bytes, got %d", len(key))
+	if err := validateKeySize(key); err != nil {
+		return nil, err
 	}
 	return key, nil
 }

@@ -2,18 +2,22 @@ package oauthconfig
 
 import (
 	"fmt"
+	"log/slog"
 
 	"github.com/giantswarm/mcp-oauth/requeststate"
 	"github.com/giantswarm/mcp-oauth/security"
 )
 
-// NewRequestStateSealerFromEnv reads OAUTH_REQUEST_STATE_KEY and, during a
-// rotation, OAUTH_REQUEST_STATE_PREVIOUS_KEY (each also as _FILE), 32-byte
-// keys in base64 or hex, and returns a *requeststate.Sealer that seals with
-// the first and opens with both. Each key's ID is [security.KeyID] of it, so
-// an operator rotates by moving the current key to the previous variable.
-// Returns (nil, nil) when no key is configured: a server that returns no
-// requestState needs none. Each server has its own key.
+// NewRequestStateSealerFromEnv returns a *requeststate.Sealer that seals with
+// the requestState key of the encryptor [NewEncryptorFromEnv] returns
+// ([security.Encryptor.RequestStateKey]), so OAUTH_ENCRYPTION_KEY (or _FILE)
+// is the only secret it needs. Changing that key invalidates requestState in
+// flight.
+//
+// Returns (nil, nil) when neither an encryption key nor an explicit
+// request-state key is configured. Deprecated REQUEST_STATE_KEY and
+// REQUEST_STATE_PREVIOUS_KEY settings (including _FILE) take precedence
+// when REQUEST_STATE_KEY is configured, preserving existing sealed values.
 func NewRequestStateSealerFromEnv() (*requeststate.Sealer, error) {
 	return NewRequestStateSealerFromEnvWithPrefix("OAUTH_")
 }
@@ -21,20 +25,38 @@ func NewRequestStateSealerFromEnv() (*requeststate.Sealer, error) {
 // NewRequestStateSealerFromEnvWithPrefix is [NewRequestStateSealerFromEnv]
 // with a caller-supplied prefix. See [FromEnvWithPrefix] for the convention.
 func NewRequestStateSealerFromEnvWithPrefix(prefix string) (*requeststate.Sealer, error) {
+	sealer, err := deprecatedRequestStateSealerFromEnv(prefix)
+	if err != nil || sealer != nil {
+		return sealer, err
+	}
+	encryptor, err := NewEncryptorFromEnvWithPrefix(prefix)
+	if err != nil {
+		return nil, err
+	}
+	key, ok := encryptor.RequestStateKey()
+	if !ok {
+		return nil, nil
+	}
+	ring, err := security.NewKeyRing(key)
+	if err != nil {
+		return nil, fmt.Errorf("requestState key: %w", err)
+	}
+	return requeststate.New(ring)
+}
+
+func deprecatedRequestStateSealerFromEnv(prefix string) (*requeststate.Sealer, error) {
 	activeName, previousName := prefix+"REQUEST_STATE_KEY", prefix+"REQUEST_STATE_PREVIOUS_KEY"
 	active, err := requestStateKey(activeName)
 	if err != nil || active == nil {
 		return nil, err
 	}
+	slog.Default().Warn("DEPRECATED: "+activeName+" is set; migrate to "+prefix+"ENCRYPTION_KEY after pending operations finish", "replacement", prefix+"ENCRYPTION_KEY")
 	previous, err := requestStateKey(previousName)
 	if err != nil {
 		return nil, err
 	}
 	var previousKeys []security.Key
 	if previous != nil {
-		if previous.ID == active.ID {
-			return nil, fmt.Errorf("%s: has the same key ID as %s; generate a new key", previousName, activeName)
-		}
 		previousKeys = append(previousKeys, *previous)
 	}
 	ring, err := security.NewKeyRing(*active, previousKeys...)

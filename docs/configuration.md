@@ -87,9 +87,28 @@ access, so the `0644` default still warns or fails strict mode.
 | `OAUTH_REFRESH_TOKEN_TTL` | Go duration of issued refresh tokens; default 90 days |
 | `OAUTH_FORWARDED_SESSION_IDENTITY` | Session identity of a forwarded token: `bearer` (default) or `principal` |
 | `OAUTH_SESSION_ID_HMAC_KEY` | Secret. Base64 32-byte key replacing the SHA-256 session ID derivation; every replica needs the same key |
-| `OAUTH_ENCRYPTION_KEY` | Secret. 32-byte AES-GCM key, base64 or hex, encrypting stored tokens; required with Valkey |
-| `OAUTH_REQUEST_STATE_KEY` | Secret. 32-byte key, base64 or hex, sealing the `requestState` a server returns in an `InputRequiredResult` ([`requeststate`](../requeststate)); one per server. Read by `NewRequestStateSealerFromEnv` |
-| `OAUTH_REQUEST_STATE_PREVIOUS_KEY` | Secret. The key before the current one, during a rotation: values it sealed still open |
+| `OAUTH_ENCRYPTION_KEY` | Secret. 32-byte AES-GCM key, base64 or hex, encrypting stored tokens; required with Valkey. `NewRequestStateSealerFromEnv` derives the key sealing the `requestState` a server returns in an `InputRequiredResult` from it (`security.Encryptor.RequestStateKey`, HKDF-SHA256), so replicas sharing it open each other's `requestState`. Changing it invalidates `requestState` in flight |
+
+### Request-state key migration
+
+Each server needs its own encryption key; replicas of that server share it.
+`NewRequestStateSealerFromEnv` derives its key from `OAUTH_ENCRYPTION_KEY`
+(or its `_FILE` variant) by default. `requestState` and `InputRequiredResult`
+are MCP terms; HKDF labels and the AES-GCM envelope are local implementation
+details, not an MCP or OAuth wire format.
+
+`OAUTH_REQUEST_STATE_KEY` and `OAUTH_REQUEST_STATE_PREVIOUS_KEY`, including
+their `_FILE` variants, are deprecated compatibility settings. An explicit
+`OAUTH_REQUEST_STATE_KEY` takes precedence over the encryption key, logs a
+deprecation warning, and retains previous-key overlap. Before removing it,
+let pending operations finish or expire: switching to the derived key makes
+previously sealed state unreadable and clients must restart those operations.
+Preserve the encryption key to keep existing stored tokens readable.
+
+Changing the encryption key invalidates derived request state in flight.
+The derived-key environment loader has no previous-key overlap. Callers
+needing overlap can construct a `requeststate.Sealer` with
+`security.NewKeyRing` and retain previous derived keys until their state expires.
 
 **Protected resources and accepted tokens**
 
@@ -244,7 +263,7 @@ the two roles RFC 6749 defines and renders it into the variables above. Secrets 
 | `authorizationServer.dynamicClientRegistration` | `enabled`, `initialAccessToken` | `OAUTH_ENABLE_DYNAMIC_CLIENT_REGISTRATION`, `OAUTH_INITIAL_ACCESS_TOKEN` |
 | `authorizationServer.clientIDMetadataDocuments` | `enabled` | `OAUTH_ENABLE_CLIENT_ID_METADATA_DOCUMENTS` |
 | `authorizationServer.endpoints` | introspection, userinfo and client management; revocation is always served | `OAUTH_ENABLE_*_ENDPOINT` |
-| `authorizationServer.storage` | memory or Valkey; Valkey requires an encryption key | `OAUTH_STORAGE_BACKEND`, `OAUTH_VALKEY_*`, `OAUTH_ENCRYPTION_KEY` |
+| `authorizationServer.storage` | memory or Valkey; Valkey requires an encryption key, which also yields the `requestState` key | `OAUTH_STORAGE_BACKEND`, `OAUTH_VALKEY_*`, `OAUTH_ENCRYPTION_KEY` |
 
 The trusted issuer list and its CA are trust anchors: whoever can change them can get
 tokens accepted. Take them only from the release's own values or from a
