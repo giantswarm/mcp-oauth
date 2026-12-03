@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 )
 
@@ -179,12 +180,13 @@ func (e *Encryptor) ConsentCookieKey(issuer string) ([]byte, error) {
 // returns in an InputRequiredResult (see package requeststate). It is derived
 // from the token encryption key with HKDF-SHA256, so every replica sharing
 // that key opens what another sealed, and the token encryption key itself
-// seals nothing a client sees. ok is false when encryption is disabled.
+// seals nothing a client sees. The returned secret is an independent copy.
+// ok is false when encryption is disabled.
 func (e *Encryptor) RequestStateKey() (key Key, ok bool) {
 	if e == nil || !e.enabled {
 		return Key{}, false
 	}
-	return e.requestStateKey, true
+	return Key{ID: e.requestStateKey.ID, Secret: slices.Clone(e.requestStateKey.Secret)}, true
 }
 
 // ClientSecretEncryptionKey returns the key that encrypts a client's stored

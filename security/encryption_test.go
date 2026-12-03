@@ -819,6 +819,20 @@ func TestRequestStateKey(t *testing.T) {
 	require.False(t, ok, "no key from a nil encryptor")
 }
 
+func TestRequestStateKeyReturnsIndependentSecret(t *testing.T) {
+	encryptionKey, err := GenerateKey()
+	require.NoError(t, err)
+	encryptor := newTestEncryptor(t, encryptionKey)
+	key, ok := encryptor.RequestStateKey()
+	require.True(t, ok)
+	expected := bytes.Clone(key.Secret)
+	key.Secret[0] ^= 0xff
+	again, ok := encryptor.RequestStateKey()
+	require.True(t, ok)
+	require.Equal(t, expected, again.Secret)
+	require.Equal(t, KeyID(again.Secret), again.ID)
+}
+
 func TestConsentCookieKey(t *testing.T) {
 	const issuer, otherIssuer = "https://auth.example.com/a", "https://auth.example.com/b"
 	encryptionKey, err := GenerateKey()

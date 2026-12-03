@@ -89,6 +89,19 @@ access, so the `0644` default still warns or fails strict mode.
 | `OAUTH_SESSION_ID_HMAC_KEY` | Secret. Base64 32-byte key replacing the SHA-256 session ID derivation; every replica needs the same key |
 | `OAUTH_ENCRYPTION_KEY` | Secret. 32-byte AES-GCM key, base64 or hex, encrypting stored tokens; required with Valkey. `NewRequestStateSealerFromEnv` derives the key sealing the `requestState` a server returns in an `InputRequiredResult` from it (`security.Encryptor.RequestStateKey`, HKDF-SHA256), so replicas sharing it open each other's `requestState`. Changing it invalidates `requestState` in flight |
 
+### Request-state key migration
+
+Each server needs its own encryption key; replicas of that server share it.
+`NewRequestStateSealerFromEnv` uses `OAUTH_ENCRYPTION_KEY` (or its `_FILE`
+variant). The separate `OAUTH_REQUEST_STATE_KEY` and
+`OAUTH_REQUEST_STATE_PREVIOUS_KEY` variables and their `_FILE` variants are
+no longer read. Deployments using those settings must configure the encryption
+key instead. Existing sealed state cannot be opened after this switch, or
+after changing the encryption key; clients must restart the originating
+operation. There is no previous-key overlap in the environment loader.
+Callers needing overlap can construct a `requeststate.Sealer` with
+`security.NewKeyRing` and retain previous derived keys until their state expires.
+
 **Protected resources and accepted tokens**
 
 | Variable | Behavior |
