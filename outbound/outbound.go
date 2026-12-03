@@ -45,7 +45,7 @@ var ErrRefusedDestination = egress.ErrRefusedDestination
 // HTTPS destinations only and verifies them against the system trust store.
 type Options struct {
 	// PrivateHosts are platform-managed exceptions: hostnames that may
-	// resolve to RFC 1918 and RFC 4193 addresses and may be reached over plain
+	// resolve to RFC 1918, RFC 4193 and RFC 6598 addresses and may be reached over plain
 	// http. Loopback, link-local (the metadata address) and unspecified
 	// addresses stay refused for them. Hosts match case-insensitively and
 	// ignore one trailing dot. Empty by default.
@@ -56,7 +56,8 @@ type Options struct {
 	RootCAs *x509.CertPool
 
 	// InterceptingProxyCA is the PEM-encoded CA of a TLS-intercepting proxy,
-	// trusted in addition to RootCAs (or the system pool). It is an explicit
+	// trusted in addition to RootCAs (or the system pool) for destinations,
+	// and in addition to the system pool for the HTTPS proxy itself. It is an explicit
 	// opt-in: such a proxy decrypts the traffic and sees every credential sent
 	// through it. The CA is trusted for every destination of the transport.
 	// Without it, a proxy that intercepts TLS fails verification.
@@ -76,12 +77,16 @@ type Transport struct {
 // InterceptingProxyCA holds no certificate or the system pool cannot be
 // loaded to add it to.
 func NewTransport(opts Options) (*Transport, error) {
+	proxyRoots, err := trustPool(nil, opts.InterceptingProxyCA)
+	if err != nil {
+		return nil, err
+	}
 	roots, err := trustPool(opts.RootCAs, opts.InterceptingProxyCA)
 	if err != nil {
 		return nil, err
 	}
 	return &Transport{guarded: egress.NewTransport(egress.Options{
-		Policy:      egress.Policy{PrivateHosts: opts.PrivateHosts},
+		Policy:      egress.Policy{PrivateHosts: opts.PrivateHosts, ProxyRootCAs: proxyRoots},
 		RootCAs:     roots,
 		DialTimeout: opts.DialTimeout,
 	})}, nil

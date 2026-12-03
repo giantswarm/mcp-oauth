@@ -156,7 +156,7 @@ func (s *Server) findMatchingTrustedAudience(tokenAudiences []string) string {
 // Thread-safe: uses sync.Once to ensure initialization happens only once.
 //
 // The configured provider's issuer host and the hosts in
-// AllowPrivateIPJWKSHosts may resolve to RFC 1918 and RFC 4193 addresses;
+// AllowPrivateIPJWKSHosts may resolve to RFC 1918, RFC 4193 and RFC 6598 addresses;
 // every other host keeps the SSRF guard. The deprecated AllowPrivateIPJWKS
 // lifts it for every host.
 func (s *Server) getJWKSClient() *oidc.JWKSClient {

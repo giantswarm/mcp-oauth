@@ -162,7 +162,7 @@ type TrustedIssuer struct {
 	AllowPrivateIPJWKS bool
 
 	// AllowPrivateIPJWKSHosts lists the hostnames whose JWKS URL may resolve to
-	// an RFC 1918 or RFC 4193 address (e.g. an in-cluster service such as
+	// an RFC 1918, RFC 4193 or RFC 6598 address (e.g. an in-cluster service such as
 	// muster.agent-platform.svc.cluster.local). Loopback, link-local and
 	// unspecified addresses stay refused for a listed host. Every other
 	// host keeps the SSRF guard at connection time. Entries match the hostname
