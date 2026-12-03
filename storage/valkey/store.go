@@ -120,6 +120,9 @@ type Config struct {
 	// Address is the Valkey server address (required), e.g., "localhost:6379"
 	Address string
 
+	// Username is the optional ACL user (empty uses the default user).
+	Username string
+
 	// Password is the optional password for Valkey authentication
 	Password string
 
@@ -420,6 +423,7 @@ func isStartupRetryable(err error) bool {
 func buildClientOpts(cfg Config, operationTimeout time.Duration) valkeygo.ClientOption {
 	opts := valkeygo.ClientOption{
 		InitAddress: []string{cfg.Address},
+		Username:    cfg.Username,
 		SelectDB:    cfg.DB,
 		// No read path uses Client.DoCache, so client-side caching buys nothing
 		// here. Leaving it on makes valkey-go send CLIENT TRACKING at connect

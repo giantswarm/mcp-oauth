@@ -161,6 +161,7 @@ access, so the `0644` default still warns or fails strict mode.
 | `OAUTH_STORAGE_BACKEND` | `memory` (default) or `valkey` |
 | `OAUTH_VALKEY_ADDR` | Required for Valkey, `host:port` |
 | `OAUTH_VALKEY_PASSWORD` | Secret |
+| `OAUTH_VALKEY_USERNAME` | Optional ACL username; empty uses `default`. See [Valkey ACL configuration](../storage/valkey/README.md) |
 | `OAUTH_VALKEY_DB` | Database number; default `0` |
 | `OAUTH_VALKEY_TLS` | Connect with TLS; default `false` |
 | `OAUTH_VALKEY_TLS_INSECURE_SKIP_VERIFY` | Skip certificate verification; default `false`, for development only |
