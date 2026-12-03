@@ -197,7 +197,7 @@ func New(
 		return nil, err
 	}
 
-	if err := config.Validate(); err != nil {
+	if err := srv.validateConfig(); err != nil {
 		return nil, fmt.Errorf("invalid server config: %w", err)
 	}
 

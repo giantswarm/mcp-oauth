@@ -221,6 +221,17 @@ type Config struct {
 	// Default: false (the provider's id_token is returned to the client)
 	OmitIDTokenInTokenResponse bool
 
+	// RequiredUpstreamScopes is a local policy listing scopes to request from
+	// the upstream provider in every authorization code flow, such as Dex's
+	// federated:id. Each entry must be an RFC 6749 section 3.3 scope token
+	// accepted by the provider's AuthorizationScopeResolver, when implemented.
+	// It does not require the provider to grant these scopes or return claims.
+	// The client's granted scope and StartIdentityFlow are unaffected.
+	// Refresh requests retain the scopes of the original grant.
+	//
+	// Default: empty (the provider's scope resolution applies unchanged)
+	RequiredUpstreamScopes []string
+
 	// TrustProxy enables trusting X-Forwarded-For and X-Real-IP headers
 	// WARNING: Only enable if behind a trusted reverse proxy (nginx, HAProxy, etc.)
 	// When false, uses direct connection IP (secure by default)
@@ -1308,6 +1319,9 @@ func (c *Config) IsJWTAccessTokenFormat() bool {
 func (c *Config) Validate() error {
 	if c.Issuer == "" {
 		return ErrMissingIssuer
+	}
+	if err := helpers.ValidateScopes(c.RequiredUpstreamScopes); err != nil {
+		return fmt.Errorf("RequiredUpstreamScopes: %w", err)
 	}
 
 	for _, check := range []func() error{
