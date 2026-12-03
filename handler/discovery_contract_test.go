@@ -16,10 +16,13 @@ func TestDiscoveryContract_RegisteredRoutes(t *testing.T) {
 			name = "JWT access tokens"
 		}
 		t.Run(name, func(t *testing.T) {
-			handler, store := setupTestHandler(t)
-			t.Cleanup(store.Stop)
+			var handler *Handler
 			if jwtAccessTokens {
 				handler = newJWTModeHandler(t)
+			} else {
+				opaqueHandler, store := setupTestHandler(t)
+				handler = opaqueHandler
+				t.Cleanup(store.Stop)
 			}
 			mux := http.NewServeMux()
 			handler.RegisterAuthorizationServerMetadataRoutes(mux)

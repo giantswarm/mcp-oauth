@@ -429,7 +429,7 @@ func (h *Handler) serveAuthServerMetadata(w http.ResponseWriter, r *http.Request
 
 // buildAuthServerMetadata returns the metadata served at both
 // /.well-known/oauth-authorization-server (RFC 8414) and
-// /.well-known/openid-configuration (RFC 8414 §5 compatibility alias).
+// /.well-known/openid-configuration (RFC 8414 §3 compatibility alias).
 func (h *Handler) buildAuthServerMetadata() map[string]any {
 	metadata := map[string]any{
 		"issuer":                                           h.server.Config.Issuer,
