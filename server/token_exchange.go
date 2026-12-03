@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/giantswarm/mcp-oauth/internal/helpers"
 	"github.com/giantswarm/mcp-oauth/providers/oidc"
 	"github.com/giantswarm/mcp-oauth/security"
 )
@@ -219,7 +220,7 @@ func (s *Server) SelfIssuedExchange(ctx context.Context, req SelfIssuedExchangeR
 	}
 	if act != nil {
 		auditDetails["actor_iss"] = act.Iss
-		auditDetails["actor_sub"] = act.Sub
+		auditDetails["actor_sub_hash"] = helpers.HashForLogging(act.Sub)
 	}
 
 	tokenStr, err := s.accessTokenIssuer.Issue(ctx, AccessTokenClaims{

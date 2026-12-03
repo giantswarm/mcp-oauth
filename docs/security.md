@@ -208,6 +208,13 @@ auditor := security.NewAuditor(logger, true) // true = enabled
 srv, err := server.New(provider, store, store, store, cfg, logger, server.WithAuditor(auditor))
 ```
 
+Brokered exchange key-binding refusals and downstream failures record the
+validated subject in `audit.user_id_hash`. Delegated exchange events
+record `audit.details.actor_sub_hash`, and forwarded-token acceptance events
+record `audit.details.email_hash`. These identifiers use the same hash as
+`user_id_hash`, regardless of `WithPIIRedaction`. Audit consumers should use these
+fields instead of `details.sub`, `details.actor_sub`, or `details.email`.
+
 ### Logged Events
 
 | Event | Description |
@@ -857,7 +864,7 @@ When a forwarded ID token is validated via JWKS, `EventForwardedIDTokenAccepted`
   "request_id": "Qm9vdHN0cmFwUmVxdWVzdA",
   "details": {
     "matched_audience": "muster-client",
-    "email": "user@example.com",
+    "email_hash": "b4c5d6e7...",
     "validation_method": "jwks",
     "sso_token_forwarded": true,
     "session_id": "ext-0123456789abcdef"

@@ -726,7 +726,7 @@ func (s *Server) logTrustedIssuerJWTAccepted(ctx context.Context, accessToken, s
 		Details: map[string]any{
 			logKeyValidationMethod: "trusted_issuer_jwks",
 			"trusted_issuer":       issuer,
-			claimEmail:             userInfo.Email,
+			"email_hash":           helpers.HashForLogging(userInfo.Email),
 			logKeySessionID:        sessionID,
 		},
 	})

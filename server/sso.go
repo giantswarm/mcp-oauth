@@ -246,7 +246,7 @@ func (s *Server) logForwardedIDTokenAccepted(ctx context.Context, tokenString, s
 
 	details := map[string]any{
 		"matched_audience":     matchedAudience,
-		claimEmail:             userInfo.Email,
+		"email_hash":           helpers.HashForLogging(userInfo.Email),
 		logKeyValidationMethod: "jwks",
 		"sso_token_forwarded":  true,
 		"issuer_validated":     validatedIssuer != "",

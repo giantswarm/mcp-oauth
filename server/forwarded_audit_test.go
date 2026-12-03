@@ -22,10 +22,11 @@ func captureAudit(srv *Server) *bytes.Buffer {
 }
 
 type auditLine struct {
-	EventType string         `json:"event_type"`
-	ClientID  string         `json:"client_id"`
-	RequestID string         `json:"request_id"`
-	Details   map[string]any `json:"details"`
+	EventType  string         `json:"event_type"`
+	UserIDHash string         `json:"user_id_hash"`
+	ClientID   string         `json:"client_id"`
+	RequestID  string         `json:"request_id"`
+	Details    map[string]any `json:"details"`
 }
 
 func onlyAuditLine(t *testing.T, buf *bytes.Buffer, eventType string) auditLine {
