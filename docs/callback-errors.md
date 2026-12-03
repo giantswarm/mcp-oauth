@@ -1,0 +1,14 @@
+# Browser callback failures
+
+The provider callback is a browser endpoint, separate from the OAuth token endpoint. Its local JSON error codes describe the callback request; an upstream token endpoint's `invalid_grant` is not forwarded as this server's token response.
+
+| Failure | HTTP response | Recovery |
+|---------|---------------|----------|
+| Missing, expired or consumed state; wrong browser binding | 400 `invalid_request` | Start a new sign-in |
+| Provider rejects an invalid or expired authorization code | 400 `invalid_request` | Start a new sign-in |
+| Provider timeout, network failure, 429 or 5xx; transient state or token storage failure | 503 with `Retry-After` | Wait, then start a new sign-in |
+| Provider configuration error or unexpected internal failure | 500 `server_error` | Correct the server or provider configuration |
+
+A callback may already have consumed its state or provider code before a dependency fails. Retrying that callback URL is therefore not a supported recovery mechanism. No downstream authorization code is returned on failure.
+
+Error responses, callback audit events and recorded trace errors use fixed descriptions and reason codes. Provider response bodies, error descriptions, browser state and stored credentials are not copied into them.

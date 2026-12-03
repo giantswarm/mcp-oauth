@@ -657,11 +657,11 @@ func (h *Handler) cancelBrowserCallback(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	h.consent.clear(w, h.consent.flowName(state))
-	h.logger.Warn("Provider returned error", "ip", h.clientIP(r), paramError, errorCode, "description", r.URL.Query().Get(paramErrorDescription))
-	h.recordCallbackProcessed(r.Context(), flow.ClientID, false)
 	code, description := clientErrorForProviderError(errorCode)
+	h.logger.Warn("Provider returned error", "ip", h.clientIP(r), paramError, code)
 
 	if flow.IdentityOnly || flow.RedirectURI == "" {
+		h.recordCallbackProcessed(r.Context(), flow.ClientID, false)
 		h.recordHTTPMetrics(r.Context(), endpointCallback, http.MethodGet, http.StatusBadRequest, startTime)
 		instrumentation.SetSpanError(span, code)
 		h.writeError(w, code, description, http.StatusBadRequest)
@@ -669,9 +669,15 @@ func (h *Handler) cancelBrowserCallback(w http.ResponseWriter, r *http.Request, 
 	}
 	redirect, err := h.server.ValidateRedirectURIForAuthorization(r.Context(), flow.ClientID, flow.RedirectURI)
 	if err != nil {
+		if errors.Is(err, server.ErrStorageUnavailable) {
+			h.failBrowserCallback(w, r, span, startTime, state, err)
+			return
+		}
+		h.recordCallbackProcessed(r.Context(), flow.ClientID, false)
 		h.failRequest(w, r, span, endpointCallback, http.MethodGet, http.StatusBadRequest, constants.ErrorCodeInvalidRequest, "client or redirect URI is no longer valid", startTime)
 		return
 	}
+	h.recordCallbackProcessed(r.Context(), flow.ClientID, false)
 	h.respondAuthorizationError(w, r, span, startTime, authorizationError{
 		endpoint: endpointCallback, redirectURI: redirect,
 		state: flow.OriginalClientState, code: code, description: description, spanError: code,
@@ -697,6 +703,21 @@ func clientErrorForProviderError(providerError string) (code, description string
 }
 
 func (h *Handler) failBrowserCallback(w http.ResponseWriter, r *http.Request, span trace.Span, startTime time.Time, state string, err error) {
+	h.recordCallbackProcessed(r.Context(), "", false)
+	for _, dependency := range []struct {
+		err  error
+		name string
+	}{{server.ErrStorageUnavailable, "storage"}, {server.ErrProviderUnavailable, "identity provider"}} {
+		if errors.Is(err, dependency.err) {
+			h.writeTemporarilyUnavailable(w, r, endpointCallback, r.Method, span, startTime, dependency.err, dependency.name,
+				"Sign-in could not be completed; try signing in again shortly")
+			return
+		}
+	}
+	if errors.Is(err, providers.ErrAuthorizationCodeRejected) {
+		h.failRequest(w, r, span, endpointCallback, r.Method, http.StatusBadRequest, constants.ErrorCodeInvalidRequest, "the provider rejected the authorization code; start a new sign-in", startTime)
+		return
+	}
 	if errors.Is(err, server.ErrBrowserBinding) || storage.IsNotFoundError(err) || storage.IsExpiredError(err) {
 		if storage.IsNotFoundError(err) || storage.IsExpiredError(err) {
 			h.consent.clear(w, h.consent.flowName(state))
@@ -704,10 +725,9 @@ func (h *Handler) failBrowserCallback(w http.ResponseWriter, r *http.Request, sp
 		h.failRequest(w, r, span, endpointCallback, http.MethodGet, http.StatusBadRequest, constants.ErrorCodeInvalidRequest, "authorization callback does not match this browser or has expired", startTime)
 		return
 	}
-	h.logger.Error("Failed to handle callback", "ip", h.clientIP(r), paramError, err)
-	h.recordHTTPMetrics(r.Context(), endpointCallback, http.MethodGet, http.StatusInternalServerError, startTime)
-	h.recordCallbackProcessed(r.Context(), "", false)
-	instrumentation.RecordError(span, err)
+	h.logger.Error("Failed to handle callback", "ip", h.clientIP(r), "reason", "callback_failed")
+	h.recordHTTPMetrics(r.Context(), endpointCallback, r.Method, http.StatusInternalServerError, startTime)
+	instrumentation.RecordError(span, errors.New("callback handling failed"))
 	instrumentation.SetSpanError(span, "callback handling failed")
 	h.writeError(w, constants.ErrorCodeServerError, "Authorization failed", http.StatusInternalServerError)
 }
@@ -731,6 +751,10 @@ func (h *Handler) completeBrowserCallback(w http.ResponseWriter, r *http.Request
 	}
 	request, err := h.requestForResult(r, result)
 	if err != nil {
+		if errors.Is(err, server.ErrStorageUnavailable) {
+			h.failBrowserCallback(w, r, span, startTime, state, err)
+			return
+		}
 		h.failRequest(w, r, span, endpointCallback, http.MethodGet, http.StatusBadRequest, constants.ErrorCodeInvalidRequest, "authorization request is no longer valid", startTime)
 		return
 	}

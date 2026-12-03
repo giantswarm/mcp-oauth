@@ -5,14 +5,15 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/giantswarm/mcp-oauth/internal/helpers"
 	"github.com/giantswarm/mcp-oauth/security"
 )
 
 // ErrStorageUnavailable marks a request that failed because the token store did
 // not answer: the backend was unreachable, refused the connection, or did not
 // reply within its per-operation deadline (see storage.DefaultOperationTimeout).
-// Clients retry the same request. Revocation may have completed some writes
-// before another storage operation failed; retries are idempotent.
+// Token and revocation requests can be retried. Browser callbacks may already
+// have consumed their state or upstream code and require a new sign-in.
 // HTTP handlers answer it as 503 with a Retry-After
 // header — never as invalid_grant, which clients read as "the token is dead"
 // and answer by discarding the token and forcing a new sign-in.
@@ -25,11 +26,11 @@ var ErrStorageUnavailable = errors.New("storage temporarily unavailable")
 // transient_storage_error and returns err wrapped in ErrStorageUnavailable.
 // operation names the store call that failed; userID may be empty when the
 // grant's subject is not yet known. No credential material is logged: the
-// operation and the store's error are what an operator needs.
+// operation identifies the failing store call without recording error payloads.
 func (s *Server) storageUnavailable(ctx context.Context, operation, clientID, userID string, err error) error {
-	attrs := []any{"operation", operation, logKeyError, err.Error(), paramClientID, clientID}
+	attrs := []any{"operation", operation, paramClientID, clientID}
 	if userID != "" {
-		attrs = append(attrs, "user_id", userID)
+		attrs = append(attrs, "user_id_hash", helpers.HashForLogging(userID))
 	}
 	s.Logger.Warn("Storage temporarily unavailable", attrs...)
 

@@ -409,8 +409,7 @@ func (h *Handler) requestForResult(r *http.Request, result *server.Authorization
 func (h *Handler) finishBrowserAuthorization(w http.ResponseWriter, r *http.Request, span trace.Span, startTime time.Time, request *server.AuthorizationRequest, result *server.AuthorizationResult) {
 	code, state, err := h.server.IssueAuthorizationCode(r.Context(), result)
 	if err != nil {
-		h.logger.Error("Authorization code issuance failed", paramError, err)
-		h.failRequest(w, r, span, endpointCallback, r.Method, http.StatusInternalServerError, constants.ErrorCodeServerError, "Authorization failed", startTime)
+		h.failBrowserCallback(w, r, span, startTime, result.State.ProviderState, err)
 		return
 	}
 	if request != nil && request.CanRememberConsent() && h.server.RequiresConsent(request.ClientID, request.RedirectURI) {

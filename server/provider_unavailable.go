@@ -31,6 +31,10 @@ import (
 // Exchanger and SubjectTokenValidator implementations can also return an error
 // wrapping it explicitly.
 //
+// Browser callbacks also match this error for transient exchange and userinfo
+// failures. Their state or provider code may be consumed, so they require a
+// new sign-in rather than replaying the callback.
+//
 // Match it with errors.Is; it wraps the provider's error.
 var ErrProviderUnavailable = errors.New("identity provider temporarily unavailable")
 

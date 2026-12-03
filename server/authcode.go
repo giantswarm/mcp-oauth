@@ -627,6 +627,7 @@ func (s *Server) consumeProviderCallback(ctx context.Context, providerState, bin
 	if browser && !authState.IdentityOnly && (binding == "" || authState.BrowserBinding == "" || subtle.ConstantTimeCompare([]byte(authState.BrowserBinding), []byte(hashBrowserBinding(binding))) != 1) {
 		return nil, ErrBrowserBinding
 	}
+	clientID := authState.ClientID
 	if consumer, ok := s.flowStore.(storage.AuthorizationStateConsumer); ok {
 		authState, err = consumer.ConsumeAuthorizationState(ctx, providerState)
 	} else if browser && !authState.IdentityOnly {
@@ -635,6 +636,9 @@ func (s *Server) consumeProviderCallback(ctx context.Context, providerState, bin
 		err = s.flowStore.DeleteAuthorizationState(ctx, providerState)
 	}
 	if err != nil {
+		if storage.IsTransientError(err) {
+			return nil, s.storageUnavailable(ctx, "consume authorization state", clientID, "", err)
+		}
 		return nil, err
 	}
 	return authState, nil
@@ -658,6 +662,9 @@ func (s *Server) completeProviderCallback(ctx context.Context, providerState, co
 	}
 	userInfo, err := s.provider.ValidateToken(ctx, providerToken.AccessToken)
 	if err != nil {
+		if isTransientProviderError(err) || errors.Is(err, ErrProviderUnavailable) {
+			return result, s.providerUnavailable(ctx, "callback userinfo", "", authState.ClientID, err)
+		}
 		return result, fmt.Errorf("failed to get user info: %w", err)
 	}
 	if userInfo.ID == "" {
@@ -731,7 +738,12 @@ func (s *Server) validateAndRetrieveAuthState(ctx context.Context, providerState
 
 	authState, err := s.flowStore.GetAuthorizationStateByProviderState(ctx, providerState)
 	if err != nil {
-		s.logInvalidProviderCallback(ctx, "state_not_found")
+		if storage.IsTransientError(err) {
+			return nil, s.storageUnavailable(ctx, "get authorization state", "", "", err)
+		}
+		if storage.IsNotFoundError(err) || storage.IsExpiredError(err) {
+			s.logInvalidProviderCallback(ctx, "state_not_found")
+		}
 		return nil, fmt.Errorf("invalid state parameter: %w", err)
 	}
 
@@ -852,17 +864,32 @@ func (s *Server) logProviderNonceMismatch(ctx context.Context, clientID, reason 
 func (s *Server) exchangeCodeWithProvider(ctx context.Context, code, providerVerifier string, authState *storage.AuthorizationState, providerState string) (*oauth2.Token, error) {
 	providerToken, err := s.provider.ExchangeCode(ctx, code, providerVerifier)
 	if err != nil {
+		reason := "provider_error"
+		var retrieveError *oauth2.RetrieveError
+		rejected := errors.Is(err, providers.ErrAuthorizationCodeRejected) || (errors.As(err, &retrieveError) && retrieveError.ErrorCode == "invalid_grant")
+		switch {
+		case isTransientProviderError(err), errors.Is(err, ErrProviderUnavailable):
+			reason = auditReasonProviderUnavailable
+		case rejected:
+			reason = "authorization_code_rejected"
+		}
 		if s.Auditor != nil {
 			s.Auditor.LogEvent(ctx, security.Event{
 				Type: security.EventProviderCodeExchangeFailed,
 				Details: map[string]any{
-					logKeyProvider: s.provider.Name(),
-					logKeyError:    err.Error(),
-					"pkce_enabled": providerVerifier != "",
-					paramClientID:  authState.ClientID,
-					"state_id":     helpers.SafeTruncate(providerState, 16),
+					logKeyProvider:  s.provider.Name(),
+					logKeyReason:    reason,
+					"pkce_enabled":  providerVerifier != "",
+					paramClientID:   authState.ClientID,
+					"state_id_hash": helpers.HashForLogging(providerState),
 				},
 			})
+		}
+		if reason == auditReasonProviderUnavailable {
+			return nil, s.providerUnavailable(ctx, "callback code exchange", "", authState.ClientID, err)
+		}
+		if rejected {
+			return nil, fmt.Errorf("%w: %w", providers.ErrAuthorizationCodeRejected, err)
 		}
 		return nil, fmt.Errorf("failed to exchange code with provider: %w", err)
 	}
@@ -902,15 +929,14 @@ func providerUserInfoToStorage(u *providers.UserInfo) *storage.UserInfo {
 
 func (s *Server) saveUserInfoAndToken(ctx context.Context, userInfo *providers.UserInfo, providerToken *oauth2.Token) error {
 	if userInfo.ID == "" {
-		s.auditProviderTokenStorageFailed(ctx, userInfo, "missing_subject", "ID-keyed storage skipped")
+		s.auditProviderTokenStorageFailed(ctx, userInfo, "missing_subject")
 		return fmt.Errorf("UserInfo.ID is empty; provider did not supply a subject claim")
 	}
 
 	storedInfo := providerUserInfoToStorage(userInfo)
 
 	if err := s.tokenStore.SaveUserInfo(ctx, userInfo.ID, storedInfo); err != nil {
-		s.auditProviderTokenStorageFailed(ctx, userInfo, "save_user_info_by_id", err.Error())
-		return fmt.Errorf("save user info by id: %w", err)
+		return s.providerTokenStorageFailure(ctx, userInfo, "save_user_info_by_id", "save user info by id", err)
 	}
 
 	if upts, unified := s.userProviderTokenStore(); unified {
@@ -929,31 +955,37 @@ func (s *Server) saveUserInfoAndToken(ctx context.Context, userInfo *providers.U
 		// token an in-flight rotation is about to burn. See
 		// saveLoginProviderToken.
 		if err := s.saveLoginProviderToken(ctx, upts, userInfo.ID, providerToken); err != nil {
-			s.auditProviderTokenStorageFailed(ctx, userInfo, "save_token_by_id", err.Error())
-			return fmt.Errorf("save shared provider token: %w", err)
+			return s.providerTokenStorageFailure(ctx, userInfo, "save_token_by_id", "save shared provider token", err)
 		}
 	} else if err := s.tokenStore.SaveToken(ctx, userInfo.ID, s.extendTokenExpiryForStorage(providerToken)); err != nil {
-		s.auditProviderTokenStorageFailed(ctx, userInfo, "save_token_by_id", err.Error())
-		return fmt.Errorf("save provider token by id: %w", err)
+		return s.providerTokenStorageFailure(ctx, userInfo, "save_token_by_id", "save provider token by id", err)
 	}
 
 	if userInfo.Email == "" {
 		return nil
 	}
 	if err := s.tokenStore.SaveUserInfo(ctx, userInfo.Email, storedInfo); err != nil {
-		s.Logger.Warn("Failed to save user info by email", logKeyError, err)
-		s.auditProviderTokenStorageFailed(ctx, userInfo, "save_user_info_by_email", err.Error())
+		s.Logger.Warn("Failed to save user info by email", logKeyReason, "save_user_info_by_email")
+		s.auditProviderTokenStorageFailed(ctx, userInfo, "save_user_info_by_email")
 	}
 	// Email-keyed provider-token copies exist only in the legacy layout; the
 	// unified layout resolves email → UserInfo → ID → shared entry instead of
 	// keeping a second copy that write-backs would miss.
 	if _, unified := s.userProviderTokenStore(); !unified {
 		if err := s.tokenStore.SaveToken(ctx, userInfo.Email, s.extendTokenExpiryForStorage(providerToken)); err != nil {
-			s.Logger.Warn("Failed to save provider token by email", logKeyError, err)
-			s.auditProviderTokenStorageFailed(ctx, userInfo, "save_token_by_email", err.Error())
+			s.Logger.Warn("Failed to save provider token by email", logKeyReason, "save_token_by_email")
+			s.auditProviderTokenStorageFailed(ctx, userInfo, "save_token_by_email")
 		}
 	}
 	return nil
+}
+
+func (s *Server) providerTokenStorageFailure(ctx context.Context, userInfo *providers.UserInfo, reason, operation string, err error) error {
+	s.auditProviderTokenStorageFailed(ctx, userInfo, reason)
+	if storage.IsTransientError(err) {
+		return s.storageUnavailable(ctx, operation, "", userInfo.ID, err)
+	}
+	return fmt.Errorf("%s: %w", operation, err)
 }
 
 // loginProviderTokenLockWait bounds how long the interactive-login callback
@@ -1084,7 +1116,7 @@ func (s *Server) acquireProviderRefreshLockForLogin(ctx context.Context, userID 
 // auditProviderTokenStorageFailed emits the stable audit event and metric for
 // each provider-token persistence failure path. The reason enum is the stable
 // dimension dashboards split on.
-func (s *Server) auditProviderTokenStorageFailed(ctx context.Context, userInfo *providers.UserInfo, reason, detail string) {
+func (s *Server) auditProviderTokenStorageFailed(ctx context.Context, userInfo *providers.UserInfo, reason string) {
 	if s.Instrumentation != nil {
 		s.Instrumentation.Metrics().RecordProviderTokenStorageFailed(ctx, reason)
 	}
@@ -1101,7 +1133,6 @@ func (s *Server) auditProviderTokenStorageFailed(ctx context.Context, userInfo *
 		Details: map[string]any{
 			logKeyReason:   reason,
 			logKeySeverity: severityHigh,
-			"detail":       detail,
 		},
 	})
 }
@@ -1181,6 +1212,9 @@ func (s *Server) createAndSaveAuthorizationCode(ctx context.Context, authState *
 	}
 
 	if err := s.flowStore.SaveAuthorizationCode(ctx, authCodeObj); err != nil {
+		if storage.IsTransientError(err) {
+			return nil, s.storageUnavailable(ctx, "save authorization code", authState.ClientID, userInfo.ID, err)
+		}
 		return nil, fmt.Errorf("failed to save authorization code: %w", err)
 	}
 	return authCodeObj, nil
