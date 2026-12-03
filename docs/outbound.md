@@ -45,10 +45,21 @@ its context.
 ## Exceptions
 
 `Options.PrivateHosts` is the platform-managed list of private destinations.
-Each listed hostname may resolve to RFC 1918 and RFC 4193 addresses and may be
-reached over plain http; loopback, link-local and unspecified addresses stay
-refused. The list is empty by default. Hosts match case-insensitively and
-ignore one trailing dot; there are no wildcards.
+Each listed hostname may resolve to RFC 1918, RFC 4193 and RFC 6598 addresses
+and may be reached over plain http. Loopback, link-local and unspecified
+addresses stay refused. The private/shared exceptions also exclude known cloud
+credential endpoints: Alibaba Cloud metadata (`100.100.100.200`), AWS EC2
+metadata (`fd00:ec2::254`), EKS Pod Identity (`fd00:ec2::23`), and Google Cloud
+metadata (`fd20:ce::254`). The IPv4 metadata address `169.254.169.254` and
+IPv4 container credential endpoints in `169.254.0.0/16` are covered by the
+link-local restriction. The list is empty by default. Hosts match
+case-insensitively and ignore one trailing dot; there are no wildcards.
+
+The endpoint addresses are documented by
+[Alibaba Cloud](https://www.alibabacloud.com/help/en/ecs/user-guide/view-instance-metadata/),
+[AWS EC2](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instancedata-data-retrieval.html),
+[Amazon EKS](https://docs.aws.amazon.com/eks/latest/userguide/pod-id-agent-setup.html),
+and [Google Cloud](https://docs.cloud.google.com/compute/docs/metadata/overview).
 
 ## Proxies
 
@@ -65,6 +76,8 @@ lowercase forms) when it is built:
 - TLS runs end to end through the tunnel. A TLS-intercepting proxy needs an
   explicit opt-in: set `Options.InterceptingProxyCA` to its PEM-encoded CA.
   That proxy decrypts the traffic and sees every credential sent through it,
-  and its CA is trusted for every destination of the transport. Without the
+  and its CA is trusted for every destination of the transport and for the
+  HTTPS proxy's own certificate. Proxy verification adds this CA to system
+  roots; `Options.RootCAs` configures destination trust only. Without the
   option the system trust store (or `Options.RootCAs`) is used, and an
   intercepting proxy fails verification.

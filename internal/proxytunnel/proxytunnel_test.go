@@ -47,7 +47,7 @@ func TestDialTunnelsToTheCheckedIP(t *testing.T) {
 	proxyURL := proxy.URL()
 	proxyURL.User = url.UserPassword("egress", "s3cret")
 
-	conn, err := proxytunnel.Dial(t.Context(), &net.Dialer{}, "tcp", proxyURL, ip, port)
+	conn, err := proxytunnel.Dial(t.Context(), &net.Dialer{}, "tcp", proxyURL, ip, port, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 
@@ -68,7 +68,7 @@ func TestDialTunnelsToTheCheckedIP(t *testing.T) {
 func TestDialWithoutProxyConnectsDirectly(t *testing.T) {
 	ip, port := echoServer(t)
 
-	conn, err := proxytunnel.Dial(t.Context(), &net.Dialer{}, "tcp", nil, ip, port)
+	conn, err := proxytunnel.Dial(t.Context(), &net.Dialer{}, "tcp", nil, ip, port, nil)
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 }
@@ -77,7 +77,7 @@ func TestDialReportsARefusedConnect(t *testing.T) {
 	proxy := proxytunneltest.New(t, http.StatusForbidden)
 	ip, port := echoServer(t)
 
-	conn, err := proxytunnel.Dial(t.Context(), &net.Dialer{}, "tcp", proxy.URL(), ip, port)
+	conn, err := proxytunnel.Dial(t.Context(), &net.Dialer{}, "tcp", proxy.URL(), ip, port, nil)
 	require.ErrorContains(t, err, "proxy refused CONNECT")
 	require.ErrorContains(t, err, "403")
 	require.Nil(t, conn)
@@ -91,7 +91,7 @@ func TestDialReportsARefusedConnect(t *testing.T) {
 func TestDialRefusesUnsupportedProxyScheme(t *testing.T) {
 	ip, port := echoServer(t)
 
-	conn, err := proxytunnel.Dial(t.Context(), &net.Dialer{}, "tcp", &url.URL{Scheme: "socks5", Host: "127.0.0.1:1080"}, ip, port)
+	conn, err := proxytunnel.Dial(t.Context(), &net.Dialer{}, "tcp", &url.URL{Scheme: "socks5", Host: "127.0.0.1:1080"}, ip, port, nil)
 	require.ErrorContains(t, err, `unsupported proxy scheme "socks5"`)
 	require.Nil(t, conn)
 }
@@ -112,7 +112,7 @@ func TestDialStopsWhenTheContextEnds(t *testing.T) {
 	defer cancel()
 	silentProxy := &url.URL{Scheme: "http", Host: listener.Addr().String()}
 
-	conn, err := proxytunnel.Dial(ctx, &net.Dialer{}, "tcp", silentProxy, net.IPv4(127, 0, 0, 1), "443")
+	conn, err := proxytunnel.Dial(ctx, &net.Dialer{}, "tcp", silentProxy, net.IPv4(127, 0, 0, 1), "443", nil)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.Nil(t, conn)
 }
@@ -177,7 +177,7 @@ func scriptedProxy(t *testing.T, answer string, relay bool) *url.URL {
 func TestDialBracketsAnIPv6Target(t *testing.T) {
 	proxy := proxytunneltest.New(t, http.StatusForbidden)
 
-	_, err := proxytunnel.Dial(t.Context(), &net.Dialer{}, "tcp", proxy.URL(), net.ParseIP("2001:db8::1"), "443")
+	_, err := proxytunnel.Dial(t.Context(), &net.Dialer{}, "tcp", proxy.URL(), net.ParseIP("2001:db8::1"), "443", nil)
 	require.ErrorContains(t, err, "proxy refused CONNECT [2001:db8::1]:443")
 
 	requests := proxy.Requests()
@@ -193,7 +193,7 @@ func TestDialIgnoresContentLengthOnASuccessfulConnect(t *testing.T) {
 	ip, port := echoServer(t)
 	proxyURL := scriptedProxy(t, "HTTP/1.1 200 Connection established\r\nContent-Length: 4\r\n\r\n", true)
 
-	conn, err := proxytunnel.Dial(t.Context(), &net.Dialer{Timeout: 5 * time.Second}, "tcp", proxyURL, ip, port)
+	conn, err := proxytunnel.Dial(t.Context(), &net.Dialer{Timeout: 5 * time.Second}, "tcp", proxyURL, ip, port, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 
@@ -208,7 +208,7 @@ func TestDialIgnoresContentLengthOnASuccessfulConnect(t *testing.T) {
 func TestDialRefusesDataBufferedAfterTheAnswer(t *testing.T) {
 	proxyURL := scriptedProxy(t, "HTTP/1.1 200 Connection established\r\n\r\nearly", false)
 
-	conn, err := proxytunnel.Dial(t.Context(), &net.Dialer{Timeout: 5 * time.Second}, "tcp", proxyURL, net.IPv4(127, 0, 0, 1), "443")
+	conn, err := proxytunnel.Dial(t.Context(), &net.Dialer{Timeout: 5 * time.Second}, "tcp", proxyURL, net.IPv4(127, 0, 0, 1), "443", nil)
 	require.ErrorContains(t, err, "proxy sent data after its answer")
 	require.Nil(t, conn)
 }
@@ -229,7 +229,7 @@ func TestDialBoundsTheTunnelByTheDialerTimeout(t *testing.T) {
 	}()
 	silentProxy := &url.URL{Scheme: "http", Host: listener.Addr().String()}
 
-	conn, err := proxytunnel.Dial(context.WithoutCancel(t.Context()), &net.Dialer{Timeout: 100 * time.Millisecond}, "tcp", silentProxy, net.IPv4(127, 0, 0, 1), "443")
+	conn, err := proxytunnel.Dial(context.WithoutCancel(t.Context()), &net.Dialer{Timeout: 100 * time.Millisecond}, "tcp", silentProxy, net.IPv4(127, 0, 0, 1), "443", nil)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.Nil(t, conn)
 }
@@ -252,7 +252,7 @@ func TestDialVerifiesAnHTTPSProxy(t *testing.T) {
 	require.NoError(t, err)
 	proxyURL := &url.URL{Scheme: "https", Host: net.JoinHostPort("localhost", port)}
 
-	conn, err := proxytunnel.Dial(t.Context(), &net.Dialer{Timeout: 5 * time.Second}, "tcp4", proxyURL, net.IPv4(127, 0, 0, 1), "443")
+	conn, err := proxytunnel.Dial(t.Context(), &net.Dialer{Timeout: 5 * time.Second}, "tcp4", proxyURL, net.IPv4(127, 0, 0, 1), "443", nil)
 	var verificationErr *tls.CertificateVerificationError
 	require.ErrorAs(t, err, &verificationErr)
 	require.Nil(t, conn)
@@ -263,7 +263,7 @@ func TestDialEachFallsBackFromARefusedAddress(t *testing.T) {
 	ip, port := echoServer(t)
 	refused := net.IPv4(127, 0, 0, 2)
 
-	conn, err := proxytunnel.DialEach(t.Context(), &net.Dialer{Timeout: 5 * time.Second}, "tcp", nil, []net.IP{refused, ip}, port)
+	conn, err := proxytunnel.DialEach(t.Context(), &net.Dialer{Timeout: 5 * time.Second}, "tcp", nil, []net.IP{refused, ip}, port, nil)
 	require.NoError(t, err)
 	require.Equal(t, net.JoinHostPort(ip.String(), port), conn.RemoteAddr().String())
 	require.NoError(t, conn.Close())
@@ -274,7 +274,7 @@ func TestDialEachTunnelsEachAddressInTurn(t *testing.T) {
 	ip, port := echoServer(t)
 	refused := net.IPv4(127, 0, 0, 2)
 
-	conn, err := proxytunnel.DialEach(t.Context(), &net.Dialer{Timeout: 5 * time.Second}, "tcp", proxy.URL(), []net.IP{refused, ip}, port)
+	conn, err := proxytunnel.DialEach(t.Context(), &net.Dialer{Timeout: 5 * time.Second}, "tcp", proxy.URL(), []net.IP{refused, ip}, port, nil)
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 
@@ -319,7 +319,7 @@ func TestDialEachLeavesTimeAfterASilentTunnel(t *testing.T) {
 	proxyURL := &url.URL{Scheme: "http", Host: listener.Addr().String()}
 
 	start := time.Now()
-	conn, err := proxytunnel.DialEach(context.WithoutCancel(t.Context()), &net.Dialer{Timeout: 3 * time.Second}, "tcp", proxyURL, []net.IP{silent, ip}, port)
+	conn, err := proxytunnel.DialEach(context.WithoutCancel(t.Context()), &net.Dialer{Timeout: 3 * time.Second}, "tcp", proxyURL, []net.IP{silent, ip}, port, nil)
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 	require.Less(t, time.Since(start), 3*time.Second, "the silent address must leave time for the next one")

@@ -67,13 +67,13 @@ func Restricted(ip net.IP) bool {
 	return guardian.SafeAddr(addr) != nil
 }
 
-// Policy is the address policy of a guarded dial.
+// Policy controls destination access and proxy selection and trust for a guarded dial.
 type Policy struct {
 	// AllowPrivateAddresses lifts the address check for every host. The
 	// proxy handling is unchanged.
 	AllowPrivateAddresses bool
 
-	// PrivateHosts are hostnames that may resolve to RFC 1918 and RFC 4193
+	// PrivateHosts are hostnames that may resolve to RFC 1918, RFC 4193 and RFC 6598
 	// addresses. Loopback, link-local and unspecified stay refused for them.
 	PrivateHosts []string
 
@@ -86,6 +86,10 @@ type Policy struct {
 	// ProxyFor selects the proxy for a connection. nil reads HTTP_PROXY,
 	// HTTPS_PROXY and NO_PROXY from the environment once.
 	ProxyFor proxytunnel.Selector
+
+	// ProxyRootCAs verifies an HTTPS proxy's certificate, separately from
+	// destination trust. nil uses the system pool.
+	ProxyRootCAs *x509.CertPool
 }
 
 // DialContext returns a DialContext that applies policy to every connection.
@@ -124,7 +128,7 @@ func DialContext(dialer *net.Dialer, policy Policy) func(ctx context.Context, ne
 		if err != nil {
 			return nil, fmt.Errorf("failed to select a proxy for %q: %w", host, err)
 		}
-		conn, err := proxytunnel.DialEach(ctx, dialer, network, proxyURL, ips, port)
+		conn, err := proxytunnel.DialEach(ctx, dialer, network, proxyURL, ips, port, policy.ProxyRootCAs)
 		if err != nil {
 			return nil, fmt.Errorf("failed to connect to %q: %w", host, err)
 		}
