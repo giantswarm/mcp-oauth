@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/mcp-oauth/internal/constants"
+	"github.com/giantswarm/mcp-oauth/internal/helpers"
 	"github.com/giantswarm/mcp-oauth/security"
 	"github.com/giantswarm/mcp-oauth/server"
 )
@@ -181,10 +182,12 @@ func TestBrokeredTokenExchangeRejectsUnexpectedIssuedType(t *testing.T) {
 				events := auditEvents(t, fixture.logs)
 				require.Len(t, events, 1)
 				require.Equal(t, fixture.clientID, events[0]["client_id"])
+				require.Equal(t, helpers.HashForLogging("user@example.com"), events[0]["user_id_hash"])
 				details := events[0]["details"].(map[string]any)
 				require.Equal(t, "warning", details["severity"])
 				require.Equal(t, server.GrantTypeTokenExchange, details["grant_type"])
-				require.Equal(t, "user@example.com", details["sub"])
+				require.NotContains(t, details, "sub")
+				require.NotContains(t, fixture.logs.String(), "user@example.com")
 				require.Equal(t, requested, details["requested_token_type"])
 				require.Equal(t, issued, details["issued_token_type"])
 			})

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/giantswarm/mcp-oauth/internal/helpers"
 	"github.com/giantswarm/mcp-oauth/providers/oidc"
 	"github.com/giantswarm/mcp-oauth/security"
 )
@@ -219,7 +220,7 @@ func (s *Server) SelfIssuedExchange(ctx context.Context, req SelfIssuedExchangeR
 	}
 	if act != nil {
 		auditDetails["actor_iss"] = act.Iss
-		auditDetails["actor_sub"] = act.Sub
+		auditDetails["actor_sub_hash"] = helpers.HashForLogging(act.Sub)
 	}
 
 	tokenStr, err := s.accessTokenIssuer.Issue(ctx, AccessTokenClaims{
@@ -240,7 +241,6 @@ func (s *Server) SelfIssuedExchange(ctx context.Context, req SelfIssuedExchangeR
 	})
 	if err != nil {
 		auditDetails[logKeyReason] = "access_token_issue_failed"
-		auditDetails[logKeyError] = err.Error()
 		auditDetails[logKeySeverity] = severityWarning
 		s.Auditor.LogEvent(ctx, security.Event{
 			Type:     security.EventAuthFailure,
@@ -552,14 +552,13 @@ func (s *Server) validateExchangeToken(ctx context.Context, token TypedToken, ro
 	}
 	if err != nil {
 		s.Logger.Debug("token exchange: "+role+" token validation failed",
-			typeKey, token.Type, logKeyError, err)
+			typeKey, token.Type, logKeyReason, validationFailedReason)
 		s.Auditor.LogEvent(ctx, security.Event{
 			Type: security.EventAuthFailure, ClientID: clientID,
 			Details: auditDetails(map[string]any{
 				logKeyReason:   validationFailedReason,
 				paramGrantType: GrantTypeTokenExchange,
 				typeKey:        token.Type,
-				logKeyError:    err.Error(),
 			}),
 		})
 		return nil, fmt.Errorf("%s token validation: %w", role, err)

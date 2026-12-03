@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/giantswarm/mcp-oauth/internal/helpers"
 	"github.com/giantswarm/mcp-oauth/providers/oidc"
 	"github.com/giantswarm/mcp-oauth/security"
 )
@@ -63,7 +64,9 @@ func TestBrokeredExchange_DownstreamErrorClassification(t *testing.T) {
 			require.Equal(t, "brokered", details["exchange"])
 			require.Equal(t, "gaggle", details["audience"])
 			require.Equal(t, "backstage", details["__client_id"])
-			require.Equal(t, brokerTestUserSub, details["sub"])
+			require.Equal(t, helpers.HashForLogging(brokerTestUserSub), onlyAuditLine(t, logs, security.EventAuthFailure).UserIDHash)
+			require.NotContains(t, details, "sub")
+			require.NotContains(t, logs.String(), brokerTestUserSub)
 			require.NotEmpty(t, details["session_id"])
 		})
 	}

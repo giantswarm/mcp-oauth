@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/giantswarm/mcp-oauth/internal/helpers"
 	"github.com/giantswarm/mcp-oauth/security"
 )
 
@@ -156,17 +157,17 @@ func (s *Server) BrokeredExchange(ctx context.Context, req BrokeredExchangeReque
 	}
 
 	if s.exchanger == nil {
-		s.auditExchangeFailure(ctx, req.ClientID, req.Audience, sessionID, "token_exchange_no_exchanger", nil)
+		s.auditExchangeFailure(ctx, req.ClientID, req.Audience, sessionID, "", "token_exchange_no_exchanger", nil)
 		return nil, fmt.Errorf("%w: no exchanger configured", ErrInvalidTarget)
 	}
 
 	if !slices.Contains(s.Config.TokenExchangeClientAudiences[req.ClientID], req.Audience) {
-		s.auditExchangeFailure(ctx, req.ClientID, req.Audience, sessionID, "token_exchange_audience_not_allowed", nil)
+		s.auditExchangeFailure(ctx, req.ClientID, req.Audience, sessionID, "", "token_exchange_audience_not_allowed", nil)
 		return nil, fmt.Errorf("%w: audience %q", ErrInvalidTarget, req.Audience)
 	}
 	if req.Resource != "" {
 		if _, err := parseResourceURI(req.Resource); err != nil {
-			s.auditExchangeFailure(ctx, req.ClientID, req.Audience, sessionID, "token_exchange_resource_invalid", map[string]any{logKeySeverity: severityWarning})
+			s.auditExchangeFailure(ctx, req.ClientID, req.Audience, sessionID, "", "token_exchange_resource_invalid", map[string]any{logKeySeverity: severityWarning})
 			return nil, fmt.Errorf("%w: %v", ErrInvalidTarget, err)
 		}
 	}
@@ -183,9 +184,7 @@ func (s *Server) BrokeredExchange(ctx context.Context, req BrokeredExchangeReque
 		return nil, err
 	}
 	if identity.ConfirmationJKT != "" {
-		s.auditExchangeFailure(ctx, req.ClientID, req.Audience, sessionID, "token_exchange_subject_key_mismatch", map[string]any{
-			claimSub: identity.Subject, logKeySeverity: severityWarning,
-		})
+		s.auditExchangeFailure(ctx, req.ClientID, req.Audience, sessionID, identity.Subject, "token_exchange_subject_key_mismatch", nil)
 		return nil, ErrSubjectKeyMismatch
 	}
 
@@ -231,24 +230,19 @@ func (s *Server) dispatchDownstreamExchange(
 		if errors.Is(err, ErrProviderUnavailable) {
 			reason = auditReasonProviderUnavailable
 			s.Logger.Warn("Identity provider temporarily unavailable during brokered token exchange",
-				paramClientID, request.ClientID, paramAudience, request.Audience, logKeyError, err.Error())
+				paramClientID, request.ClientID, paramAudience, request.Audience, logKeyReason, reason)
 		} else {
 			s.Logger.Debug("brokered token exchange: downstream exchange failed",
-				paramClientID, request.ClientID, paramAudience, request.Audience, logKeyError, err)
+				paramClientID, request.ClientID, paramAudience, request.Audience, logKeyReason, reason)
 		}
-		s.auditExchangeFailure(ctx, request.ClientID, request.Audience, sessionID, reason, map[string]any{
-			claimSub:    identity.Subject,
-			logKeyError: err.Error(),
-		})
+		s.auditExchangeFailure(ctx, request.ClientID, request.Audience, sessionID, identity.Subject, reason, nil)
 		if errors.Is(err, ErrInvalidTarget) {
 			return nil, err
 		}
 		return nil, fmt.Errorf("downstream exchange: %w", err)
 	}
 	if result == nil || result.AccessToken == "" {
-		s.auditExchangeFailure(ctx, request.ClientID, request.Audience, sessionID, "token_exchange_downstream_empty_token", map[string]any{
-			claimSub: identity.Subject,
-		})
+		s.auditExchangeFailure(ctx, request.ClientID, request.Audience, sessionID, identity.Subject, "token_exchange_downstream_empty_token", nil)
 		return nil, fmt.Errorf("%w: no token", ErrInvalidExchangerResult)
 	}
 
@@ -257,8 +251,7 @@ func (s *Server) dispatchDownstreamExchange(
 		issuedTokenType = SubjectTokenTypeAccessToken
 	}
 	if request.RequestedTokenType != "" && issuedTokenType != request.RequestedTokenType {
-		s.auditExchangeFailure(ctx, request.ClientID, request.Audience, sessionID, "token_exchange_issued_type_mismatch", map[string]any{
-			claimSub:               identity.Subject,
+		s.auditExchangeFailure(ctx, request.ClientID, request.Audience, sessionID, identity.Subject, "token_exchange_issued_type_mismatch", map[string]any{
 			logKeySeverity:         severityWarning,
 			"requested_token_type": request.RequestedTokenType, "issued_token_type": issuedTokenType,
 		})
@@ -266,8 +259,8 @@ func (s *Server) dispatchDownstreamExchange(
 	}
 	tokenType, err := brokeredTokenUsage(result.TokenType, issuedTokenType)
 	if err != nil {
-		s.auditExchangeFailure(ctx, request.ClientID, request.Audience, sessionID, "token_exchange_invalid_result", map[string]any{
-			claimSub: identity.Subject, logKeySeverity: severityWarning,
+		s.auditExchangeFailure(ctx, request.ClientID, request.Audience, sessionID, identity.Subject, "token_exchange_invalid_result", map[string]any{
+			logKeySeverity:      severityWarning,
 			"issued_token_type": issuedTokenType, "token_type": result.TokenType,
 		})
 		return nil, err
@@ -289,7 +282,7 @@ func (s *Server) dispatchDownstreamExchange(
 	}
 	if actorIdentity != nil {
 		successDetails["actor_iss"] = actorIdentity.Issuer
-		successDetails["actor_sub"] = actorIdentity.Subject
+		successDetails["actor_sub_hash"] = helpers.HashForLogging(actorIdentity.Subject)
 	}
 	s.Auditor.LogEvent(ctx, security.Event{
 		Type:     security.EventTokenIssued,
@@ -338,13 +331,13 @@ func (s *Server) exchangeRateLimited(ctx context.Context, clientID, audience, se
 	if s.UserRateLimiter == nil || s.UserRateLimiter.Allow(sessionID) {
 		return false
 	}
-	s.auditExchangeFailure(ctx, clientID, audience, sessionID, "token_exchange_rate_limited", nil)
+	s.auditExchangeFailure(ctx, clientID, audience, sessionID, "", "token_exchange_rate_limited", nil)
 	return true
 }
 
 // auditExchangeFailure emits the auth-failure audit event for brokered exchange
 // rejection paths. extra is merged over the base details.
-func (s *Server) auditExchangeFailure(ctx context.Context, clientID, audience, sessionID, reason string, extra map[string]any) {
+func (s *Server) auditExchangeFailure(ctx context.Context, clientID, audience, sessionID, subject, reason string, extra map[string]any) {
 	details := map[string]any{
 		logKeyReason:    reason,
 		logKeySeverity:  severityWarning,
@@ -356,6 +349,7 @@ func (s *Server) auditExchangeFailure(ctx context.Context, clientID, audience, s
 	maps.Copy(details, extra)
 	s.Auditor.LogEvent(ctx, security.Event{
 		Type:     security.EventAuthFailure,
+		UserID:   subject,
 		ClientID: clientID,
 		Details:  details,
 	})

@@ -238,15 +238,15 @@ func (s *Server) idTokenClaimsToUserInfo(claims *oidc.IDTokenClaims) *providers.
 // logForwardedIDTokenAccepted logs a security event when a forwarded ID token is accepted.
 func (s *Server) logForwardedIDTokenAccepted(ctx context.Context, tokenString, sessionID, matchedAudience, validatedIssuer string, userInfo *providers.UserInfo) {
 	s.Logger.Debug("Forwarded ID token accepted via TrustedAudiences (SSO)",
-		"user_id", userInfo.ID,
-		claimEmail, userInfo.Email,
+		"user_id_hash", helpers.HashForLogging(userInfo.ID),
+		"email_hash", helpers.HashForLogging(userInfo.Email),
 		"matched_audience", matchedAudience,
 		"issuer_validated", validatedIssuer != "",
-		"token_suffix", helpers.TokenSuffix(tokenString, 8))
+		"token_hash", helpers.HashForLogging(tokenString))
 
 	details := map[string]any{
 		"matched_audience":     matchedAudience,
-		claimEmail:             userInfo.Email,
+		"email_hash":           helpers.HashForLogging(userInfo.Email),
 		logKeyValidationMethod: "jwks",
 		"sso_token_forwarded":  true,
 		"issuer_validated":     validatedIssuer != "",

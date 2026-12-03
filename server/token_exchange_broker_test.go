@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/giantswarm/mcp-oauth/internal/helpers"
 	"github.com/giantswarm/mcp-oauth/providers/mock"
 	"github.com/giantswarm/mcp-oauth/security"
 	"github.com/giantswarm/mcp-oauth/storage/memory"
@@ -368,7 +369,7 @@ func TestBrokeredExchange_ActorPresent(t *testing.T) {
 	details := auditDetails(t, buf, security.EventTokenIssued)
 	require.Equal(t, "https://dex.example.com", details["subject_iss"])
 	require.Equal(t, "https://idp.example.com", details["actor_iss"])
-	require.Equal(t, "service-a", details["actor_sub"])
+	require.Equal(t, helpers.HashForLogging("service-a"), details["actor_sub_hash"])
 }
 
 func TestBrokeredExchange_ActorAbsent(t *testing.T) {
