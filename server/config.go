@@ -646,7 +646,7 @@ type Config struct {
 
 	// AllowPrivateIPRedirectURIHosts lists the hostnames whose redirect URIs
 	// may resolve to private IPv4 addresses (RFC 1918) or IPv6 unique-local
-	// addresses (RFC 4193), at registration and, with
+	// addresses (RFC 4193), or shared IPv4 addresses (RFC 6598), at registration and, with
 	// ValidateRedirectURIAtAuthorization, at authorization. Entries match the
 	// redirect URI's hostname case-insensitively, ignoring one trailing dot (no
 	// port, no wildcard), like AllowPrivateIPClientMetadataHosts. Redirect URI
@@ -681,7 +681,7 @@ type Config struct {
 	AllowPrivateIPClientMetadata bool
 
 	// AllowPrivateIPClientMetadataHosts lists the hostnames whose CIMD metadata
-	// URLs may resolve to RFC 1918 or RFC 4193 addresses. Loopback, link-local
+	// URLs may resolve to RFC 1918, RFC 4193 or RFC 6598 addresses. Loopback, link-local
 	// (cloud metadata) and the other special-purpose ranges stay refused for a
 	// listed host. Every other host keeps the SSRF guard, at validation and at
 	// connection time, so DNS rebinding stays covered. Entries match the
@@ -724,7 +724,7 @@ type Config struct {
 
 	// AllowPrivateIPJWKSHosts lists the hostnames whose JWKS endpoint, used to
 	// validate forwarded SSO ID tokens (TrustedAudiences), may resolve to RFC
-	// 1918 or RFC 4193 addresses. Loopback, link-local and unspecified
+	// 1918, RFC 4193 or RFC 6598 addresses. Loopback, link-local, instance metadata and unspecified
 	// addresses stay refused for a listed host. Every other host
 	// keeps the SSRF guard at connection time. Entries match the JWKS URL's
 	// hostname case-insensitively, ignoring one trailing dot (no port, no

@@ -45,10 +45,11 @@ its context.
 ## Exceptions
 
 `Options.PrivateHosts` is the platform-managed list of private destinations.
-Each listed hostname may resolve to RFC 1918 and RFC 4193 addresses and may be
-reached over plain http; loopback, link-local and unspecified addresses stay
-refused. The list is empty by default. Hosts match case-insensitively and
-ignore one trailing dot; there are no wildcards.
+Each listed hostname may resolve to RFC 1918, RFC 4193 and RFC 6598 addresses
+and may be reached over plain http. Loopback, link-local and unspecified
+addresses stay refused, as does the Alibaba metadata address
+`100.100.100.200`. The list is empty by default. Hosts match
+case-insensitively and ignore one trailing dot; there are no wildcards.
 
 ## Proxies
 
@@ -65,6 +66,8 @@ lowercase forms) when it is built:
 - TLS runs end to end through the tunnel. A TLS-intercepting proxy needs an
   explicit opt-in: set `Options.InterceptingProxyCA` to its PEM-encoded CA.
   That proxy decrypts the traffic and sees every credential sent through it,
-  and its CA is trusted for every destination of the transport. Without the
+  and its CA is trusted for every destination of the transport and for the
+  HTTPS proxy's own certificate. Proxy verification adds this CA to system
+  roots; `Options.RootCAs` configures destination trust only. Without the
   option the system trust store (or `Options.RootCAs`) is used, and an
   intercepting proxy fails verification.

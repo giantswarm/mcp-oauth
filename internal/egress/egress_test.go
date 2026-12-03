@@ -20,7 +20,7 @@ import (
 )
 
 // TestRestricted pins the address classes the guard refuses for an unlisted
-// host, and that a listed private destination gains RFC 1918 and RFC 4193
+// host, and that a listed private destination gains RFC 1918, RFC 4193 and RFC 6598
 // only: never loopback, link-local (the metadata address), unspecified or
 // another special-purpose range.
 func TestRestricted(t *testing.T) {
@@ -46,7 +46,12 @@ func TestRestricted(t *testing.T) {
 		{"fe80::1", false, false},
 		{"0.0.0.0", false, false},
 		{"::", false, false},
-		{"100.64.0.1", false, false},
+		{"100.64.0.0", false, true},
+		{"100.64.0.1", false, true},
+		{"100.127.255.255", false, true},
+		{"::ffff:100.64.0.1", false, true},
+		{"100.100.100.200", false, false},
+		{"::ffff:100.100.100.200", false, false},
 		{"64:ff9b::808:808", true, true},
 		{"64:ff9b::7f00:1", false, false},
 		{"64:ff9b::a9fe:a9fe", false, false},

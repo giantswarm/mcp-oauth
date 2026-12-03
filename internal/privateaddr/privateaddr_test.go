@@ -45,8 +45,12 @@ func TestCheckListedHost(t *testing.T) {
 		{"0.0.0.0", false, false},
 		{"::", false, false},
 
-		{"100.64.0.1", false, true},
+		{"100.64.0.0", true, true},
+		{"100.64.0.1", true, true},
 		{"100.100.100.200", false, true},
+		{"::ffff:100.100.100.200", false, true},
+		{"100.127.255.255", true, true},
+		{"::ffff:100.64.0.1", true, true},
 		{"64:ff9b::a9fe:a9fe", false, true},
 		{"198.18.0.1", false, true},
 		{"240.0.0.1", false, true},

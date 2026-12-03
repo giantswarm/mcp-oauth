@@ -192,8 +192,8 @@ func createSSRFProtectedTransport(allowPrivateIP bool, allowedPrivateHosts []str
 // addresses it resolved to.
 type listedHostCheck func(host string, ips []net.IP) error
 
-// checkListedMetadataHost lets a listed metadata host reach RFC 1918 and
-// RFC 4193 addresses on top of the globally reachable ones isPrivateIP allows.
+// checkListedMetadataHost lets a listed metadata host reach RFC 1918,
+// RFC 4193 and RFC 6598 addresses on top of the globally reachable ones isPrivateIP allows.
 func checkListedMetadataHost(host string, ips []net.IP) error {
 	return privateaddr.CheckListedHost(host, ips, isPrivateIP)
 }

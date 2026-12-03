@@ -353,7 +353,7 @@ query components and fragments are refused, including empty `?` and `#`
 delimiters. Private, loopback and link-local addresses are permitted without a
 separate setting. Validation does not resolve DNS. The JWKS fetch that
 validates forwarded SSO ID tokens may also reach the issuer's host on an
-RFC 1918 or RFC 4193 address without a setting; a `jwks_uri` on another host
+RFC 1918, RFC 4193 or RFC 6598 address without a setting; a `jwks_uri` on another host
 needs `AllowPrivateIPJWKSHosts`.
 
 Discovery verifies the provider's TLS certificate using the system trust store
