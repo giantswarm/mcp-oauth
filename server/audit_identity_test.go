@@ -119,21 +119,23 @@ func TestForwardedToken_AuditEmail(t *testing.T) {
 		t.Run(fmt.Sprintf("redactPII=%t", redactPII), func(t *testing.T) {
 			for _, trustedIssuer := range []bool{false, true} {
 				t.Run(fmt.Sprintf("trustedIssuer=%t", trustedIssuer), func(t *testing.T) {
+					const providerToken = "sensitive-provider-token"
 					service, _ := newBrokerTestServer(t, nil, nil, nil)
 					var logs bytes.Buffer
 					service.Auditor = security.NewAuditor(slog.New(slog.NewJSONHandler(&logs, nil)), true, security.WithPIIRedaction(redactPII))
 					service.Logger = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 					userInfo := &providers.UserInfo{ID: brokerTestUserSub, Email: brokerTestUserSub}
 					if trustedIssuer {
-						service.logTrustedIssuerJWTAccepted(t.Context(), "token", "session", "https://idp.example.com", userInfo)
+						service.logTrustedIssuerJWTAccepted(t.Context(), providerToken, "session", "https://idp.example.com", userInfo)
 					} else {
-						service.logForwardedIDTokenAccepted(t.Context(), "token", "session", "audience", "https://idp.example.com", userInfo)
+						service.logForwardedIDTokenAccepted(t.Context(), providerToken, "session", "audience", "https://idp.example.com", userInfo)
 					}
 					event := onlyAuditLine(t, &logs, security.EventForwardedIDTokenAccepted)
 					require.Equal(t, helpers.HashForLogging(brokerTestUserSub), event.UserIDHash)
 					require.Equal(t, helpers.HashForLogging(brokerTestUserSub), event.Details["email_hash"])
 					require.NotContains(t, event.Details, "email")
 					require.NotContains(t, logs.String(), brokerTestUserSub)
+					require.NotContains(t, logs.String(), providerToken)
 				})
 			}
 		})
