@@ -64,8 +64,9 @@ func TestBrokeredExchange_DownstreamErrorClassification(t *testing.T) {
 			require.Equal(t, "brokered", details["exchange"])
 			require.Equal(t, "gaggle", details["audience"])
 			require.Equal(t, "backstage", details["__client_id"])
-			require.NotContains(t, details, "sub")
 			require.Equal(t, helpers.HashForLogging(brokerTestUserSub), onlyAuditLine(t, logs, security.EventAuthFailure).UserIDHash)
+			require.NotContains(t, details, "sub")
+			require.NotContains(t, logs.String(), brokerTestUserSub)
 			require.NotEmpty(t, details["session_id"])
 		})
 	}
