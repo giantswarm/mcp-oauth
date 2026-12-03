@@ -4,11 +4,30 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/giantswarm/mcp-oauth/internal/helpers"
+	"github.com/giantswarm/mcp-oauth/providers"
 )
+
+func (s *Server) validateConfig() error {
+	if err := s.Config.Validate(); err != nil {
+		return err
+	}
+	resolver, ok := s.provider.(providers.AuthorizationScopeResolver)
+	if !ok || len(s.Config.RequiredUpstreamScopes) == 0 {
+		return nil
+	}
+	resolved := resolver.AuthorizationScopes(s.Config.RequiredUpstreamScopes, nil)
+	for _, scope := range s.Config.RequiredUpstreamScopes {
+		if !slices.Contains(resolved, scope) {
+			return fmt.Errorf("RequiredUpstreamScopes: provider %q does not accept scope %q", s.provider.Name(), scope)
+		}
+	}
+	return nil
+}
 
 // applyInitialAccessTokenAlias uses the deprecated RegistrationAccessToken as
 // the InitialAccessToken when only it is set, and warns whenever it is set.

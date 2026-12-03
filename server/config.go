@@ -221,16 +221,13 @@ type Config struct {
 	// Default: false (the provider's id_token is returned to the client)
 	OmitIDTokenInTokenResponse bool
 
-	// RequiredUpstreamScopes lists scopes the server always requests from the
-	// upstream provider in the authorization code flow, whatever scope the
-	// client sends. The server adds each one that the provider's own scope
-	// resolution left out. A client that sends its own scope otherwise gets
-	// only the client's scopes plus the provider's mandatory ones (openid,
-	// email, profile, groups, offline_access and Dex cross-client audience
-	// scopes), so other configured provider scopes such as Dex's federated:id
-	// are dropped. The scopes go to the provider only: the client's granted
-	// scope does not change. Identity flows (StartIdentityFlow) are not
-	// affected. A refresh keeps the scopes of the original grant.
+	// RequiredUpstreamScopes is a local policy listing scopes to request from
+	// the upstream provider in every authorization code flow, such as Dex's
+	// federated:id. Each entry must be an RFC 6749 section 3.3 scope token
+	// accepted by the provider's AuthorizationScopeResolver, when implemented.
+	// It does not require the provider to grant these scopes or return claims.
+	// The client's granted scope and StartIdentityFlow are unaffected.
+	// Refresh requests retain the scopes of the original grant.
 	//
 	// Default: empty (the provider's scope resolution applies unchanged)
 	RequiredUpstreamScopes []string
@@ -1322,6 +1319,9 @@ func (c *Config) IsJWTAccessTokenFormat() bool {
 func (c *Config) Validate() error {
 	if c.Issuer == "" {
 		return ErrMissingIssuer
+	}
+	if err := helpers.ValidateScopes(c.RequiredUpstreamScopes); err != nil {
+		return fmt.Errorf("RequiredUpstreamScopes: %w", err)
 	}
 
 	for _, check := range []func() error{

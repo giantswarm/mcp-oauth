@@ -411,30 +411,19 @@ func (s *Server) BeginAuthorization(ctx context.Context, authorizationRequest *A
 }
 
 func (s *Server) authorizationScopes(scope string, options *providers.AuthorizationURLOptions) []string {
-	return s.addRequiredUpstreamScopes(s.providerAuthorizationScopes(scope, options))
-}
-
-func (s *Server) providerAuthorizationScopes(scope string, options *providers.AuthorizationURLOptions) []string {
-	requested := helpers.SplitScopes(scope)
+	scopes := helpers.SplitScopes(scope)
 	if resolver, ok := s.provider.(providers.AuthorizationScopeResolver); ok {
-		return resolver.AuthorizationScopes(requested, options)
+		scopes = resolver.AuthorizationScopes(scopes, options)
+	} else if len(scopes) == 0 {
+		scopes = s.provider.DefaultScopes()
 	}
-	if len(requested) == 0 {
-		return s.provider.DefaultScopes()
-	}
-	return requested
-}
-
-// addRequiredUpstreamScopes appends each scope of Config.RequiredUpstreamScopes
-// that scopes does not contain yet. It never writes to the slice it gets,
-// which a provider's DefaultScopes may share.
-func (s *Server) addRequiredUpstreamScopes(scopes []string) []string {
 	if len(s.Config.RequiredUpstreamScopes) == 0 {
 		return scopes
 	}
+	// Providers may return a shared slice; appending must not change its backing array.
 	scopes = slices.Clip(scopes)
 	for _, required := range s.Config.RequiredUpstreamScopes {
-		if required != "" && !slices.Contains(scopes, required) {
+		if !slices.Contains(scopes, required) {
 			scopes = append(scopes, required)
 		}
 	}
