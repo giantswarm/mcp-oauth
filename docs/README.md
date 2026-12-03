@@ -11,6 +11,7 @@ This folder contains the documentation for the mcp-oauth library.
 | [Security](./security.md) | Security features, best practices, production checklist |
 | [Silent Authentication](./silent-authentication.md) | `prompt=none` silent re-auth with interactive fallback |
 | [Observability](./observability.md) | OpenTelemetry, Prometheus metrics, distributed tracing |
+| [Testing a server](./testing.md) | `oauthtest`: a fake private Dex for a server's OAuth tests |
 
 ## Reference
 
