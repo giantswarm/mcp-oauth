@@ -9,6 +9,7 @@ import (
 
 	"golang.org/x/oauth2"
 
+	"github.com/giantswarm/mcp-oauth/internal/helpers"
 	"github.com/giantswarm/mcp-oauth/providers"
 	"github.com/giantswarm/mcp-oauth/providers/oidc"
 	"github.com/giantswarm/mcp-oauth/security"
@@ -87,7 +88,7 @@ func isTransientStatus(code int) bool {
 // returns err wrapped in ErrProviderUnavailable.
 func (s *Server) providerUnavailable(ctx context.Context, op, userID, clientID string, err error) error {
 	s.Logger.Warn("Identity provider temporarily unavailable during "+op,
-		logKeyError, err.Error(), paramClientID, clientID, "user_id", userID)
+		logKeyReason, auditReasonProviderUnavailable, paramClientID, clientID, "user_id_hash", helpers.HashForLogging(userID))
 
 	s.Auditor.LogEvent(ctx, security.Event{
 		Type: security.EventAuthFailure, UserID: userID, ClientID: clientID,

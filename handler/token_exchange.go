@@ -238,10 +238,9 @@ func (h *Handler) handleBrokeredTokenExchangeError(
 		return
 	}
 	if errors.Is(err, server.ErrProviderUnavailable) {
-		h.writeTokenProviderUnavailable(w, r, server.GrantTypeTokenExchange, span, startTime, err)
+		h.writeTokenProviderUnavailable(w, r, server.GrantTypeTokenExchange, span, startTime, server.ErrProviderUnavailable)
 		return
 	}
-	instrumentation.RecordError(span, err)
 
 	var unsupported *server.TokenExchangeUnsupportedTypeError
 	switch {
@@ -270,7 +269,7 @@ func (h *Handler) handleBrokeredTokenExchangeError(
 			unsupported.Role()+"_token_type is not supported", http.StatusBadRequest)
 	default:
 		h.logger.Debug("brokered token exchange failed",
-			"client_id", clientID, "audience", audience, "ip", clientIP, paramError, err)
+			"client_id", clientID, "audience", audience, "ip", clientIP)
 		h.recordTokenFailure(r.Context(), server.GrantTypeTokenExchange, constants.ErrorCodeInvalidRequest)
 		h.recordHTTPMetrics(r.Context(), endpointToken, http.MethodPost, http.StatusBadRequest, startTime)
 		instrumentation.SetSpanError(span, "brokered exchange failed")
@@ -302,7 +301,7 @@ func (h *Handler) handleTokenExchangeError(
 		return
 	}
 	if errors.Is(err, server.ErrProviderUnavailable) {
-		h.writeTokenProviderUnavailable(w, r, server.GrantTypeTokenExchange, span, startTime, err)
+		h.writeTokenProviderUnavailable(w, r, server.GrantTypeTokenExchange, span, startTime, server.ErrProviderUnavailable)
 		return
 	}
 	if errors.Is(err, server.ErrExchangeRateLimited) {
@@ -351,7 +350,7 @@ func (h *Handler) handleTokenExchangeError(
 			http.StatusBadRequest)
 		return
 	}
-	h.logger.Debug("token exchange failed", "ip", clientIP, paramError, err)
+	h.logger.Debug("token exchange failed", "ip", clientIP)
 	h.recordHTTPMetrics(r.Context(), endpointToken, http.MethodPost, http.StatusBadRequest, startTime)
 	instrumentation.SetSpanError(span, "token exchange failed")
 	h.writeError(w, constants.ErrorCodeInvalidRequest, "subject token invalid or rejected", http.StatusBadRequest)

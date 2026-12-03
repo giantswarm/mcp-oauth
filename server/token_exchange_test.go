@@ -14,6 +14,7 @@ import (
 	josejwt "github.com/go-jose/go-jose/v4/jwt"
 	"github.com/stretchr/testify/require"
 
+	"github.com/giantswarm/mcp-oauth/internal/helpers"
 	"github.com/giantswarm/mcp-oauth/providers/mock"
 	"github.com/giantswarm/mcp-oauth/providers/oidc"
 	"github.com/giantswarm/mcp-oauth/security"
@@ -440,8 +441,9 @@ func TestSelfIssuedExchange_Audit_AccessTokenIssueFailure_WithActor(t *testing.T
 		"missing access_token_issue_failed audit failure in: %s", out)
 	require.Contains(t, out, actorIssuerURL,
 		"failure audit must record actor_iss for delegated exchange")
-	require.Contains(t, out, actorTestSub,
-		"failure audit must record actor_sub for delegated exchange")
+	require.Contains(t, out, helpers.HashForLogging(actorTestSub),
+		"failure audit must record actor_sub_hash for delegated exchange")
+	require.NotContains(t, out, actorTestSub)
 }
 
 func TestSelfIssuedExchange_DPoP(t *testing.T) {
