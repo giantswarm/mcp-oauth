@@ -252,7 +252,7 @@ srv, _ := server.New(provider, store, store, store,
 )
 ```
 
-Return an error wrapping `server.ErrInvalidTarget` from `Exchange` to signal an audience the host cannot map; the client receives `invalid_target`. Return an error wrapping `server.ErrProviderUnavailable` when the downstream issuer did not answer; the client receives `503 Service Unavailable` with `Retry-After` and retries the same request.
+Return an error wrapping `server.ErrInvalidTarget` from `Exchange` to signal an audience the host cannot map; the client receives `invalid_target`. The broker classifies network errors, context cancellation or timeout, and `oidc.TokenExchangeError` responses with status 5xx or 429 as `server.ErrProviderUnavailable`. Hosts can also return an error wrapping that sentinel for other downstream outages. The client receives `503 Service Unavailable` with `Retry-After` and retries the same request, and the audit log records reason `provider_unavailable`. OAuth 4xx rejections other than 429 and SSRF refusals remain permanent failures.
 
 `ExchangerRequest.RequestedTokenType` carries the requested output type. HTTP and in-process callers can omit it to use the host's default, or provide a supported type. A mismatched result returns `server.ErrIssuedTokenTypeMismatch` before a success audit event is emitted.
 
