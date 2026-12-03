@@ -18,8 +18,9 @@ runtime, cleanup, err := oauthconfig.Setup(oauthconfig.Settings{
         ClientSecret: clientSecret,
         RedirectURL:  "https://manager.example.com/oauth/callback",
     },
-    RootCAFile: caFile,
-    Logger:     logger,
+    RootCAFile:     caFile,
+    Logger:         logger,
+    ProtectedPaths: []string{"/api/v1", "/mcp"},
 })
 if err != nil {
     return err
@@ -33,7 +34,14 @@ Call `cleanup` with the process shutdown context after HTTP requests drain.
 Cleanup is idempotent. `RootCAFile` extends system trust for Dex and JWKS requests;
 `oauthconfig.LoadRootCAs` provides the same trust pool for other caller-owned HTTP
 clients. Storage defaults to memory. Setting `Valkey` requires an `Encryptor`
-before any persistent connection is opened.
+before any persistent connection is opened. `Logger` is also the Dex provider's
+logger unless `Dex.Logger` is set.
+
+`ProtectedPaths` lists the server's own paths, such as its MCP endpoint or a
+REST API prefix, that get protected resource metadata of their own (RFC 9728)
+when `Server.ResourceMetadataByPath` (or `OAUTH_ADDITIONAL_RESOURCES`) does not
+already describe them. Each added path advertises the main resource's
+authorization servers.
 
 The individual environment loaders retain their environment names and secret-file
 precedence and use the same provider and storage constructors. Valkey storage

@@ -3,6 +3,7 @@ package oauthconfig
 import (
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/url"
 	"os"
 	"strings"
@@ -235,4 +236,41 @@ func loadEndpointSwitchesFromEnv(prefix string, configuration *server.Config) er
 	}
 	configuration.RequireResourceAccessTokens, err = optionalBool(prefix+"REQUIRE_RESOURCE_ACCESS_TOKENS", false)
 	return err
+}
+
+// protectedPaths returns the configuration's metadata entries with an entry
+// added for each of paths that no entry describes, ignoring a trailing slash.
+// An added entry advertises the main resource's authorization servers, as an
+// ADDITIONAL_RESOURCES entry without its own does. The configuration's map
+// is not changed.
+func protectedPaths(configuration *server.Config, paths []string) map[string]server.ProtectedResourceConfig {
+	if len(paths) == 0 {
+		return configuration.ResourceMetadataByPath
+	}
+	resources := maps.Clone(configuration.ResourceMetadataByPath)
+	if resources == nil {
+		resources = map[string]server.ProtectedResourceConfig{}
+	}
+	described := func(path string) (server.ProtectedResourceConfig, bool) {
+		for key, resource := range resources {
+			if strings.TrimRight(key, "/") == strings.TrimRight(path, "/") {
+				return resource, true
+			}
+		}
+		return server.ProtectedResourceConfig{}, false
+	}
+	var advertised []string
+	if main, err := url.Parse(configuration.GetResourceIdentifier()); err == nil {
+		resource, _ := described(metadataPath(main))
+		advertised = resource.AuthorizationServers
+	}
+	for _, path := range paths {
+		if path == "" || path == "/" {
+			continue
+		}
+		if _, ok := described(path); !ok {
+			resources[path] = server.ProtectedResourceConfig{AuthorizationServers: advertised}
+		}
+	}
+	return resources
 }

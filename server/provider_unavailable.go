@@ -25,9 +25,10 @@ import (
 // or 401 invalid_token, which clients read as "the token is dead" and answer
 // by discarding the token and forcing a new sign-in.
 //
-// The token-exchange grant answers it the same way: a subject or actor token
-// whose issuer did not answer, and an Exchanger or a SubjectTokenValidator
-// that returns an error wrapping it.
+// The token-exchange grant answers it the same way for transient downstream
+// Exchanger failures and subject or actor tokens whose issuer did not answer.
+// Exchanger and SubjectTokenValidator implementations can also return an error
+// wrapping it explicitly.
 //
 // Match it with errors.Is; it wraps the provider's error.
 var ErrProviderUnavailable = errors.New("identity provider temporarily unavailable")
@@ -62,6 +63,10 @@ func isTransientProviderError(err error) bool {
 	var jwksErr *oidc.JWKSStatusError
 	if errors.As(err, &jwksErr) {
 		return isTransientStatus(jwksErr.StatusCode)
+	}
+	var exchangeErr *oidc.TokenExchangeError
+	if errors.As(err, &exchangeErr) {
+		return isTransientStatus(exchangeErr.StatusCode)
 	}
 	if isContextError(err) {
 		return true
