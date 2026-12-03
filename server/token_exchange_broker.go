@@ -230,14 +230,12 @@ func (s *Server) dispatchDownstreamExchange(
 		if errors.Is(err, ErrProviderUnavailable) {
 			reason = auditReasonProviderUnavailable
 			s.Logger.Warn("Identity provider temporarily unavailable during brokered token exchange",
-				paramClientID, request.ClientID, paramAudience, request.Audience, logKeyError, err.Error())
+				paramClientID, request.ClientID, paramAudience, request.Audience, logKeyReason, reason)
 		} else {
 			s.Logger.Debug("brokered token exchange: downstream exchange failed",
-				paramClientID, request.ClientID, paramAudience, request.Audience, logKeyError, err)
+				paramClientID, request.ClientID, paramAudience, request.Audience, logKeyReason, reason)
 		}
-		s.auditExchangeFailure(ctx, request.ClientID, request.Audience, sessionID, identity.Subject, reason, map[string]any{
-			logKeyError: err.Error(),
-		})
+		s.auditExchangeFailure(ctx, request.ClientID, request.Audience, sessionID, identity.Subject, reason, nil)
 		if errors.Is(err, ErrInvalidTarget) {
 			return nil, err
 		}

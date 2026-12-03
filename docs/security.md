@@ -214,6 +214,12 @@ record `audit.details.actor_sub_hash`, and forwarded-token acceptance events
 record `audit.details.email_hash`. These identifiers use the same hash as
 `user_id_hash`, regardless of `WithPIIRedaction`. Audit consumers should use these
 fields instead of `details.sub`, `details.actor_sub`, or `details.email`.
+These are stable, truncated SHA-256 hashes for correlation, not anonymized
+identities. Exchange failures retain stable reason codes without copying
+downstream or signer error text into audit details. Forwarded-token debug
+records hash the subject, email and token instead of including raw values.
+Token-exchange HTTP handlers also exclude provider error text from trace
+exceptions; responses and trace status retain their classified failure reasons.
 
 ### Logged Events
 

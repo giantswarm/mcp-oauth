@@ -24,8 +24,8 @@ func TestBrokeredExchange_FailureAuditSubject(t *testing.T) {
 				exchangeError error
 			}{
 				{name: "key binding", reason: "token_exchange_subject_key_mismatch", confirmation: "subject-key"},
-				{name: "downstream failure", reason: "token_exchange_downstream_failed", exchangeError: fmt.Errorf("downstream rejected exchange")},
-				{name: "provider unavailable", reason: auditReasonProviderUnavailable, exchangeError: ErrProviderUnavailable},
+				{name: "downstream failure", reason: "token_exchange_downstream_failed", exchangeError: fmt.Errorf("downstream rejected subject %s with token subject-jwt", brokerTestUserSub)},
+				{name: "provider unavailable", reason: auditReasonProviderUnavailable, exchangeError: fmt.Errorf("%w: subject %s with token subject-jwt", ErrProviderUnavailable, brokerTestUserSub)},
 				{name: "invalid target", reason: "token_exchange_downstream_failed", exchangeError: ErrInvalidTarget},
 				{name: "nil result", reason: "token_exchange_downstream_empty_token"},
 				{name: "empty token", reason: "token_exchange_downstream_empty_token", result: &ExchangerResult{}},
@@ -41,6 +41,7 @@ func TestBrokeredExchange_FailureAuditSubject(t *testing.T) {
 						}})
 					var logs bytes.Buffer
 					service.Auditor = security.NewAuditor(slog.New(slog.NewJSONHandler(&logs, nil)), true, security.WithPIIRedaction(redactPII))
+					service.Logger = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 					result, err := service.BrokeredExchange(t.Context(), BrokeredExchangeRequest{
 						SubjectExchange: SubjectExchange{Subject: TypedToken{Token: "subject-jwt", Type: SubjectTokenTypeIDToken}},
@@ -56,6 +57,7 @@ func TestBrokeredExchange_FailureAuditSubject(t *testing.T) {
 					require.Equal(t, "downstream", event.Details["audience"])
 					require.NotContains(t, event.Details, "sub")
 					require.NotContains(t, logs.String(), brokerTestUserSub)
+					require.NotContains(t, logs.String(), "subject-jwt")
 				})
 			}
 		})
@@ -88,7 +90,7 @@ func TestExchange_AuditActorSubject(t *testing.T) {
 						require.NoError(t, err)
 					} else {
 						if outcome == "local failure" {
-							service.accessTokenIssuer = failingAccessTokenIssuer{err: fmt.Errorf("signer unavailable")}
+							service.accessTokenIssuer = failingAccessTokenIssuer{err: fmt.Errorf("signer rejected subject %s acting as %s", brokerTestUserSub, actorSubject)}
 							eventType = security.EventAuthFailure
 						}
 						_, err := service.SelfIssuedExchange(t.Context(), SelfIssuedExchangeRequest{
@@ -120,6 +122,7 @@ func TestForwardedToken_AuditEmail(t *testing.T) {
 					service, _ := newBrokerTestServer(t, nil, nil, nil)
 					var logs bytes.Buffer
 					service.Auditor = security.NewAuditor(slog.New(slog.NewJSONHandler(&logs, nil)), true, security.WithPIIRedaction(redactPII))
+					service.Logger = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 					userInfo := &providers.UserInfo{ID: brokerTestUserSub, Email: brokerTestUserSub}
 					if trustedIssuer {
 						service.logTrustedIssuerJWTAccepted(t.Context(), "token", "session", "https://idp.example.com", userInfo)
@@ -134,5 +137,35 @@ func TestForwardedToken_AuditEmail(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestExchange_ValidationErrorPrivacy(t *testing.T) {
+	for _, role := range []string{"subject", "actor"} {
+		for _, redactPII := range []bool{false, true} {
+			for _, unavailable := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/redactPII=%t/unavailable=%t", role, redactPII, unavailable), func(t *testing.T) {
+					cause := fmt.Errorf("rejected %s: sensitive-token", brokerTestUserSub)
+					reason := role + "_token_validation_failed"
+					if unavailable {
+						cause = fmt.Errorf("%w: %w", ErrProviderUnavailable, cause)
+						reason = auditReasonProviderUnavailable
+					}
+					service, _ := newBrokerTestServer(t, nil, nil, &stubSubjectValidator{err: cause})
+					var logs bytes.Buffer
+					logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+					service.Logger = logger
+					service.Auditor = security.NewAuditor(logger, true, security.WithPIIRedaction(redactPII))
+					identity, err := service.validateExchangeToken(t.Context(), TypedToken{Token: "sensitive-token", Type: SubjectTokenTypeIDToken}, role, nil, nil)
+					require.ErrorIs(t, err, cause)
+					require.Nil(t, identity)
+					event := onlyAuditLine(t, &logs, security.EventAuthFailure)
+					require.Equal(t, reason, event.Details["reason"])
+					require.NotContains(t, event.Details, "error")
+					require.NotContains(t, logs.String(), brokerTestUserSub)
+					require.NotContains(t, logs.String(), "sensitive-token")
+				})
+			}
+		}
 	}
 }

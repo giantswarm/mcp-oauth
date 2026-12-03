@@ -717,9 +717,9 @@ func (s *Server) validateTrustedIssuerJWT(ctx context.Context, accessToken strin
 func (s *Server) logTrustedIssuerJWTAccepted(ctx context.Context, accessToken, sessionID, issuer string, userInfo *providers.UserInfo) {
 	s.Logger.Debug("Trusted-issuer JWT accepted",
 		"issuer", issuer,
-		"user_id", userInfo.ID,
-		claimEmail, userInfo.Email,
-		"token_suffix", helpers.TokenSuffix(accessToken, 8))
+		"user_id_hash", helpers.HashForLogging(userInfo.ID),
+		"email_hash", helpers.HashForLogging(userInfo.Email),
+		"token_hash", helpers.HashForLogging(accessToken))
 	s.Auditor.LogEvent(ctx, security.Event{
 		Type:   security.EventForwardedIDTokenAccepted,
 		UserID: userInfo.ID,

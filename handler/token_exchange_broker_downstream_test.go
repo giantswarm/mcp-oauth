@@ -34,6 +34,8 @@ func TestHandleBrokeredTokenExchange_DownstreamEndpointFailure(t *testing.T) {
 		{name: "429", status: http.StatusTooManyRequests, body: `{"error":"downstream detail"}`, unavailable: true},
 		{name: "invalid grant", status: http.StatusBadRequest, body: `{"error":"invalid_grant","error_description":"downstream detail"}`},
 		{name: "invalid client", status: http.StatusUnauthorized, body: `{"error":"invalid_client","error_description":"downstream detail"}`},
+		{name: "identity in rejection", status: http.StatusBadRequest, body: `{"error":"invalid_grant","error_description":"downstream detail for user@example.com with subject-id-token"}`},
+		{name: "identity in outage", status: http.StatusServiceUnavailable, body: `{"error":"server_error","error_description":"downstream detail for user@example.com with subject-id-token"}`, unavailable: true},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -63,8 +65,10 @@ func TestHandleBrokeredTokenExchange_DownstreamEndpointFailure(t *testing.T) {
 				return nil, err
 			})
 			harness := setupBrokeredExchangeHandler(t, exchange, []string{"gaggle"}, "confidential")
+			spans := installSpanRecorder(t, harness.handler)
 			request := newTokenExchangeRequest(brokeredExchangeForm()).WithContext(t.Context())
 			request.SetBasicAuth(harness.clientID, harness.clientSecret)
+			harness.logs.Reset()
 			response := httptest.NewRecorder()
 			harness.handler.ServeToken(response, request)
 
@@ -79,6 +83,18 @@ func TestHandleBrokeredTokenExchange_DownstreamEndpointFailure(t *testing.T) {
 			require.True(t, auditAuthFailureWithReason(t, harness.logs, reason), "logs: %s", harness.logs.String())
 			require.NotContains(t, response.Body.String(), "downstream detail")
 			require.NotContains(t, response.Body.String(), downstream.URL)
+			require.NotContains(t, harness.logs.String(), "downstream detail")
+			require.NotContains(t, harness.logs.String(), "user@example.com")
+			require.NotContains(t, harness.logs.String(), "subject-id-token")
+			require.NotEmpty(t, spans.Ended())
+			for _, span := range spans.Ended() {
+				require.NotContains(t, span.Status().Description, "downstream detail")
+				for _, event := range span.Events() {
+					for _, attribute := range event.Attributes {
+						require.NotContains(t, attribute.Value.AsString(), "downstream detail")
+					}
+				}
+			}
 		})
 	}
 }

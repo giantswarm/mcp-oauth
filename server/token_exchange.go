@@ -241,7 +241,6 @@ func (s *Server) SelfIssuedExchange(ctx context.Context, req SelfIssuedExchangeR
 	})
 	if err != nil {
 		auditDetails[logKeyReason] = "access_token_issue_failed"
-		auditDetails[logKeyError] = err.Error()
 		auditDetails[logKeySeverity] = severityWarning
 		s.Auditor.LogEvent(ctx, security.Event{
 			Type:     security.EventAuthFailure,
@@ -553,14 +552,13 @@ func (s *Server) validateExchangeToken(ctx context.Context, token TypedToken, ro
 	}
 	if err != nil {
 		s.Logger.Debug("token exchange: "+role+" token validation failed",
-			typeKey, token.Type, logKeyError, err)
+			typeKey, token.Type, logKeyReason, validationFailedReason)
 		s.Auditor.LogEvent(ctx, security.Event{
 			Type: security.EventAuthFailure, ClientID: clientID,
 			Details: auditDetails(map[string]any{
 				logKeyReason:   validationFailedReason,
 				paramGrantType: GrantTypeTokenExchange,
 				typeKey:        token.Type,
-				logKeyError:    err.Error(),
 			}),
 		})
 		return nil, fmt.Errorf("%s token validation: %w", role, err)
