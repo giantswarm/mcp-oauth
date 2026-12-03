@@ -92,14 +92,22 @@ access, so the `0644` default still warns or fails strict mode.
 ### Request-state key migration
 
 Each server needs its own encryption key; replicas of that server share it.
-`NewRequestStateSealerFromEnv` uses `OAUTH_ENCRYPTION_KEY` (or its `_FILE`
-variant). The separate `OAUTH_REQUEST_STATE_KEY` and
-`OAUTH_REQUEST_STATE_PREVIOUS_KEY` variables and their `_FILE` variants are
-no longer read. Deployments using those settings must configure the encryption
-key instead. Existing sealed state cannot be opened after this switch, or
-after changing the encryption key; clients must restart the originating
-operation. There is no previous-key overlap in the environment loader.
-Callers needing overlap can construct a `requeststate.Sealer` with
+`NewRequestStateSealerFromEnv` derives its key from `OAUTH_ENCRYPTION_KEY`
+(or its `_FILE` variant) by default. `requestState` and `InputRequiredResult`
+are MCP terms; HKDF labels and the AES-GCM envelope are local implementation
+details, not an MCP or OAuth wire format.
+
+`OAUTH_REQUEST_STATE_KEY` and `OAUTH_REQUEST_STATE_PREVIOUS_KEY`, including
+their `_FILE` variants, are deprecated compatibility settings. An explicit
+`OAUTH_REQUEST_STATE_KEY` takes precedence over the encryption key, logs a
+deprecation warning, and retains previous-key overlap. Before removing it,
+let pending operations finish or expire: switching to the derived key makes
+previously sealed state unreadable and clients must restart those operations.
+Preserve the encryption key to keep existing stored tokens readable.
+
+Changing the encryption key invalidates derived request state in flight.
+The derived-key environment loader has no previous-key overlap. Callers
+needing overlap can construct a `requeststate.Sealer` with
 `security.NewKeyRing` and retain previous derived keys until their state expires.
 
 **Protected resources and accepted tokens**

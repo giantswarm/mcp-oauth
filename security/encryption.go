@@ -14,11 +14,8 @@ import (
 	"time"
 )
 
-// keySize is the size of an AES-256 key, the only key size this package
-// takes, derives or generates.
 const keySize = 32
 
-// validateKeySize refuses a key that is not keySize bytes.
 func validateKeySize(key []byte) error {
 	if len(key) != keySize {
 		return fmt.Errorf("key must be %d bytes for AES-256, got %d", keySize, len(key))
@@ -101,10 +98,9 @@ type KeyRing interface {
 }
 
 // Encryptor handles token encryption at rest using AES-256-GCM. Emits v1
-// envelopes; decrypts v0 (legacy) and v1. It also derives, from the same
-// key, the keys of what is not stored as a token: consent cookies
-// ([Encryptor.ConsentCookieKey]) and requestState
-// ([Encryptor.RequestStateKey]).
+// envelopes; decrypts v0 (legacy) and v1. It derives separate keys for
+// consent cookies ([Encryptor.ConsentCookieKey]) and MCP requestState
+// ([Encryptor.RequestStateKey]) from the same encryption key.
 type Encryptor struct {
 	ring                 KeyRing
 	enabled              bool
@@ -122,15 +118,13 @@ const (
 	infoClientSecretPrefix = "mcp-oauth client secret v1:" //nolint:gosec // G101: an HKDF info label, not a credential
 )
 
-// deriveKey returns the AES-256 key HKDF-SHA256 derives from secret with
-// salt and info.
 func deriveKey(secret, salt []byte, info string) ([]byte, error) {
 	return hkdf.Key(sha256.New, secret, salt, info, keySize)
 }
 
 // NewEncryptor creates a new encryptor.
 // If key is nil or empty, encryption is disabled.
-// The key must be exactly keySize (32) bytes for AES-256 and must pass
+// The key must be exactly 32 bytes for AES-256 and must pass
 // ValidateKeyEntropy — a low-entropy key is rejected rather than silently
 // encrypting all tokens under a trivially-known secret.
 func NewEncryptor(key []byte) (*Encryptor, error) {

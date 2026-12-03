@@ -2,6 +2,7 @@ package oauthconfig
 
 import (
 	"fmt"
+	"log/slog"
 
 	"github.com/giantswarm/mcp-oauth/requeststate"
 	"github.com/giantswarm/mcp-oauth/security"
@@ -13,8 +14,10 @@ import (
 // is the only secret it needs. Changing that key invalidates requestState in
 // flight.
 //
-// Returns (nil, nil) when no encryption key is configured: a server that
-// returns no requestState needs none.
+// Returns (nil, nil) when neither an encryption key nor an explicit
+// request-state key is configured. Deprecated REQUEST_STATE_KEY and
+// REQUEST_STATE_PREVIOUS_KEY settings (including _FILE) take precedence
+// when REQUEST_STATE_KEY is configured, preserving existing sealed values.
 func NewRequestStateSealerFromEnv() (*requeststate.Sealer, error) {
 	return NewRequestStateSealerFromEnvWithPrefix("OAUTH_")
 }
@@ -22,6 +25,10 @@ func NewRequestStateSealerFromEnv() (*requeststate.Sealer, error) {
 // NewRequestStateSealerFromEnvWithPrefix is [NewRequestStateSealerFromEnv]
 // with a caller-supplied prefix. See [FromEnvWithPrefix] for the convention.
 func NewRequestStateSealerFromEnvWithPrefix(prefix string) (*requeststate.Sealer, error) {
+	sealer, err := deprecatedRequestStateSealerFromEnv(prefix)
+	if err != nil || sealer != nil {
+		return sealer, err
+	}
 	encryptor, err := NewEncryptorFromEnvWithPrefix(prefix)
 	if err != nil {
 		return nil, err
@@ -35,4 +42,38 @@ func NewRequestStateSealerFromEnvWithPrefix(prefix string) (*requeststate.Sealer
 		return nil, fmt.Errorf("requestState key: %w", err)
 	}
 	return requeststate.New(ring)
+}
+
+func deprecatedRequestStateSealerFromEnv(prefix string) (*requeststate.Sealer, error) {
+	activeName, previousName := prefix+"REQUEST_STATE_KEY", prefix+"REQUEST_STATE_PREVIOUS_KEY"
+	active, err := requestStateKey(activeName)
+	if err != nil || active == nil {
+		return nil, err
+	}
+	slog.Default().Warn("DEPRECATED: "+activeName+" is set; migrate to "+prefix+"ENCRYPTION_KEY after pending operations finish", "replacement", prefix+"ENCRYPTION_KEY")
+	previous, err := requestStateKey(previousName)
+	if err != nil {
+		return nil, err
+	}
+	var previousKeys []security.Key
+	if previous != nil {
+		previousKeys = append(previousKeys, *previous)
+	}
+	ring, err := security.NewKeyRing(*active, previousKeys...)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", activeName, err)
+	}
+	return requeststate.New(ring)
+}
+
+func requestStateKey(name string) (*security.Key, error) {
+	raw, err := optionalSecret(name)
+	if err != nil || raw == "" {
+		return nil, err
+	}
+	secret, err := decodeSymmetricKey(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	return &security.Key{ID: security.KeyID(secret), Secret: secret}, nil
 }
