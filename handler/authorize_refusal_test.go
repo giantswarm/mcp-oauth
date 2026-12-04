@@ -21,17 +21,35 @@ import (
 const refusalRedirectURI = "https://example.com/callback"
 
 func TestServeAuthorization_RedirectURIMatchingPreservesSchemeSpelling(t *testing.T) {
-	flow := newConsentFlowWithProvider(t, mock.NewProvider(), func(config *server.Config) {
-		config.DisableDNSValidation = true
-	})
-	client, _, err := flow.h.server.RegisterClient(t.Context(), "exact redirect", "public", "none", []string{refusalRedirectURI}, nil, "203.0.113.1", 10)
-	require.NoError(t, err)
-	flow.client = client.ClientID
-	response := flow.get(flow.authorizeTarget("HTTPS://example.com/callback", "client-state", nil))
-	require.Equal(t, http.StatusBadRequest, response.Code)
-	require.Empty(t, response.Header().Get("Location"))
-	response = flow.get(flow.authorizeTarget(refusalRedirectURI, "client-state", nil))
-	requireConsentPage(t, response)
+	for _, registeredURI := range []string{refusalRedirectURI, "HTTPS://example.com/callback"} {
+		t.Run(registeredURI, func(t *testing.T) {
+			flow := newConsentFlowWithProvider(t, mock.NewProvider(), func(config *server.Config) {
+				config.DisableDNSValidation = true
+			})
+			client, _, err := flow.h.server.RegisterClient(t.Context(), "exact redirect", "public", "none", []string{registeredURI}, nil, "203.0.113.1", 10)
+			require.NoError(t, err)
+			flow.client = client.ClientID
+			unregisteredURI := refusalRedirectURI
+			if registeredURI == refusalRedirectURI {
+				unregisteredURI = "HTTPS://example.com/callback"
+			}
+			response := flow.get(flow.authorizeTarget(unregisteredURI, "client-state", nil))
+			require.Equal(t, http.StatusBadRequest, response.Code)
+			require.Empty(t, response.Header().Get("Location"))
+			response = flow.get(flow.authorizeTarget(registeredURI, "client-state", nil))
+			requireConsentPage(t, response)
+			providerRedirect := flow.post(consentID(t, response), "approve", nil)
+			requireProviderRedirect(t, providerRedirect)
+			response = flow.callback(providerRedirect)
+			require.Equal(t, http.StatusFound, response.Code)
+			location, err := url.Parse(response.Header().Get("Location"))
+			require.NoError(t, err)
+			require.NotEmpty(t, location.Query().Get("code"))
+			code, err := flow.store.GetAuthorizationCode(t.Context(), location.Query().Get("code"))
+			require.NoError(t, err)
+			require.Equal(t, registeredURI, code.RedirectURI)
+		})
+	}
 }
 
 func requireAuthorizationErrorRedirect(t *testing.T, w *httptest.ResponseRecorder, wantCode, wantDescription, wantState string) {

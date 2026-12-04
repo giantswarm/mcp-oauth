@@ -386,9 +386,7 @@ func (h *Handler) ServeAuthorization(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Preserve scheme spelling for exact matching against registered URIs.
-	if parsedRedirectURI.Scheme != "" {
-		parsedRedirectURI.Scheme = redirectURI[:len(parsedRedirectURI.Scheme)]
-	}
+	parsedRedirectURI.Scheme = redirectURI[:len(parsedRedirectURI.Scheme)]
 	authorizationRequest, preparationError := h.server.PrepareAuthorization(r.Context(), clientID, parsedRedirectURI, scope, resource, codeChallenge, codeChallengeMethod, state, authOpts)
 	canonicalRedirectURI, ok := h.authorizationRedirectURI(w, r, span, startTime, clientID, authorizationRequest, preparationError)
 	if !ok {

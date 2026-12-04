@@ -311,6 +311,7 @@ func (s *Server) checkClientRedirectURI(ctx context.Context, clientID, redirectU
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: canonical redirect URI is not a valid URL: %w", ErrorCodeInvalidRedirectURI, err)
 	}
+	parsed.Scheme = canonical[:len(parsed.Scheme)]
 	if err := s.ValidateRedirectURIAtAuthorizationTime(ctx, canonical); err != nil {
 		s.logAuthFailure(ctx, "", clientID, "redirect_uri_security_violation")
 		return nil, nil, newAuthorizationRequestError(ErrorCodeInvalidRequest, "redirect_uri failed security validation", fmt.Errorf("%w: %w", ErrRedirectURIRejected, err))
