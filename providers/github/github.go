@@ -467,17 +467,6 @@ func (p *Provider) RefreshToken(_ context.Context, _ string) (*oauth2.Token, err
 	return nil, ErrRefreshNotSupported
 }
 
-// RevokeToken revokes a token at GitHub.
-// GitHub doesn't have a public revocation endpoint for OAuth tokens.
-// This method returns nil (graceful degradation) since server-side revocation
-// isn't supported. Users must revoke tokens through GitHub settings.
-func (p *Provider) RevokeToken(_ context.Context, _ string) error {
-	// GitHub OAuth doesn't support server-side token revocation
-	// Users must revoke access through: Settings -> Applications -> Authorized OAuth Apps
-	// Return nil for graceful degradation (same pattern as Dex when endpoint missing)
-	return nil
-}
-
 // HealthCheck verifies that the GitHub API is reachable.
 // It performs a lightweight check by calling the rate limit endpoint.
 //
