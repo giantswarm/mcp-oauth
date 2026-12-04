@@ -9,8 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/giantswarm/mcp-oauth/internal/helpers"
 	"github.com/giantswarm/mcp-oauth/providers/oidc"
 	"github.com/giantswarm/mcp-oauth/security"
+	"github.com/giantswarm/mcp-oauth/storage"
 )
 
 // GrantTypeTokenExchange is the grant_type value for RFC 8693 token exchange.
@@ -194,13 +196,9 @@ func (s *Server) SelfIssuedExchange(ctx context.Context, request SelfIssuedExcha
 		return nil, err
 	}
 
-	grantedScope, err := s.grantExchangeScope(ctx, request.Scope, identity)
+	grantedScope, err := s.grantExchangeScope(ctx, request.Scope, identity, client)
 	if err != nil {
 		return nil, err
-	}
-	if s.validateScopes(grantedScope) != nil || s.validateClientScopes(grantedScope, client.Scopes) != nil {
-		s.auditLocalExchangeFailure(ctx, identity.Subject, exchangeFailureReason("token_exchange_scope_not_granted"))
-		return nil, ErrInvalidScope
 	}
 
 	token, err := s.issueLocalAccessToken(ctx, localIssuance{
@@ -586,10 +584,28 @@ func grantedExchangeScope(requestedScope string, envelope []string) (string, err
 	return strings.Join(granted, " "), nil
 }
 
-// grantExchangeScope applies grantedExchangeScope to identity and audits a
-// refusal.
-func (s *Server) grantExchangeScope(ctx context.Context, requestedScope string, identity *SubjectIdentity) (string, error) {
-	granted, err := grantedExchangeScope(requestedScope, exchangeScopeEnvelope(identity))
+// grantExchangeScope applies subject limits and configured-client policy,
+// and audits a refusal.
+func (s *Server) grantExchangeScope(ctx context.Context, requestedScope string, identity *SubjectIdentity, client *storage.Client) (string, error) {
+	_, configured := s.preRegisteredClients[client.ClientID]
+	configured = configured && client.IsConfidential()
+	granted := requestedScope
+	var err error
+	if requestedScope != "" && helpers.ValidateScopes(strings.Split(requestedScope, " ")) != nil {
+		err = ErrInvalidScope
+	}
+	if configured && requestedScope == "" {
+		granted = strings.Join(client.Scopes, " ")
+		if len(s.Config.SupportedScopes) > 0 {
+			granted, err = grantedExchangeScope(granted, s.Config.SupportedScopes)
+		}
+	}
+	if err == nil {
+		granted, err = grantedExchangeScope(granted, exchangeScopeEnvelope(identity))
+	}
+	if err == nil && configured && (s.validateScopes(granted) != nil || s.validateClientScopes(granted, client.Scopes) != nil) {
+		err = ErrInvalidScope
+	}
 	if err != nil {
 		s.auditLocalExchangeFailure(ctx, identity.Subject, exchangeFailureReason("token_exchange_scope_not_granted"))
 		return "", err

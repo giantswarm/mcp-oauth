@@ -43,7 +43,7 @@ An optional JWK `alg` must match the pin; `use` must be absent or `sig`, and
 A client can instead be registered out of band, from configuration
 (`server.Config.PreRegisteredClients`, or `OAUTH_PRE_REGISTERED_CLIENTS` with
 `oauthconfig`). Each entry supplies a fixed `client_id` (RFC 6749 §2.2),
-RFC 7591 §2 client metadata, and the `token_endpoint_auth_signing_alg`
+the supported subset of RFC 7591 §2 client metadata, and the `token_endpoint_auth_signing_alg`
 metadata defined by OpenID Connect Dynamic Client Registration §2:
 
 ```json
@@ -58,7 +58,8 @@ metadata defined by OpenID Connect Dynamic Client Registration §2:
 ```
 
 - `client_id` is required and is not a URL; Client ID Metadata Documents are
-  pinned in `PreRegisteredClientIDMetadataDocuments` instead.
+  pinned in `PreRegisteredClientIDMetadataDocuments` instead. This is a local distinction
+  between configuration paths, not an OAuth restriction on client identifiers.
 - `token_endpoint_auth_method` must be `private_key_jwt`, and `jwks` and
   `token_endpoint_auth_signing_alg` follow the rules above.
 - `grant_types` is required: `authorization_code` (with `redirect_uris`),
@@ -70,7 +71,13 @@ metadata defined by OpenID Connect Dynamic Client Registration §2:
   from their `grant_types`, including interactive authorization and refresh.
 - `response_types`, when present, may contain only `code` and requires the
   `authorization_code` grant. Other grants have no authorization-endpoint
-  response type. `scope`, when present, limits the client's allowed scopes.
+  response type. `scope`, when present, limits scopes for interactive authorization,
+  ID-JAG redemption and local token exchange. Brokered exchanges use their own
+  audience and downstream scope policies (see [token exchange](token-exchange.md)).
+
+Redirect URIs must name a host and must not contain userinfo or a fragment,
+including an empty `#` fragment delimiter. HTTPS is required except for loopback
+HTTP callbacks. These constraints are checked at startup, without DNS requests.
 
 The server keeps these clients in memory, ahead of the client store, and never
 writes them to it. Configuration changes take effect at the next start of each

@@ -414,36 +414,6 @@ func validateClientMetadata(metadata *ClientMetadata) error {
 	return nil
 }
 
-// validateClientMetadataRedirectURIs validates redirect URIs in client metadata
-// Ensures URIs use valid schemes and HTTP is only used for localhost
-func validateClientMetadataRedirectURIs(redirectURIs []string) error {
-	if len(redirectURIs) == 0 {
-		return fmt.Errorf("metadata must contain at least one redirect_uri")
-	}
-
-	for _, uri := range redirectURIs {
-		u, parseErr := url.Parse(uri)
-		if parseErr != nil {
-			return fmt.Errorf("invalid redirect_uri %q: %w", uri, parseErr)
-		}
-
-		// Only allow http and https schemes
-		if u.Scheme != SchemeHTTPS && u.Scheme != SchemeHTTP {
-			return fmt.Errorf("redirect_uri must use http or https scheme, got %s: %s", u.Scheme, uri)
-		}
-
-		// OAuth 2.1: HTTP redirect URIs only allowed for localhost
-		if u.Scheme == SchemeHTTP {
-			hostname := u.Hostname()
-			if hostname != localhostHostname && hostname != localhostIPv4Loopback && hostname != localhostIPv6Loopback {
-				return fmt.Errorf("http redirect_uri only allowed for localhost, got %s: %s", hostname, uri)
-			}
-		}
-	}
-
-	return nil
-}
-
 // setClientMetadataDefaults sets default values for optional metadata fields
 func setClientMetadataDefaults(metadata *ClientMetadata) {
 	if len(metadata.GrantTypes) == 0 {

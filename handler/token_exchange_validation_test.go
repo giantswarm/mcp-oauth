@@ -34,7 +34,7 @@ func newExchangeContractFixture(t *testing.T, brokered bool) exchangeContractFix
 		}
 	}
 	handler, logs := setupTokenExchangeHandler(t, withSubjectValidator(selfIssuedSubjectValidator()))
-	client := newLocalExchangeClient(t, handler, "client_secret_basic")
+	client := newMatrixClient(t, handler, "client_secret_basic")
 	return exchangeContractFixture{
 		handler: handler, logs: logs, clientID: client.client.ClientID, clientSecret: client.secret,
 	}
