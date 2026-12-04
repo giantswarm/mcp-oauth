@@ -58,7 +58,7 @@ metadata defined by OpenID Connect Dynamic Client Registration §2:
 ```
 
 - `client_id` is required and is not a URL; Client ID Metadata Documents are
-  pinned in `PreRegisteredClientMetadata` instead.
+  pinned in `PreRegisteredClientIDMetadataDocuments` instead.
 - `token_endpoint_auth_method` must be `private_key_jwt`, and `jwks` and
   `token_endpoint_auth_signing_alg` follow the rules above.
 - `grant_types` is required: `authorization_code` (with `redirect_uris`),
@@ -131,10 +131,10 @@ Audit events contain a specific failure reason without assertion contents.
 Server construction uses the token store's replay capability, then the client
 store's. Valkey supplies it automatically, including through `oauthconfig.Setup`.
 With in-memory storage, the default protects one process only. Custom stores
-without that capability must supply a shared `ClientAssertionReplayStore`
-through `WithClientAssertionReplayStore` when running multiple replicas; an
+without that capability must supply a shared `AssertionReplayStore`
+through `WithAssertionReplayStore` when running multiple replicas; an
 explicit option takes precedence over storage selection.
-`storage/valkey.NewClientAssertionReplayStore` uses atomic SET NX EX with an
+`storage/valkey.NewAssertionReplayStore` uses atomic SET NX EX with an
 application-supplied prefix. Entries are scoped to client and JTI, retained until
 expiry plus skew, with TTL rounded up. Storage failures fail closed and remain
 retryable rather than being reported as invalid credentials.

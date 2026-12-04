@@ -66,10 +66,13 @@
 //
 //   - OAUTH_ALLOW_PRIVATE_IP_CLIENT_METADATA_HOSTS — deprecated: comma-separated hostnames whose CIMD
 //     metadata URLs may resolve to private addresses (server.Config.AllowPrivateIPClientMetadataHosts);
-//     the server logs a warning, pre-register the clients in OAUTH_PRE_REGISTERED_CLIENT_METADATA instead
+//     the server logs a warning, pre-register the clients in OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS instead
 //
-//   - OAUTH_PRE_REGISTERED_CLIENT_METADATA    — JSON array of Client ID Metadata Documents, used
-//     without any fetch (server.Config.PreRegisteredClientMetadata)
+//   - OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS    — JSON array of Client ID Metadata Documents, used
+//     without any fetch (server.Config.PreRegisteredClientIDMetadataDocuments)
+//
+//   - OAUTH_PRE_REGISTERED_CLIENT_METADATA — deprecated alias for the preceding variable;
+//     nonempty old and new values cannot be combined
 //
 //   - OAUTH_PRE_REGISTERED_CLIENTS            — JSON array of the RFC 7591 metadata of confidential
 //     private_key_jwt clients registered out of band (server.Config.PreRegisteredClients); unknown

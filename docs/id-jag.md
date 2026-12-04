@@ -71,7 +71,7 @@ The request fails with `invalid_grant` unless the ID-JAG:
   makes the claim optional and lets the server require it; this server does;
 - carries no `cnf`: sender-constrained ID-JAGs (§9.11) are not supported;
 - has not been presented before. Each `jti` is accepted once (§4.4.4), through
-  the store set with `WithClientAssertionReplayStore`, which replicas must
+  the store set with `WithAssertionReplayStore`, which replicas must
   share. Server construction uses the token store's replay capability, then
   the client store's; Valkey supplies it automatically, including through
   `oauthconfig.Setup`. An explicit option takes precedence. Custom stores

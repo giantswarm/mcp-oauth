@@ -224,11 +224,11 @@ func logCoreSecurityWarnings(config *Config, logger *slog.Logger) {
 	if config.AllowPrivateIPClientMetadata {
 		logger.Warn("SECURITY WARNING: AllowPrivateIPClientMetadata is enabled",
 			"risk", "CIMD fetches to private-IP / loopback ranges allowed — SSRF into cluster possible",
-			"recommendation", "Pre-register the clients in PreRegisteredClientMetadata instead",
+			"recommendation", "Pre-register the clients in PreRegisteredClientIDMetadataDocuments instead",
 			"cwe", "CWE-918")
 	}
 	if len(config.AllowPrivateIPClientMetadataHosts) > 0 {
-		logger.Warn("DEPRECATED: AllowPrivateIPClientMetadataHosts fetches client metadata from private addresses, which draft-ietf-oauth-client-id-metadata-document-03 section 10.7 forbids; pre-register the clients in PreRegisteredClientMetadata instead",
+		logger.Warn("DEPRECATED: AllowPrivateIPClientMetadataHosts fetches client metadata from private addresses, which draft-ietf-oauth-client-id-metadata-document-03 section 10.7 forbids; pre-register the clients in PreRegisteredClientIDMetadataDocuments instead",
 			"hosts", config.AllowPrivateIPClientMetadataHosts,
 			"cwe", "CWE-918")
 	}

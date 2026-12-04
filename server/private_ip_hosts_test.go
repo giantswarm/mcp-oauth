@@ -38,7 +38,7 @@ func TestBlanketPrivateIPSwitchDeprecations(t *testing.T) {
 				AllowPrivateIPClientMetadataHosts: []string{"gateway.internal"},
 			},
 			wantLogs: []string{
-				"DEPRECATED: AllowPrivateIPClientMetadataHosts fetches client metadata from private addresses, which draft-ietf-oauth-client-id-metadata-document-03 section 10.7 forbids; pre-register the clients in PreRegisteredClientMetadata instead",
+				"DEPRECATED: AllowPrivateIPClientMetadataHosts fetches client metadata from private addresses, which draft-ietf-oauth-client-id-metadata-document-03 section 10.7 forbids; pre-register the clients in PreRegisteredClientIDMetadataDocuments instead",
 				"gateway.internal",
 			},
 		},
@@ -50,7 +50,7 @@ func TestBlanketPrivateIPSwitchDeprecations(t *testing.T) {
 				AllowPrivateIPJWKS:           true,
 			},
 			wantLogs: []string{
-				"DEPRECATED: AllowPrivateIPClientMetadata lifts the private-IP check for every host; pre-register the clients in PreRegisteredClientMetadata instead",
+				"DEPRECATED: AllowPrivateIPClientMetadata lifts the private-IP check for every host; pre-register the clients in PreRegisteredClientIDMetadataDocuments instead",
 				"DEPRECATED: AllowPrivateIPRedirectURIs lifts the private-IP check for every host; list the hosts in AllowPrivateIPRedirectURIHosts instead",
 				"DEPRECATED: AllowPrivateIPJWKS lifts the private-IP check for every host; list the hosts in AllowPrivateIPJWKSHosts instead",
 			},

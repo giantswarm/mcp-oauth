@@ -19,7 +19,8 @@ import (
 	"github.com/giantswarm/mcp-oauth/storage"
 )
 
-// TokenEndpointAuthMethodPrivateKeyJWT identifies RFC 7523 asymmetric client authentication.
+// TokenEndpointAuthMethodPrivateKeyJWT identifies private_key_jwt client
+// authentication (OIDC Core §9).
 const (
 	TokenEndpointAuthMethodPrivateKeyJWT = "private_key_jwt" //nolint:gosec // OAuth authentication method identifier.
 	// ClientAssertionTypeJWTBearer is the RFC 7523 client assertion type.
@@ -27,40 +28,6 @@ const (
 	signingKeyUse                = "sig"
 	clientAssertionSkew          = 30 * time.Second
 )
-
-// ClientAssertionReplayStore atomically records assertion identities until their TTL expires.
-// Seen returns true for an identity already recorded. Errors must fail authentication.
-type ClientAssertionReplayStore interface {
-	Seen(context.Context, string, time.Duration) (bool, error)
-}
-
-// NewMemoryClientAssertionReplayStore returns a process-local store.
-// Replicas must share a store to prevent cross-replica replay.
-func NewMemoryClientAssertionReplayStore() ClientAssertionReplayStore {
-	return NewMemoryDPoPReplayCache()
-}
-
-// WithClientAssertionReplayStore sets the shared assertion replay store.
-func WithClientAssertionReplayStore(store ClientAssertionReplayStore) Option {
-	return func(s *Server) { s.clientAssertionReplayStore = store }
-}
-
-func (s *Server) attachClientAssertionReplayStore(stores ...any) {
-	if s.clientAssertionReplayStore != nil {
-		return
-	}
-	for _, store := range stores {
-		provider, ok := store.(interface {
-			ClientAssertionReplayStore() ClientAssertionReplayStore
-		})
-		if ok {
-			s.clientAssertionReplayStore = provider.ClientAssertionReplayStore()
-			if s.clientAssertionReplayStore != nil {
-				return
-			}
-		}
-	}
-}
 
 // ValidateClientKeyMetadata validates inline public signing keys without discarding private fields.
 func ValidateClientKeyMetadata(method string, raw json.RawMessage, algorithm string, jwksURI string) error {
@@ -154,7 +121,7 @@ func (s *Server) ValidateClientAssertion(ctx context.Context, client *storage.Cl
 	expiry := claims.Expiry.Time()
 	identity, _ := json.Marshal([]string{client.ClientID, claims.ID})
 	digest := sha256.Sum256(identity)
-	seen, err := s.clientAssertionReplayStore.Seen(ctx, hex.EncodeToString(digest[:]), expiry.Add(clientAssertionSkew).Sub(now))
+	seen, err := s.assertionReplayStore.Seen(ctx, hex.EncodeToString(digest[:]), expiry.Add(clientAssertionSkew).Sub(now))
 	if err != nil {
 		return s.storageUnavailable(ctx, "record client assertion", client.ClientID, "", err)
 	}

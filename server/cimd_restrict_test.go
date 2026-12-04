@@ -43,7 +43,7 @@ func TestRestrictClientMetadataValidation(t *testing.T) {
 		want   string
 	}{
 		{"CIMD disabled", func(c *Config) { c.EnableClientIDMetadataDocuments = false }, "RestrictClientMetadata requires EnableClientIDMetadataDocuments"},
-		{"nothing allowed", func(c *Config) { c.ClientMetadataHosts = nil }, "RestrictClientMetadata needs PreRegisteredClientMetadata or ClientMetadataHosts"},
+		{"nothing allowed", func(c *Config) { c.ClientMetadataHosts = nil }, "RestrictClientMetadata needs PreRegisteredClientIDMetadataDocuments or ClientMetadataHosts"},
 		{"hosts without restrict", func(c *Config) { c.RestrictClientMetadata = false }, "ClientMetadataHosts requires RestrictClientMetadata"},
 		{"wildcard", func(c *Config) { c.ClientMetadataHosts = []string{"*.example.com"} }, "ClientMetadataHosts[0]"},
 		{"IPv4 literal", func(c *Config) { c.ClientMetadataHosts = []string{"10.0.0.1"} }, "ClientMetadataHosts[0]"},
@@ -63,7 +63,7 @@ func TestRestrictClientMetadataValidation(t *testing.T) {
 	t.Run("pins only", func(t *testing.T) {
 		cfg := base()
 		cfg.ClientMetadataHosts = nil
-		cfg.PreRegisteredClientMetadata = []ClientMetadata{preRegisteredMetadataFixture()}
+		cfg.PreRegisteredClientIDMetadataDocuments = []ClientMetadata{preRegisteredMetadataFixture()}
 		require.NoError(t, cfg.Validate())
 	})
 }
@@ -71,11 +71,11 @@ func TestRestrictClientMetadataValidation(t *testing.T) {
 func TestRestrictClientMetadataAllows(t *testing.T) {
 	pinned := preRegisteredMetadataFixture()
 	srv := newRestrictTestServer(t, &Config{
-		Issuer:                          testAuthIssuer,
-		EnableClientIDMetadataDocuments: true,
-		RestrictClientMetadata:          true,
-		ClientMetadataHosts:             []string{"Muster.Example.com."},
-		PreRegisteredClientMetadata:     []ClientMetadata{pinned},
+		Issuer:                                 testAuthIssuer,
+		EnableClientIDMetadataDocuments:        true,
+		RestrictClientMetadata:                 true,
+		ClientMetadataHosts:                    []string{"Muster.Example.com."},
+		PreRegisteredClientIDMetadataDocuments: []ClientMetadata{pinned},
 	})
 
 	for _, clientID := range []string{
@@ -107,12 +107,12 @@ func TestRestrictClientMetadataRefusesWithoutNetwork(t *testing.T) {
 
 	pinned := preRegisteredMetadataFixture()
 	srv := newRestrictTestServer(t, &Config{
-		Issuer:                          testAuthIssuer,
-		EnableClientIDMetadataDocuments: true,
-		AllowPrivateIPClientMetadata:    true,
-		ClientMetadataRootCAs:           endpoint.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs,
-		RestrictClientMetadata:          true,
-		PreRegisteredClientMetadata:     []ClientMetadata{pinned},
+		Issuer:                                 testAuthIssuer,
+		EnableClientIDMetadataDocuments:        true,
+		AllowPrivateIPClientMetadata:           true,
+		ClientMetadataRootCAs:                  endpoint.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs,
+		RestrictClientMetadata:                 true,
+		PreRegisteredClientIDMetadataDocuments: []ClientMetadata{pinned},
 	})
 
 	audit := captureAudit(srv)

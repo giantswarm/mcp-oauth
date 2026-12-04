@@ -337,7 +337,7 @@ func TestLogSecurityWarnings(t *testing.T) {
 			},
 			expectedWarnings: []string{
 				"DEPRECATED: AllowPrivateIPClientMetadataHosts fetches client metadata from private addresses",
-				"pre-register the clients in PreRegisteredClientMetadata instead",
+				"pre-register the clients in PreRegisteredClientIDMetadataDocuments instead",
 				"client.internal.example",
 			},
 			notExpectedWarnings: []string{

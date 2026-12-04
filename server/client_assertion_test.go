@@ -93,7 +93,7 @@ func TestClientAssertion(t *testing.T) {
 			}
 			for _, test := range tests {
 				t.Run(test.name, func(t *testing.T) {
-					srv := &Server{Config: &Config{Issuer: "https://auth.example.com"}, clientAssertionReplayStore: NewMemoryClientAssertionReplayStore()}
+					srv := &Server{Config: &Config{Issuer: "https://auth.example.com"}, assertionReplayStore: NewMemoryAssertionReplayStore()}
 					claims := validAssertionClaims()
 					test.mutate(&claims)
 					err := srv.ValidateClientAssertion(t.Context(), client, signedAssertion(t, key, claims))
@@ -104,7 +104,7 @@ func TestClientAssertion(t *testing.T) {
 					}
 				})
 			}
-			srv := &Server{Config: &Config{Issuer: "https://auth.example.com"}, clientAssertionReplayStore: NewMemoryClientAssertionReplayStore()}
+			srv := &Server{Config: &Config{Issuer: "https://auth.example.com"}, assertionReplayStore: NewMemoryAssertionReplayStore()}
 			wrong := assertionKey(t, algorithm)
 			require.EqualError(t, srv.ValidateClientAssertion(t.Context(), client, signedAssertion(t, wrong, validAssertionClaims())), "assertion_signature")
 		})
@@ -114,10 +114,10 @@ func TestClientAssertion(t *testing.T) {
 func TestClientAssertionSharedReplay(t *testing.T) {
 	key := assertionKey(t, jose.ES256)
 	client := assertionClient(t, key)
-	store := NewMemoryClientAssertionReplayStore()
+	store := NewMemoryAssertionReplayStore()
 	servers := []*Server{
-		{Config: &Config{Issuer: "https://auth.example.com"}, clientAssertionReplayStore: store},
-		{Config: &Config{Issuer: "https://auth.example.com"}, clientAssertionReplayStore: store},
+		{Config: &Config{Issuer: "https://auth.example.com"}, assertionReplayStore: store},
+		{Config: &Config{Issuer: "https://auth.example.com"}, assertionReplayStore: store},
 	}
 	assertion := signedAssertion(t, key, validAssertionClaims())
 	var accepted atomic.Int32
@@ -166,7 +166,7 @@ func TestClientAssertionRotation(t *testing.T) {
 	raw, err := json.Marshal(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{old.Public(), next.Public()}})
 	require.NoError(t, err)
 	client.JWKS = raw
-	srv := &Server{Config: &Config{Issuer: "https://auth.example.com"}, clientAssertionReplayStore: NewMemoryClientAssertionReplayStore()}
+	srv := &Server{Config: &Config{Issuer: "https://auth.example.com"}, assertionReplayStore: NewMemoryAssertionReplayStore()}
 	for _, key := range []jose.JSONWebKey{old, next} {
 		claims := validAssertionClaims()
 		claims.ID = key.KeyID
@@ -187,7 +187,7 @@ func TestClientAssertionPinnedAlgorithm(t *testing.T) {
 	key := assertionKey(t, jose.RS256)
 	client := assertionClient(t, key)
 	key.Algorithm = "PS256"
-	srv := &Server{Config: &Config{Issuer: "https://auth.example.com"}, clientAssertionReplayStore: NewMemoryClientAssertionReplayStore()}
+	srv := &Server{Config: &Config{Issuer: "https://auth.example.com"}, assertionReplayStore: NewMemoryAssertionReplayStore()}
 	require.EqualError(t, srv.ValidateClientAssertion(t.Context(), client, signedAssertion(t, key, validAssertionClaims())), "assertion_signature")
 	require.EqualError(t, srv.ValidateClientAssertion(t.Context(), client, strings.Join([]string{base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none"}`)), base64.RawURLEncoding.EncodeToString([]byte(`{"iss":"key-client"}`)), ""}, ".")), "assertion_signature")
 }
@@ -198,9 +198,9 @@ func (unavailableAssertionStore) Seen(context.Context, string, time.Duration) (b
 	return false, errors.New("unavailable")
 }
 
-func TestClientAssertionReplayStoreFailure(t *testing.T) {
+func TestAssertionReplayStoreFailure(t *testing.T) {
 	key := assertionKey(t, jose.ES256)
-	srv := &Server{Config: &Config{Issuer: "https://auth.example.com"}, Logger: slog.Default(), Auditor: testAuditor(), clientAssertionReplayStore: unavailableAssertionStore{}}
+	srv := &Server{Config: &Config{Issuer: "https://auth.example.com"}, Logger: slog.Default(), Auditor: testAuditor(), assertionReplayStore: unavailableAssertionStore{}}
 	require.ErrorIs(t, srv.ValidateClientAssertion(t.Context(), assertionClient(t, key), signedAssertion(t, key, validAssertionClaims())), ErrStorageUnavailable)
 }
 

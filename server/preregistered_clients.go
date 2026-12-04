@@ -46,7 +46,7 @@ func validatePreRegisteredClients(configuration *Config) error {
 func validatePreRegisteredClient(metadata *ClientMetadata) error {
 	clientURL, _ := url.Parse(metadata.ClientID)
 	if metadata.ClientID == "" || clientURL != nil && clientURL.IsAbs() && clientURL.Host != "" {
-		return fmt.Errorf("client_id must be set and not a URL; pre-register CIMD clients in PreRegisteredClientMetadata")
+		return fmt.Errorf("client_id must be set and not a URL; pre-register CIMD clients in PreRegisteredClientIDMetadataDocuments")
 	}
 	if metadata.TokenEndpointAuthMethod != TokenEndpointAuthMethodPrivateKeyJWT {
 		return fmt.Errorf("token_endpoint_auth_method must be %s", TokenEndpointAuthMethodPrivateKeyJWT)

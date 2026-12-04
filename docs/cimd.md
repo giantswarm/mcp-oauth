@@ -89,7 +89,7 @@ server, err := oauth.NewServer(
 | `EnableClientIDMetadataDocuments` | `bool` | `false` | Enable URL-based client_id support |
 | `ClientMetadataFetchTimeout` | `time.Duration` | `10s` | Timeout for fetching metadata from URLs |
 | `ClientMetadataCacheTTL` | `time.Duration` | `5m` | How long to cache fetched metadata |
-| `PreRegisteredClientMetadata` | `[]ClientMetadata` | empty | Pre-registered documents, used without any fetch (see [Pre-registered metadata](#pre-registered-metadata)) |
+| `PreRegisteredClientIDMetadataDocuments` | `[]ClientMetadata` | empty | Pre-registered documents, used without any fetch (see [Pre-registered metadata](#pre-registered-metadata)) |
 | `RestrictClientMetadata` | `bool` | `false` | Accept only pinned client IDs and client IDs on `ClientMetadataHosts`; refuse every other URL client_id with `invalid_client` before any DNS lookup |
 | `ClientMetadataHosts` | `[]string` | empty | Exact hostnames whose documents `RestrictClientMetadata` lets the server fetch; no private-address allowance |
 
@@ -251,7 +251,7 @@ The server implements multiple layers of SSRF (Server-Side Request Forgery) prot
 
 #### Private hosts: deprecated, pre-register instead
 
-[draft-ietf-oauth-client-id-metadata-document-03 §10.7](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03#section-10.7) says a server MUST NOT fetch a metadata URL that resolves to a special-use address, with no production exception. `AllowPrivateIPClientMetadataHosts` deviates from that, for platform clients that live on a private network. It is deprecated and logs a warning: pin those clients in `PreRegisteredClientMetadata` instead (§9.2, see [Pre-registered metadata](#pre-registered-metadata)), so no fetch happens. The list will be removed in the next major release. Until then, the rule's reason (the client chooses the URL) is narrowed: the operator names each host and every other host keeps the guard. A listed host still gets:
+[draft-ietf-oauth-client-id-metadata-document-03 §10.7](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03#section-10.7) says a server MUST NOT fetch a metadata URL that resolves to a special-use address, with no production exception. `AllowPrivateIPClientMetadataHosts` deviates from that, for platform clients that live on a private network. It is deprecated and logs a warning: pin those clients in `PreRegisteredClientIDMetadataDocuments` instead (§9.2, see [Pre-registered metadata](#pre-registered-metadata)), so no fetch happens. The list will be removed in the next major release. Until then, the rule's reason (the client chooses the URL) is narrowed: the operator names each host and every other host keeps the guard. A listed host still gets:
 
 - HTTPS with certificate verification (`ClientMetadataRootCAs` or the system pool), no redirects, the 1 MB and JSON content-type limits, and the `client_id` equality check;
 - the private class only (RFC 1918, RFC 4193), never loopback or link-local;
@@ -261,13 +261,13 @@ The deprecated `AllowPrivateIPClientMetadata` has none of these limits on who ch
 
 #### Restricting which client IDs are accepted
 
-`RestrictClientMetadata` turns the open CIMD model into an allow-list (§9.2: "no obligation to support dynamic client onboarding"; §10.8: allow-lists of trusted domains). Only a client ID pinned in `PreRegisteredClientMetadata`, or one whose host is in `ClientMetadataHosts`, is accepted. Every other URL client_id gets `invalid_client` (§6.1, a terminal failure on policy grounds) before any DNS lookup or request, and is counted as `blocked` on `oauth_cimd_fetch_total` with a `client_metadata_fetch_blocked` audit event. A server that only one gateway calls can pin that gateway's document and accept nothing else.
+`RestrictClientMetadata` turns the open CIMD model into an allow-list (§9.2: "no obligation to support dynamic client onboarding"; §10.8: allow-lists of trusted domains). Only a client ID pinned in `PreRegisteredClientIDMetadataDocuments`, or one whose host is in `ClientMetadataHosts`, is accepted. Every other URL client_id gets `invalid_client` (§6.1, a terminal failure on policy grounds) before any DNS lookup or request, and is counted as `blocked` on `oauth_cimd_fetch_total` with a `client_metadata_fetch_blocked` audit event. A server that only one gateway calls can pin that gateway's document and accept nothing else.
 
 #### Behind an egress proxy
 
-The fetch honours `HTTPS_PROXY` and `NO_PROXY`, and asks the proxy for a `CONNECT` to the IP address it checked, never to the hostname. This keeps §10.7 enforced in the server: the proxy cannot resolve the name again to a different address. A proxy that allows destinations by domain name (squid `dstdomain`) cannot match an IP address and refuses the tunnel with `403`; the error then names `PreRegisteredClientMetadata`. On such a network:
+The fetch honours `HTTPS_PROXY` and `NO_PROXY`, and asks the proxy for a `CONNECT` to the IP address it checked, never to the hostname. This keeps §10.7 enforced in the server: the proxy cannot resolve the name again to a different address. A proxy that allows destinations by domain name (squid `dstdomain`) cannot match an IP address and refuses the tunnel with `403`; the error then names `PreRegisteredClientIDMetadataDocuments`. On such a network:
 
-1. **Pin the clients** you accept in `PreRegisteredClientMetadata` ([Pre-registered metadata](#pre-registered-metadata)). No request leaves the server for them; re-check the pinned documents against their URLs from a place that may reach the internet.
+1. **Pin the clients** you accept in `PreRegisteredClientIDMetadataDocuments` ([Pre-registered metadata](#pre-registered-metadata)). No request leaves the server for them; re-check the pinned documents against their URLs from a place that may reach the internet.
 2. **Turn on `RestrictClientMetadata`**, so unpinned client IDs are refused without any request.
 3. Only if a client must be fetched live, the proxy has to allow a `CONNECT` to its IP addresses, or the host goes in `NO_PROXY` with direct egress.
 
@@ -396,7 +396,7 @@ The server caps `max-age` at 1 hour to prevent cache poisoning attacks.
 lets an authorization server associate a client identifier URL with its
 metadata "through other means" than fetching it, and
 [section 9.2](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03#section-9.2)
-describes pre-registering client identifier URLs. `Config.PreRegisteredClientMetadata`
+describes pre-registering client identifier URLs. `Config.PreRegisteredClientIDMetadataDocuments`
 implements this: the operator supplies a reviewed copy of a public client's
 document, for example on an installation that cannot reach the client's
 metadata host.
@@ -406,7 +406,7 @@ config := &server.Config{
     Issuer: "https://auth.example.com",
     EnableClientIDMetadataDocuments: true,
     RequirePKCE: true,
-    PreRegisteredClientMetadata: []server.ClientMetadata{{
+    PreRegisteredClientIDMetadataDocuments: []server.ClientMetadata{{
         ClientID: "https://client.example.com/cli.json",
         ClientName: "Example CLI",
         RedirectURIs: []string{"http://localhost:3000/callback"},
@@ -463,11 +463,11 @@ The `client_id` field in your metadata document doesn't match the URL.
 
 SSRF protection blocked the request because the hostname resolves to a private IP.
 
-**Solution**: Host your metadata document on a publicly accessible server. For a platform client on a private network, the operator pins its document in `PreRegisteredClientMetadata`.
+**Solution**: Host your metadata document on a publicly accessible server. For a platform client on a private network, the operator pins its document in `PreRegisteredClientIDMetadataDocuments`.
 
 #### "proxy refused CONNECT <ip>:443"
 
-The egress proxy refused the tunnel to the checked IP address, usually because it allows destinations by domain name only. Pin the client in `PreRegisteredClientMetadata` (see [Behind an egress proxy](#behind-an-egress-proxy)).
+The egress proxy refused the tunnel to the checked IP address, usually because it allows destinations by domain name only. Pin the client in `PreRegisteredClientIDMetadataDocuments` (see [Behind an egress proxy](#behind-an-egress-proxy)).
 
 #### "client_id metadata URL is not pre-registered and its host is not in ClientMetadataHosts"
 

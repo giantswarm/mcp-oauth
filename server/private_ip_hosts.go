@@ -17,7 +17,7 @@ type blanketPrivateIPSwitch struct {
 // use. The switches keep their effect and override their host list.
 func logPrivateIPHostDeprecations(config *Config, logger *slog.Logger) {
 	for _, blanket := range []blanketPrivateIPSwitch{
-		{"AllowPrivateIPClientMetadata", config.AllowPrivateIPClientMetadata, "AllowPrivateIPClientMetadataHosts", config.AllowPrivateIPClientMetadataHosts, "pre-register the clients in PreRegisteredClientMetadata"},
+		{"AllowPrivateIPClientMetadata", config.AllowPrivateIPClientMetadata, "AllowPrivateIPClientMetadataHosts", config.AllowPrivateIPClientMetadataHosts, "pre-register the clients in PreRegisteredClientIDMetadataDocuments"},
 		{"AllowPrivateIPRedirectURIs", config.AllowPrivateIPRedirectURIs, "AllowPrivateIPRedirectURIHosts", config.AllowPrivateIPRedirectURIHosts, "list the hosts in AllowPrivateIPRedirectURIHosts"},
 		{"AllowPrivateIPJWKS", config.AllowPrivateIPJWKS, "AllowPrivateIPJWKSHosts", config.AllowPrivateIPJWKSHosts, "list the hosts in AllowPrivateIPJWKSHosts"},
 	} {

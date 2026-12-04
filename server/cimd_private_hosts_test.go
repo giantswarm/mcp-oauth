@@ -270,15 +270,15 @@ func TestMetadataFetchError_NamesPinningOnARefusedConnect(t *testing.T) {
 
 	fetchErr := metadataFetchError("https://localhost/client.json", err)
 	require.ErrorContains(t, fetchErr, "proxy refused CONNECT")
-	require.ErrorContains(t, fetchErr, "PreRegisteredClientMetadata")
+	require.ErrorContains(t, fetchErr, "PreRegisteredClientIDMetadataDocuments")
 	var refused *proxytunnel.ConnectRefusedError
 	require.ErrorAs(t, fetchErr, &refused)
 
 	plain := metadataFetchError("https://localhost/client.json", errors.New("connection reset"))
-	require.NotContains(t, plain.Error(), "PreRegisteredClientMetadata")
+	require.NotContains(t, plain.Error(), "PreRegisteredClientIDMetadataDocuments")
 
 	authRequired := metadataFetchError("https://localhost/client.json", &proxytunnel.ConnectRefusedError{
 		Target: "127.0.0.1:443", StatusCode: http.StatusProxyAuthRequired, Status: "407 Proxy Authentication Required",
 	})
-	require.NotContains(t, authRequired.Error(), "PreRegisteredClientMetadata")
+	require.NotContains(t, authRequired.Error(), "PreRegisteredClientIDMetadataDocuments")
 }
