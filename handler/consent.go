@@ -397,6 +397,7 @@ func (h *Handler) requestForResult(r *http.Request, result *server.Authorization
 	if err != nil {
 		return nil, err
 	}
+	redirect.Scheme = state.RedirectURI[:len(redirect.Scheme)]
 	request, err := h.server.PrepareAuthorization(r.Context(), state.ClientID, redirect, state.Scope, state.Resource, state.CodeChallenge, state.CodeChallengeMethod, state.OriginalClientState, &providers.AuthorizationURLOptions{Prompt: state.Prompt})
 	if err != nil {
 		return nil, err

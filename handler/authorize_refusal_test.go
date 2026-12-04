@@ -13,10 +13,44 @@ import (
 
 	"github.com/giantswarm/mcp-oauth/internal/constants"
 	"github.com/giantswarm/mcp-oauth/internal/testutil"
+	"github.com/giantswarm/mcp-oauth/providers/mock"
+	"github.com/giantswarm/mcp-oauth/server"
 	storagemock "github.com/giantswarm/mcp-oauth/storage/mock"
 )
 
 const refusalRedirectURI = "https://example.com/callback"
+
+func TestServeAuthorization_RedirectURIMatchingPreservesSchemeSpelling(t *testing.T) {
+	for _, registeredURI := range []string{refusalRedirectURI, "HTTPS://example.com/callback"} {
+		t.Run(registeredURI, func(t *testing.T) {
+			flow := newConsentFlowWithProvider(t, mock.NewProvider(), func(config *server.Config) {
+				config.DisableDNSValidation = true
+			})
+			client, _, err := flow.h.server.RegisterClient(t.Context(), "exact redirect", "public", "none", []string{registeredURI}, nil, "203.0.113.1", 10)
+			require.NoError(t, err)
+			flow.client = client.ClientID
+			unregisteredURI := refusalRedirectURI
+			if registeredURI == refusalRedirectURI {
+				unregisteredURI = "HTTPS://example.com/callback"
+			}
+			response := flow.get(flow.authorizeTarget(unregisteredURI, "client-state", nil))
+			require.Equal(t, http.StatusBadRequest, response.Code)
+			require.Empty(t, response.Header().Get("Location"))
+			response = flow.get(flow.authorizeTarget(registeredURI, "client-state", nil))
+			requireConsentPage(t, response)
+			providerRedirect := flow.post(consentID(t, response), "approve", nil)
+			requireProviderRedirect(t, providerRedirect)
+			response = flow.callback(providerRedirect)
+			require.Equal(t, http.StatusFound, response.Code)
+			location, err := url.Parse(response.Header().Get("Location"))
+			require.NoError(t, err)
+			require.NotEmpty(t, location.Query().Get("code"))
+			code, err := flow.store.GetAuthorizationCode(t.Context(), location.Query().Get("code"))
+			require.NoError(t, err)
+			require.Equal(t, registeredURI, code.RedirectURI)
+		})
+	}
+}
 
 func requireAuthorizationErrorRedirect(t *testing.T, w *httptest.ResponseRecorder, wantCode, wantDescription, wantState string) {
 	t.Helper()
@@ -84,7 +118,7 @@ func TestServeAuthorization_ValidationRefusalRedirectsWithItsErrorCode(t *testin
 	}
 }
 
-func TestServeAuthorization_ClientStoreOutageRedirectsTemporarilyUnavailable(t *testing.T) {
+func TestServeAuthorization_LoadsClientOnce(t *testing.T) {
 	env := newOutageEnv(t)
 	var lookups atomic.Int32
 	env.faulty.Fail(storagemock.OnOperation("get_client", func(ctx context.Context, operation string) error {
@@ -101,8 +135,8 @@ func TestServeAuthorization_ClientStoreOutageRedirectsTemporarilyUnavailable(t *
 	w := httptest.NewRecorder()
 	env.handler.ServeAuthorization(w, req)
 
-	requireAuthorizationErrorRedirect(t, w, constants.ErrorCodeTemporarilyUnavailable,
-		"The server could not reach its client store; retry the request", state)
+	requireConsentPage(t, w)
+	require.Equal(t, int32(1), lookups.Load())
 }
 
 func TestServeAuthorization_RedirectURIRejectedAtAuthorizationIsAnsweredDirectly(t *testing.T) {
@@ -117,18 +151,22 @@ func TestServeAuthorization_RedirectURIRejectedAtAuthorizationIsAnsweredDirectly
 	handler.server.Config.AllowPrivateIPRedirectURIs = false //nolint:staticcheck // see above
 	handler.server.Config.ValidateRedirectURIAtAuthorization = true
 
-	req := httptest.NewRequest(http.MethodGet, "/authorize?response_type=code&client_id="+url.QueryEscape(client.ClientID)+
-		"&redirect_uri="+url.QueryEscape(privateRedirectURI)+"&scope=openid&state="+testutil.GenerateRandomString(43)+
-		"&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256", nil)
-	w := httptest.NewRecorder()
-	handler.ServeAuthorization(w, req)
+	for _, responseType := range []string{"code", "token"} {
+		t.Run(responseType, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/authorize?response_type="+responseType+"&client_id="+url.QueryEscape(client.ClientID)+
+				"&redirect_uri="+url.QueryEscape(privateRedirectURI)+"&scope=openid&state="+testutil.GenerateRandomString(43)+
+				"&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256", nil)
+			response := httptest.NewRecorder()
+			handler.ServeAuthorization(response, request)
 
-	require.Equal(t, http.StatusBadRequest, w.Code)
-	require.Empty(t, w.Header().Get("Location"))
-	var body map[string]string
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
-	require.Equal(t, constants.ErrorCodeInvalidRequest, body["error"])
-	require.Equal(t, "redirect_uri failed security validation", body["error_description"])
+			require.Equal(t, http.StatusBadRequest, response.Code)
+			require.Empty(t, response.Header().Get("Location"))
+			var body map[string]string
+			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
+			require.Equal(t, constants.ErrorCodeInvalidRequest, body["error"])
+			require.Equal(t, "redirect_uri failed security validation", body["error_description"])
+		})
+	}
 }
 
 func TestServeAuthorization_ClientStoreOutageBeforeRedirectURICheckAnswers503(t *testing.T) {

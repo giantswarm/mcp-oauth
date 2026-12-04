@@ -289,24 +289,34 @@ func (s *Server) validatePKCEWithAudit(ctx context.Context, authCode *storage.Au
 // is ErrClientNotVerified, or ErrStorageUnavailable when the store did not
 // answer.
 func (s *Server) ValidateRedirectURIForAuthorization(ctx context.Context, clientID, redirectURI string) (*url.URL, error) {
+	_, canonical, err := s.checkClientRedirectURI(ctx, clientID, redirectURI)
+	return canonical, err
+}
+
+func (s *Server) checkClientRedirectURI(ctx context.Context, clientID, redirectURI string) (*storage.Client, *url.URL, error) {
 	client, err := s.GetClient(ctx, clientID)
 	if errors.Is(err, ErrStorageUnavailable) {
-		return nil, err
+		return nil, nil, err
 	}
 	if err != nil {
 		s.logAuthFailure(ctx, "", clientID, ErrorCodeInvalidClient)
-		return nil, fmt.Errorf("%s: %w: %w", ErrorCodeInvalidClient, ErrClientNotVerified, err)
+		return nil, nil, fmt.Errorf("%s: %w: %w", ErrorCodeInvalidClient, ErrClientNotVerified, err)
 	}
 	canonical, err := s.resolveRegisteredRedirectURI(client, redirectURI)
 	if err != nil {
 		s.logAuthFailure(ctx, "", clientID, ErrorCodeInvalidRedirectURI)
-		return nil, fmt.Errorf("%s: %w", ErrorCodeInvalidRedirectURI, err)
+		return nil, nil, newAuthorizationRequestError(ErrorCodeInvalidRequest, "redirect_uri is not registered for this client", fmt.Errorf("%s: %w: %w", ErrorCodeInvalidRedirectURI, ErrRedirectURIRejected, err))
 	}
 	parsed, err := url.Parse(canonical)
 	if err != nil {
-		return nil, fmt.Errorf("%s: canonical redirect URI is not a valid URL: %w", ErrorCodeInvalidRedirectURI, err)
+		return nil, nil, fmt.Errorf("%s: canonical redirect URI is not a valid URL: %w", ErrorCodeInvalidRedirectURI, err)
 	}
-	return parsed, nil
+	parsed.Scheme = canonical[:len(parsed.Scheme)]
+	if err := s.ValidateRedirectURIAtAuthorizationTime(ctx, canonical); err != nil {
+		s.logAuthFailure(ctx, "", clientID, "redirect_uri_security_violation")
+		return nil, nil, newAuthorizationRequestError(ErrorCodeInvalidRequest, "redirect_uri failed security validation", fmt.Errorf("%w: %w", ErrRedirectURIRejected, err))
+	}
+	return client, parsed, nil
 }
 
 // StartAuthorizationFlow checks an authorization request and starts the
@@ -315,9 +325,9 @@ func (s *Server) ValidateRedirectURIForAuthorization(ctx context.Context, client
 // [Server.RequiresConsent] and [Server.BeginAuthorization] instead, as
 // handler.ServeAuthorization does.
 //
-// redirectURI must be a canonical, registered URI obtained from [ValidateRedirectURIForAuthorization];
-// it is checked again and is the redirect target stored in the authorization state.
-// clientState is the state parameter from the client (REQUIRED for CSRF protection).
+// redirectURI is resolved to the client's canonical registered URI before
+// checking the request and storing authorization state.
+// clientState is the client's optional, opaque state parameter.
 // resource is the target resource server identifier per RFC 8707 (optional for backward compatibility).
 // authOpts contains optional OIDC parameters (prompt, login_hint, id_token_hint) for upstream IdP forwarding.
 func (s *Server) StartAuthorizationFlow(ctx context.Context, clientID string, redirectURI *url.URL, scope, resource, codeChallenge, codeChallengeMethod, clientState string, authOpts *providers.AuthorizationURLOptions) (string, error) {
@@ -329,24 +339,36 @@ func (s *Server) StartAuthorizationFlow(ctx context.Context, clientID string, re
 }
 
 // PrepareAuthorization runs every check of an authorization request and
-// returns it with its scopes resolved. It stores nothing, so a request the
-// person has not approved leaves no state behind. The parameters are those of
+// returns it with its redirect URI and scopes resolved. It stores nothing, so
+// a request the person has not approved leaves no state behind. The parameters are those of
 // [Server.StartAuthorizationFlow].
 func (s *Server) PrepareAuthorization(ctx context.Context, clientID string, redirectURI *url.URL, scope, resource, codeChallenge, codeChallengeMethod, clientState string, authOpts *providers.AuthorizationURLOptions) (*AuthorizationRequest, error) {
 	if err := s.requireAuthorizationServer(); err != nil {
 		return nil, err
 	}
+	if redirectURI == nil {
+		return nil, newAuthorizationRequestError(ErrorCodeInvalidRequest, "redirect_uri is required", ErrRedirectURIRejected)
+	}
+	client, canonical, err := s.checkClientRedirectURI(ctx, clientID, redirectURI.String())
+	if err != nil {
+		return nil, err
+	}
+	request, err := s.prepareAuthorization(ctx, client, canonical, scope, resource, codeChallenge, codeChallengeMethod, clientState, authOpts)
+	var refused *AuthorizationRequestError
+	if errors.As(err, &refused) && len(clientState) <= s.Config.MaxStateLength {
+		refused.RedirectURI = canonical
+	}
+	return request, err
+}
+
+func (s *Server) prepareAuthorization(ctx context.Context, client *storage.Client, redirectURI *url.URL, scope, resource, codeChallenge, codeChallengeMethod, clientState string, authOpts *providers.AuthorizationURLOptions) (*AuthorizationRequest, error) {
+	clientID := client.ClientID
 	if err := s.validateClientStateParameter(clientState); err != nil {
 		s.logAuthFailure(ctx, "", clientID, "invalid_state_parameter")
 		return nil, newAuthorizationRequestError(ErrorCodeInvalidRequest, err.Error(), fmt.Errorf("oauth security bcp violation: %w", err))
 	}
 
 	if err := s.validatePKCEForAuthFlow(ctx, clientID, codeChallenge, codeChallengeMethod); err != nil {
-		return nil, err
-	}
-
-	client, err := s.checkClientRedirectURI(ctx, clientID, redirectURI.String())
-	if err != nil {
 		return nil, err
 	}
 
@@ -396,7 +418,7 @@ func (s *Server) BeginAuthorization(ctx context.Context, authorizationRequest *A
 		}
 	}
 	if !authorizationRequest.checked {
-		client, err := s.checkClientRedirectURI(ctx, authorizationRequest.ClientID, authorizationRequest.RedirectURI)
+		client, _, err := s.checkClientRedirectURI(ctx, authorizationRequest.ClientID, authorizationRequest.RedirectURI)
 		if err != nil {
 			return "", err
 		}
@@ -438,34 +460,6 @@ func sameScopes(left, right []string) bool {
 }
 
 var ErrAuthorizationPermissionsChanged = errors.New("upstream permissions changed; consent is required again")
-
-// checkClientRedirectURI returns the client after checking that redirectURI is
-// registered for it and passes the authorization-time security check.
-func (s *Server) checkClientRedirectURI(ctx context.Context, clientID, redirectURI string) (*storage.Client, error) {
-	client, err := s.GetClient(ctx, clientID)
-	if errors.Is(err, ErrStorageUnavailable) {
-		return nil, err
-	}
-	if err != nil {
-		s.logAuthFailure(ctx, "", clientID, ErrorCodeInvalidClient)
-		return nil, fmt.Errorf("%s: %w: %w", ErrorCodeInvalidClient, ErrClientNotVerified, err)
-	}
-
-	if err := s.validateRedirectURI(client, redirectURI); err != nil {
-		s.logAuthFailure(ctx, "", clientID, ErrorCodeInvalidRedirectURI)
-		return nil, newAuthorizationRequestError(ErrorCodeInvalidRequest, "redirect_uri is not registered for this client", fmt.Errorf("%w: %w", ErrRedirectURIRejected, err))
-	}
-
-	// SECURITY: Authorization-time redirect URI validation (TOCTOU protection)
-	if err := s.ValidateRedirectURIAtAuthorizationTime(ctx, redirectURI); err != nil {
-		s.logAuthFailure(ctx, "", clientID, "redirect_uri_security_violation")
-		s.Logger.Warn("Redirect URI failed authorization-time security validation",
-			paramClientID, clientID, "redirect_uri", sanitizeURIForLogging(redirectURI), logKeyError, err.Error())
-		return nil, newAuthorizationRequestError(ErrorCodeInvalidRequest, "redirect_uri failed security validation",
-			fmt.Errorf("%w: redirect URI failed security validation: %w", ErrRedirectURIRejected, err))
-	}
-	return client, nil
-}
 
 // beginAuthorization stores the authorization state for a checked request and
 // returns the upstream authorization URL.
@@ -707,7 +701,7 @@ func (s *Server) IssueAuthorizationCode(ctx context.Context, result *Authorizati
 		s.logIdentityCodeEvent(ctx, security.EventIdentityCodeIssued, authCodeObj)
 		return authCodeObj, clientState, nil
 	}
-	client, err := s.checkClientRedirectURI(ctx, authState.ClientID, authState.RedirectURI)
+	client, _, err := s.checkClientRedirectURI(ctx, authState.ClientID, authState.RedirectURI)
 	if err != nil {
 		return nil, "", err
 	}

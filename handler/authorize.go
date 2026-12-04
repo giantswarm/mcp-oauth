@@ -380,7 +380,15 @@ func (h *Handler) ServeAuthorization(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	canonicalRedirectURI, ok := h.authorizationRedirectURI(w, r, span, startTime, clientID, redirectURI)
+	parsedRedirectURI, err := url.Parse(redirectURI)
+	if err != nil {
+		h.failRequest(w, r, span, endpointAuthorize, http.MethodGet, http.StatusBadRequest, constants.ErrorCodeInvalidRequest, "redirect_uri is invalid", startTime)
+		return
+	}
+	// Preserve scheme spelling for exact matching against registered URIs.
+	parsedRedirectURI.Scheme = redirectURI[:len(parsedRedirectURI.Scheme)]
+	authorizationRequest, preparationError := h.server.PrepareAuthorization(r.Context(), clientID, parsedRedirectURI, scope, resource, codeChallenge, codeChallengeMethod, state, authOpts)
+	canonicalRedirectURI, ok := h.authorizationRedirectURI(w, r, span, startTime, clientID, authorizationRequest, preparationError)
 	if !ok {
 		return
 	}
@@ -429,12 +437,11 @@ func (h *Handler) ServeAuthorization(w http.ResponseWriter, r *http.Request) {
 		attribute.String(instrumentation.AttrScope, scope),
 	)
 
-	authorizationRequest, err := h.server.PrepareAuthorization(r.Context(), clientID, canonicalRedirectURI, scope, resource, codeChallenge, codeChallengeMethod, state, authOpts)
-	if err != nil {
+	if preparationError != nil {
 		h.respondAuthorizationFailure(w, r, span, startTime, clientID, authorizationError{
 			redirectURI: canonicalRedirectURI,
 			state:       state,
-		}, err)
+		}, preparationError)
 		return
 	}
 
@@ -454,10 +461,17 @@ func (h *Handler) ServeAuthorization(w http.ResponseWriter, r *http.Request) {
 // redirectURI for the client, or answers the request directly and returns
 // false. RFC 6749 §4.1.2.1 + §3.1.2.4: redirect_uri must be registered for the
 // client before any error branch may redirect to it.
-func (h *Handler) authorizationRedirectURI(w http.ResponseWriter, r *http.Request, span trace.Span, startTime time.Time, clientID, redirectURI string) (*url.URL, bool) {
-	canonicalRedirectURI, err := h.server.ValidateRedirectURIForAuthorization(r.Context(), clientID, redirectURI)
-	if err == nil {
-		return canonicalRedirectURI, true
+func (h *Handler) authorizationRedirectURI(w http.ResponseWriter, r *http.Request, span trace.Span, startTime time.Time, clientID string, request *server.AuthorizationRequest, err error) (*url.URL, bool) {
+	if err == nil && request != nil {
+		canonicalRedirectURI, parseError := url.Parse(request.RedirectURI)
+		if parseError == nil {
+			return canonicalRedirectURI, true
+		}
+		err = parseError
+	}
+	var refused *server.AuthorizationRequestError
+	if errors.As(err, &refused) && !errors.Is(err, server.ErrRedirectURIRejected) {
+		return refused.RedirectURI, true
 	}
 	if errors.Is(err, server.ErrStorageUnavailable) {
 		h.writeStorageUnavailable(w, r, endpointAuthorize, http.MethodGet, span, startTime, err)
@@ -470,6 +484,10 @@ func (h *Handler) authorizationRedirectURI(w http.ResponseWriter, r *http.Reques
 	instrumentation.SetSpanError(span, "invalid client or redirect_uri")
 	if errors.Is(err, server.ErrClientNotVerified) {
 		h.writeError(w, constants.ErrorCodeInvalidClient, "client could not be verified", http.StatusBadRequest)
+		return nil, false
+	}
+	if errors.As(err, &refused) {
+		h.writeError(w, refused.Code, refused.Description, http.StatusBadRequest)
 		return nil, false
 	}
 	h.writeError(w, constants.ErrorCodeInvalidRequest, "redirect_uri is not registered for this client", http.StatusBadRequest)
