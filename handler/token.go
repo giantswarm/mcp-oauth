@@ -206,6 +206,10 @@ func (h *Handler) handleAuthorizationCodeGrant(w http.ResponseWriter, r *http.Re
 // response does not reveal which check failed (details are audited by
 // ExchangeAuthorizationCode).
 func (h *Handler) writeAuthorizationCodeExchangeError(w http.ResponseWriter, r *http.Request, span trace.Span, startTime time.Time, clientID, clientIP string, err error) {
+	if errors.Is(err, server.ErrClientGrantNotRegistered) {
+		h.writeUnregisteredClientGrant(w, r, grantTypeAuthorizationCode, span, startTime)
+		return
+	}
 	if errors.Is(err, server.ErrStorageUnavailable) {
 		h.writeTokenStorageUnavailable(w, r, grantTypeAuthorizationCode, span, startTime, err)
 		return
@@ -280,6 +284,10 @@ func (h *Handler) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Request
 		Resource: resource, Thumbprint: dpopJKT, Scope: requestedScope,
 	})
 	if err != nil {
+		if errors.Is(err, server.ErrClientGrantNotRegistered) {
+			h.writeUnregisteredClientGrant(w, r, grantTypeRefreshToken, span, startTime)
+			return
+		}
 		if errors.Is(err, server.ErrStorageUnavailable) {
 			h.writeTokenStorageUnavailable(w, r, grantTypeRefreshToken, span, startTime, err)
 			return
@@ -315,6 +323,13 @@ func (h *Handler) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Request
 	instrumentation.SetSpanSuccess(span)
 
 	h.writeTokenResponse(w, tokenResponse, scope)
+}
+
+func (h *Handler) writeUnregisteredClientGrant(w http.ResponseWriter, r *http.Request, grantType string, span trace.Span, startTime time.Time) {
+	h.recordTokenFailure(r.Context(), grantType, constants.ErrorCodeUnauthorizedClient)
+	h.recordHTTPMetrics(r.Context(), endpointToken, http.MethodPost, http.StatusBadRequest, startTime)
+	instrumentation.SetSpanError(span, constants.ErrorCodeUnauthorizedClient)
+	h.writeError(w, constants.ErrorCodeUnauthorizedClient, "client is not registered for the requested grant", http.StatusBadRequest)
 }
 
 // authenticateRefreshTokenClient authenticates the client for refresh token grant.

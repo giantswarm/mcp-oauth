@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/mcp-oauth/providers/mock"
+	"github.com/giantswarm/mcp-oauth/security"
 	"github.com/giantswarm/mcp-oauth/storage"
 	"github.com/giantswarm/mcp-oauth/storage/memory"
 )
@@ -39,6 +41,8 @@ func TestPreRegisteredClientsValidation(t *testing.T) {
 	}{
 		{"no client_id", func(c *Config) { c.PreRegisteredClients[0].ClientID = "" }},
 		{"CIMD client_id", func(c *Config) { c.PreRegisteredClients[0].ClientID = "https://client.invalid/metadata.json" }},
+		{"HTTP client_id", func(c *Config) { c.PreRegisteredClients[0].ClientID = "http://client.invalid/metadata.json" }},
+		{"URL with query", func(c *Config) { c.PreRegisteredClients[0].ClientID = "https://client.invalid/metadata.json?query=yes" }},
 		{"duplicate", func(c *Config) { c.PreRegisteredClients = append(c.PreRegisteredClients, c.PreRegisteredClients[0]) }},
 		{"client_secret_basic", func(c *Config) { c.PreRegisteredClients[0].TokenEndpointAuthMethod = TokenEndpointAuthMethodBasic }},
 		{"public", func(c *Config) { c.PreRegisteredClients[0].TokenEndpointAuthMethod = TokenEndpointAuthMethodNone }},
@@ -49,11 +53,19 @@ func TestPreRegisteredClientsValidation(t *testing.T) {
 		{"alg does not match the key", func(c *Config) { c.PreRegisteredClients[0].TokenEndpointAuthSigningAlg = SigningAlgorithmRS256 }},
 		{"no grant_types", func(c *Config) { c.PreRegisteredClients[0].GrantTypes = nil }},
 		{"unsupported grant", func(c *Config) { c.PreRegisteredClients[0].GrantTypes = []string{"client_credentials"} }},
+		{"unsupported response type", func(c *Config) { c.PreRegisteredClients[0].ResponseTypes = []string{"token"} }},
+		{"code response without authorization_code", func(c *Config) { c.PreRegisteredClients[0].ResponseTypes = []string{"code"} }},
+		{"invalid scope", func(c *Config) { c.PreRegisteredClients[0].Scope = "mcp\tadmin" }},
 		{"authorization_code without redirect_uris", func(c *Config) {
-			c.PreRegisteredClients[0].GrantTypes = []string{"authorization_code"}
+			c.PreRegisteredClients[0].GrantTypes = []string{"authorization_code", "refresh_token"}
 		}},
-		{"remote HTTP redirect_uri", func(c *Config) {
+		{"authorization_code without refresh_token", func(c *Config) {
 			c.PreRegisteredClients[0].GrantTypes = []string{"authorization_code"}
+			c.PreRegisteredClients[0].RedirectURIs = []string{"https://gateway.example.com/callback"}
+		}},
+		{"refresh_token without authorization_code", func(c *Config) { c.PreRegisteredClients[0].GrantTypes = []string{"refresh_token"} }},
+		{"remote HTTP redirect_uri", func(c *Config) {
+			c.PreRegisteredClients[0].GrantTypes = []string{"authorization_code", "refresh_token"}
 			c.PreRegisteredClients[0].RedirectURIs = []string{"http://remote.invalid/callback"}
 		}},
 	}
@@ -111,7 +123,59 @@ func TestPreRegisteredClientAuthenticatesWithPrivateKeyJWT(t *testing.T) {
 	client, err := srv.GetRegisteredClient(t.Context(), metadata.ClientID)
 	require.NoError(t, err)
 	require.NoError(t, srv.ValidateClientAssertion(t.Context(), client, signedAssertion(t, key, validAssertionClaims())))
-	require.NoError(t, srv.checkExchangeClient(t.Context(), metadata.ClientID))
+	_, err = srv.checkGrantClient(t.Context(), metadata.ClientID, GrantTypeTokenExchange)
+	require.NoError(t, err)
+}
+
+func TestPreRegisteredClientsRefuseUnregisteredGrants(t *testing.T) {
+	metadata := preRegisteredClientFixture(t, assertionKey(t, jose.ES256))
+	metadata.RedirectURIs = []string{"http://localhost:3000/callback"}
+	store := memory.New()
+	t.Cleanup(store.Stop)
+	srv := newPreRegisteredClientsServer(t, store, metadata)
+	redirect, err := url.Parse(metadata.RedirectURIs[0])
+	require.NoError(t, err)
+	_, err = srv.PrepareAuthorization(t.Context(), metadata.ClientID, redirect, "", "",
+		"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", "S256", "state", nil)
+	require.ErrorIs(t, err, ErrClientGrantNotRegistered)
+	var refusal *AuthorizationRequestError
+	require.ErrorAs(t, err, &refusal)
+	require.Equal(t, "unauthorized_client", refusal.Code)
+	_, err = srv.BeginAuthorization(t.Context(), &AuthorizationRequest{
+		ClientID: metadata.ClientID, RedirectURI: redirect.String(),
+	})
+	require.ErrorIs(t, err, ErrClientGrantNotRegistered)
+	_, _, err = srv.ExchangeAuthorizationCode(t.Context(), "unused-code", metadata.ClientID, redirect.String(), "", "", "")
+	require.ErrorIs(t, err, ErrClientGrantNotRegistered)
+	_, err = srv.RefreshAccessToken(t.Context(), "unused-refresh", metadata.ClientID)
+	require.ErrorIs(t, err, ErrClientGrantNotRegistered)
+}
+
+func TestPreRegisteredClientScopeLimitsLocalTokenExchange(t *testing.T) {
+	metadata := preRegisteredClientFixture(t, assertionKey(t, jose.ES256))
+	metadata.Scope = "mcp"
+	store := memory.New()
+	t.Cleanup(store.Stop)
+	configuration := idJAGTestConfig(t)
+	configuration.PreRegisteredClients = []ClientMetadata{metadata}
+	logger, logs := captureLogger()
+	srv, err := NewWithCombined(mock.NewProvider(), store, configuration, logger,
+		WithAuditor(security.NewAuditor(logger, true)),
+		WithSubjectTokenValidator(SubjectTokenTypeIDToken, &stubTokenValidator{byToken: map[string]*SubjectIdentity{
+			"subject": {Subject: "person", Issuer: "https://idp.example.test"},
+		}}),
+	)
+	require.NoError(t, err)
+	request := SelfIssuedExchangeRequest{ClientID: metadata.ClientID, SubjectExchange: SubjectExchange{
+		Subject: TypedToken{Token: "subject", Type: SubjectTokenTypeIDToken}, Scope: "admin",
+	}}
+	_, err = srv.SelfIssuedExchange(t.Context(), request)
+	require.ErrorIs(t, err, ErrInvalidScope)
+	require.True(t, containsAuthFailure(logs.String(), "token_exchange_scope_not_granted"))
+	request.Scope = "mcp"
+	result, err := srv.SelfIssuedExchange(t.Context(), request)
+	require.NoError(t, err)
+	require.Equal(t, "mcp", result.Scope)
 }
 
 func TestPreRegisteredClientsAreImmutableAndNotStored(t *testing.T) {
@@ -131,6 +195,7 @@ func TestPreRegisteredClientsAreImmutableAndNotStored(t *testing.T) {
 	client, err = srv.GetRegisteredClient(t.Context(), metadata.ClientID)
 	require.NoError(t, err)
 	require.Equal(t, []string{GrantTypeTokenExchange}, client.GrantTypes)
+	require.Empty(t, client.ResponseTypes)
 	require.True(t, strings.HasPrefix(string(client.JWKS), "{"))
 
 	_, err = store.GetClient(t.Context(), metadata.ClientID)
@@ -138,4 +203,26 @@ func TestPreRegisteredClientsAreImmutableAndNotStored(t *testing.T) {
 	removed := newPreRegisteredClientsServer(t, store)
 	_, err = removed.GetRegisteredClient(t.Context(), metadata.ClientID)
 	require.Error(t, err, "a client removed from the configuration is gone at the next start")
+}
+
+func TestPreRegisteredClientRemovalRevealsStoredRegistration(t *testing.T) {
+	store := memory.New()
+	t.Cleanup(store.Stop)
+	storedClient := assertionClient(t, assertionKey(t, jose.ES256))
+	require.NoError(t, store.SaveClient(t.Context(), storedClient))
+	metadata := preRegisteredClientFixture(t, assertionKey(t, jose.ES256))
+	srv := newPreRegisteredClientsServer(t, store, metadata)
+	client, err := srv.GetRegisteredClient(t.Context(), metadata.ClientID)
+	require.NoError(t, err)
+	require.JSONEq(t, string(metadata.JWKS), string(client.JWKS))
+
+	restarted := newPreRegisteredClientsServer(t, store)
+	for _, lookup := range []func() (*storage.Client, error){
+		func() (*storage.Client, error) { return restarted.GetRegisteredClient(t.Context(), metadata.ClientID) },
+		func() (*storage.Client, error) { return restarted.GetClient(t.Context(), metadata.ClientID) },
+	} {
+		client, err = lookup()
+		require.NoError(t, err)
+		require.JSONEq(t, string(storedClient.JWKS), string(client.JWKS))
+	}
 }

@@ -19,6 +19,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/giantswarm/mcp-oauth/instrumentation"
+	"github.com/giantswarm/mcp-oauth/internal/constants"
 	"github.com/giantswarm/mcp-oauth/internal/helpers"
 	"github.com/giantswarm/mcp-oauth/providers"
 	"github.com/giantswarm/mcp-oauth/providers/oidc"
@@ -367,6 +368,9 @@ func (s *Server) prepareAuthorization(ctx context.Context, client *storage.Clien
 		s.logAuthFailure(ctx, "", clientID, "invalid_state_parameter")
 		return nil, newAuthorizationRequestError(ErrorCodeInvalidRequest, err.Error(), fmt.Errorf("oauth security bcp violation: %w", err))
 	}
+	if err := s.checkConfiguredClientGrant(ctx, clientID, grantTypeAuthorizationCode); err != nil {
+		return nil, newAuthorizationRequestError(constants.ErrorCodeUnauthorizedClient, "client is not registered for the authorization code grant", err)
+	}
 
 	if err := s.validatePKCEForAuthFlow(ctx, clientID, codeChallenge, codeChallengeMethod); err != nil {
 		return nil, err
@@ -420,6 +424,9 @@ func (s *Server) BeginAuthorization(ctx context.Context, authorizationRequest *A
 	if !authorizationRequest.checked {
 		client, _, err := s.checkClientRedirectURI(ctx, authorizationRequest.ClientID, authorizationRequest.RedirectURI)
 		if err != nil {
+			return "", err
+		}
+		if err := s.checkConfiguredClientGrant(ctx, authorizationRequest.ClientID, grantTypeAuthorizationCode); err != nil {
 			return "", err
 		}
 		if err := s.validateScopesForAuthFlow(ctx, authorizationRequest.ClientID, authorizationRequest.Scope, client.Scopes); err != nil {
@@ -710,6 +717,9 @@ func (s *Server) IssueAuthorizationCode(ctx context.Context, result *Authorizati
 	}
 	client, _, err := s.checkClientRedirectURI(ctx, authState.ClientID, authState.RedirectURI)
 	if err != nil {
+		return nil, "", err
+	}
+	if err := s.checkConfiguredClientGrant(ctx, authState.ClientID, grantTypeAuthorizationCode); err != nil {
 		return nil, "", err
 	}
 	if err := s.validateScopesForAuthFlow(ctx, authState.ClientID, authState.Scope, client.Scopes); err != nil {
@@ -1240,6 +1250,9 @@ func (s *Server) logAuthorizationCodeIssued(ctx context.Context, userID, clientI
 // bearer-only clients. resource is optional per RFC 8707.
 func (s *Server) ExchangeAuthorizationCode(ctx context.Context, code, clientID, redirectURI, resource, codeVerifier, dpopJKT string) (*oauth2.Token, string, error) {
 	if err := s.requireAuthorizationServer(); err != nil {
+		return nil, "", err
+	}
+	if err := s.checkConfiguredClientGrant(ctx, clientID, grantTypeAuthorizationCode); err != nil {
 		return nil, "", err
 	}
 	ctx, span := s.startExchangeSpan(ctx, clientID)

@@ -35,8 +35,10 @@ at its token endpoint and advertises it in `grant_types_supported`, with
 
 The client must be a registered confidential client whose `grant_types`
 include `urn:ietf:params:oauth:grant-type:jwt-bearer`. Neither dynamic
-registration nor Client ID Metadata Documents grant it: the host saves such a
-client with `Server.SaveClient`. Its client ID is the `client_id` the IdP
+registration nor Client ID Metadata Documents grant it. Configure a
+`private_key_jwt` client in `PreRegisteredClients` or `OAUTH_PRE_REGISTERED_CLIENTS`
+with that grant in `grant_types` (see [pre-registered clients](private-key-jwt.md#pre-registered-clients)),
+or save a client with `Server.SaveClient`. Its client ID is the `client_id` the IdP
 Authorization Server writes into the ID-JAGs for this server (§5.1).
 
 The Access Token Request carries the ID-JAG as `assertion` and authenticates the

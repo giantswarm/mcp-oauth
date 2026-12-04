@@ -122,7 +122,7 @@ func newTokenExchangeRequest(form url.Values) *http.Request {
 
 func newAuthenticatedTokenExchangeRequest(t *testing.T, handler *Handler, form url.Values) *http.Request {
 	t.Helper()
-	client := newMatrixClient(t, handler, "client_secret_basic")
+	client := newLocalExchangeClient(t, handler, "client_secret_basic")
 	request := newTokenExchangeRequest(form)
 	request.SetBasicAuth(client.client.ClientID, client.secret)
 	return request

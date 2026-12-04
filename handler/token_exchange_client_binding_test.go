@@ -21,6 +21,14 @@ func selfIssuedSubjectValidator() server.SubjectTokenValidator {
 	}}
 }
 
+func newLocalExchangeClient(t *testing.T, handler *Handler, method string) matrixClient {
+	t.Helper()
+	client := newMatrixClient(t, handler, method)
+	client.client.Scopes = []string{"read"}
+	require.NoError(t, handler.server.SaveClient(t.Context(), client.client))
+	return client
+}
+
 func issuedExchangeToken(t *testing.T, response *http.Response, body string) string {
 	t.Helper()
 	require.Equal(t, http.StatusOK, response.StatusCode, body)
@@ -42,7 +50,7 @@ func TestSelfIssuedExchangeBindsAuthenticatedClient(t *testing.T) {
 	for _, method := range []string{"client_secret_basic", "client_secret_post", "private_key_jwt"} {
 		t.Run(method, func(t *testing.T) {
 			handler, logs := setupTokenExchangeHandler(t, withSubjectValidator(selfIssuedSubjectValidator()))
-			client := newMatrixClient(t, handler, method)
+			client := newLocalExchangeClient(t, handler, method)
 			logs.Reset()
 
 			recorder := matrixTokenRequest(t, handler, client, method, happyExchangeForm())
@@ -81,7 +89,7 @@ func TestSelfIssuedExchangeRejectsUnauthenticatedClients(t *testing.T) {
 	require.Equal(t, "invalid_client", decodeErrorResponse(t, recorder).Error)
 	require.Empty(t, recorder.Header().Get("WWW-Authenticate"))
 
-	confidential := newMatrixClient(t, handler, "client_secret_basic")
+	confidential := newLocalExchangeClient(t, handler, "client_secret_basic")
 	wrongSecret := matrixTokenRequest(t, handler, matrixClient{client: confidential.client, secret: "wrong"}, "client_secret_basic", happyExchangeForm())
 	require.Equal(t, http.StatusUnauthorized, wrongSecret.Code, wrongSecret.Body.String())
 	require.Equal(t, "invalid_client", decodeErrorResponse(t, wrongSecret).Error)
@@ -95,7 +103,7 @@ func TestSelfIssuedExchangeRejectsUnauthenticatedClients(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, recorder.Code, recorder.Body.String())
 	require.Equal(t, "unauthorized_client", decodeErrorResponse(t, recorder).Error)
 
-	deleted := newMatrixClient(t, handler, "client_secret_post")
+	deleted := newLocalExchangeClient(t, handler, "client_secret_post")
 	require.NoError(t, handler.server.DeleteClient(t.Context(), deleted.client.ClientID))
 	recorder = matrixTokenRequest(t, handler, deleted, "client_secret_post", happyExchangeForm())
 	require.Equal(t, http.StatusBadRequest, recorder.Code, recorder.Body.String())
@@ -104,8 +112,8 @@ func TestSelfIssuedExchangeRejectsUnauthenticatedClients(t *testing.T) {
 
 func TestSelfIssuedExchangeTokenLifecycleFollowsOwningClient(t *testing.T) {
 	handler, _ := setupTokenExchangeHandler(t, withSubjectValidator(selfIssuedSubjectValidator()))
-	owner := newMatrixClient(t, handler, "client_secret_basic")
-	other := newMatrixClient(t, handler, "client_secret_basic")
+	owner := newLocalExchangeClient(t, handler, "client_secret_basic")
+	other := newLocalExchangeClient(t, handler, "client_secret_basic")
 
 	issue := func(client matrixClient) string {
 		recorder := matrixTokenRequest(t, handler, client, "client_secret_basic", happyExchangeForm())
@@ -135,8 +143,8 @@ func TestSelfIssuedExchangeTokenLifecycleFollowsOwningClient(t *testing.T) {
 
 func TestSelfIssuedExchangeAdmitsOnlyRegisteredConfidentialClients(t *testing.T) {
 	handler, logs := setupTokenExchangeHandler(t, withSubjectValidator(selfIssuedSubjectValidator()))
-	confidential := newMatrixClient(t, handler, "client_secret_basic")
-	retired := newMatrixClient(t, handler, "client_secret_basic")
+	confidential := newLocalExchangeClient(t, handler, "client_secret_basic")
+	retired := newLocalExchangeClient(t, handler, "client_secret_basic")
 	require.NoError(t, handler.server.DeleteClient(t.Context(), retired.client.ClientID))
 	public, _, err := handler.server.RegisterClient(t.Context(), "public", "public", "",
 		[]string{"http://127.0.0.1:8080/callback"}, nil, "192.0.2.1", 100)

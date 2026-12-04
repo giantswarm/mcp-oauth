@@ -887,6 +887,7 @@ func TestSelfIssuedExchange_SubjectScopeCapsGrant(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, _ := newActorExchangeServer(t)
+			srv.Config.SupportedScopes = nil
 			srv.subjectValidators = map[string]SubjectTokenValidator{
 				SubjectTokenTypeIDToken: &stubTokenValidator{byToken: map[string]*SubjectIdentity{
 					"sub-tok": {

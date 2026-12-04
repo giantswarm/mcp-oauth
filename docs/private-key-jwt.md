@@ -42,13 +42,15 @@ An optional JWK `alg` must match the pin; `use` must be absent or `sig`, and
 
 A client can instead be registered out of band, from configuration
 (`server.Config.PreRegisteredClients`, or `OAUTH_PRE_REGISTERED_CLIENTS` with
-`oauthconfig`). Each entry is RFC 7591 §2 client metadata:
+`oauthconfig`). Each entry supplies a fixed `client_id` (RFC 6749 §2.2),
+RFC 7591 §2 client metadata, and the `token_endpoint_auth_signing_alg`
+metadata defined by OpenID Connect Dynamic Client Registration §2:
 
 ```json
 [{
   "client_id": "gateway",
   "client_name": "Gateway",
-  "grant_types": ["urn:ietf:params:oauth:grant-type:token-exchange"],
+  "grant_types": ["urn:ietf:params:oauth:grant-type:jwt-bearer"],
   "token_endpoint_auth_method": "private_key_jwt",
   "token_endpoint_auth_signing_alg": "ES256",
   "jwks": {"keys": [{"kty": "EC", "crv": "P-256", "kid": "gateway-2026-01", "x": "...", "y": "..."}]}
@@ -60,13 +62,24 @@ A client can instead be registered out of band, from configuration
 - `token_endpoint_auth_method` must be `private_key_jwt`, and `jwks` and
   `token_endpoint_auth_signing_alg` follow the rules above.
 - `grant_types` is required: `authorization_code` (with `redirect_uris`),
-  `refresh_token` and `urn:ietf:params:oauth:grant-type:token-exchange`.
+  `refresh_token`, `urn:ietf:params:oauth:grant-type:token-exchange` or
+  `urn:ietf:params:oauth:grant-type:jwt-bearer` for [ID-JAG redemption](id-jag.md).
+  This implementation requires `authorization_code` and `refresh_token` together
+  because its authorization-code flow issues refresh tokens. This is local
+  policy, not an OAuth requirement. Configured clients cannot use grants absent
+  from their `grant_types`, including interactive authorization and refresh.
+- `response_types`, when present, may contain only `code` and requires the
+  `authorization_code` grant. Other grants have no authorization-endpoint
+  response type. `scope`, when present, limits the client's allowed scopes.
 
 The server keeps these clients in memory, ahead of the client store, and never
-writes them to it. The configuration is their only source: a client removed or
-changed there is removed or changed at the next start, on every replica that
-reads it, and a stored client with the same `client_id` is ignored. They have
-no registration access token, so RFC 7592 management does not apply; rotate
+writes them to it. Configuration changes take effect at the next start of each
+replica. A configured client shadows a stored registration with the same
+`client_id`; removing the configuration reveals that stored registration again.
+Use distinct client IDs, or revoke and remove a conflicting stored registration
+before removing its configured replacement. Removing configuration alone does
+not revoke previously issued access tokens. Configured clients have no
+registration access token, so RFC 7592 management does not apply; rotate
 keys by publishing old and new keys in the configuration, switching the client
 to the new key, then removing the old one.
 
@@ -76,6 +89,10 @@ Send `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bear
 and `client_assertion=<signed compact JWT>` as form fields to the token endpoint
 for both code exchange and refresh. The same authentication works for revocation,
 introspection and token exchange, subject to their existing authorization rules.
+For ID-JAG redemption, `assertion` carries the IdP-issued authorization grant
+and `client_assertion` carries the client's own authentication JWT. They are
+different tokens with different issuers, subjects and validation rules (RFC 7523
+§2.1 and §2.2).
 Do not send Basic credentials or a client secret alongside an assertion.
 
 Discovery advertises authentication methods and signing algorithms separately
@@ -103,8 +120,9 @@ The signature must use the registered algorithm and a registered key matching
 the protected `kid`. If `kid` is absent, exactly one registered key is required.
 Keys or URLs in assertion headers never select a verification key.
 
-Invalid assertions return HTTP 401 `invalid_client`. Mixing assertions with
-secret credentials returns HTTP 400 `invalid_request`. Client lookup or replay
+Invalid body assertions return HTTP 400 `invalid_client`. Failed authentication
+through the Authorization header returns HTTP 401 with its scheme's challenge.
+Mixing assertions with secret credentials returns HTTP 400 `invalid_request`. Client lookup or replay
 storage outages return HTTP 503 with `Retry-After`, without consuming a grant.
 Audit events contain a specific failure reason without assertion contents.
 
@@ -121,8 +139,9 @@ application-supplied prefix. Entries are scoped to client and JTI, retained unti
 expiry plus skew, with TTL rounded up. Storage failures fail closed and remain
 retryable rather than being reported as invalid credentials.
 
-Use the RFC 7592 management endpoint and its registration access bearer token
-to replace the inline JWKS. For rotation, publish old and new keys together with
+Dynamically registered clients use the RFC 7592 management endpoint and their
+registration access bearer token to replace the inline JWKS. Configured clients
+update the configuration instead. For rotation, publish old and new keys together with
 distinct nonempty `kid` values, switch signing to the new key, then replace the
 set with only the new key. Management retains its separate bearer credential.
 Failed metadata validation leaves the existing registration unchanged.

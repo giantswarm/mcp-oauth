@@ -208,12 +208,12 @@ func loadClientMetadataFromEnv(prefix string, cfg *server.Config) error {
 // loadPreRegisteredClientsFromEnv reads PRE_REGISTERED_CLIENTS, a JSON array
 // of RFC 7591 client metadata. Unknown fields are refused: the operator writes
 // these, and a misspelt field would otherwise be dropped silently.
-func loadPreRegisteredClientsFromEnv(prefix string, cfg *server.Config) error {
+func loadPreRegisteredClientsFromEnv(prefix string, configuration *server.Config) error {
 	raw := os.Getenv(prefix + "PRE_REGISTERED_CLIENTS")
 	if raw == "" {
 		return nil
 	}
-	if err := decodeJSON(raw, &cfg.PreRegisteredClients); err != nil {
+	if err := decodeJSON(raw, &configuration.PreRegisteredClients); err != nil {
 		return fmt.Errorf("%sPRE_REGISTERED_CLIENTS: %w", prefix, err)
 	}
 	return nil

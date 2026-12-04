@@ -32,6 +32,9 @@ const exchangeBrokered = "brokered"
 // grantTypeAuthorizationCode is the authorization code grant (RFC 6749 §4.1).
 const grantTypeAuthorizationCode = "authorization_code"
 
+// responseTypeCode is the authorization code response type (RFC 6749 §4.1.1).
+const responseTypeCode = "code"
+
 // OAuth protocol parameters, JWT/OIDC claims, and token introspection fields
 // (RFC 6749, RFC 7519, RFC 7662).
 const (

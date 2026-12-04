@@ -37,7 +37,7 @@ type jwtBearerHarness struct {
 	client  matrixClient
 }
 
-func newJWTBearerHarness(t *testing.T, idPAuthorizationServer bool) *jwtBearerHarness {
+func newJWTBearerHarness(t *testing.T, idPAuthorizationServer bool, preRegisteredClients ...server.ClientMetadata) *jwtBearerHarness {
 	t.Helper()
 	idPKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
@@ -62,6 +62,7 @@ func newJWTBearerHarness(t *testing.T, idPAuthorizationServer bool) *jwtBearerHa
 		AccessTokenSigningKey:       signingKey,
 		AccessTokenSigningKeyID:     "as",
 		AccessTokenSigningAlgorithm: server.SigningAlgorithmES256,
+		PreRegisteredClients:        preRegisteredClients,
 	}, nil, server.WithTrustedIssuers([]server.TrustedIssuer{{
 		Issuer: jwtBearerTestIdP, JwksURL: jwksServer.URL, RootCAs: rootCAs,
 		AllowPrivateIPJWKS:     true, //nolint:staticcheck // the JWKS server is on loopback, which a host list does not lift

@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,26 +29,6 @@ const (
 	localhostIPv4Loopback = "127.0.0.1"
 	localhostIPv6Loopback = "::1"
 )
-
-// ClientMetadata represents OAuth client metadata fetched from a URL-based client_id
-// Implements draft-ietf-oauth-client-id-metadata-document-00
-type ClientMetadata struct {
-	ClientID                string   `json:"client_id"`
-	ClientName              string   `json:"client_name,omitempty"`
-	ClientURI               string   `json:"client_uri,omitempty"`
-	LogoURI                 string   `json:"logo_uri,omitempty"`
-	RedirectURIs            []string `json:"redirect_uris"`
-	GrantTypes              []string `json:"grant_types,omitempty"`
-	ResponseTypes           []string `json:"response_types,omitempty"`
-	TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method,omitempty"`
-	Scope                   string   `json:"scope,omitempty"`
-	Contacts                []string `json:"contacts,omitempty"`
-	JWKSURI                 string   `json:"jwks_uri,omitempty"`
-	// JWKS and TokenEndpointAuthSigningAlg are the inline public keys and the
-	// pinned alg of a private_key_jwt client (RFC 7591 §2, RFC 7523 §2.2).
-	JWKS                        json.RawMessage `json:"jwks,omitempty"`
-	TokenEndpointAuthSigningAlg string          `json:"token_endpoint_auth_signing_alg,omitempty"`
-}
 
 // isClientIDMetadataDocumentURL reports whether clientID satisfies the CIMD identifier restrictions.
 // Per draft-ietf-oauth-client-id-metadata-document-00:
@@ -468,8 +449,8 @@ func setClientMetadataDefaults(metadata *ClientMetadata) {
 	if len(metadata.GrantTypes) == 0 {
 		metadata.GrantTypes = []string{grantTypeAuthorizationCode}
 	}
-	if len(metadata.ResponseTypes) == 0 {
-		metadata.ResponseTypes = []string{"code"}
+	if len(metadata.ResponseTypes) == 0 && slices.Contains(metadata.GrantTypes, grantTypeAuthorizationCode) {
+		metadata.ResponseTypes = []string{responseTypeCode}
 	}
 	if metadata.TokenEndpointAuthMethod == "" {
 		metadata.TokenEndpointAuthMethod = "none" // Default for public clients

@@ -117,7 +117,7 @@ func (s *Server) RegisterClientWithKeys(ctx context.Context, clientName, clientT
 		RedirectURIs:                redirectURIs,
 		TokenEndpointAuthMethod:     tokenEndpointAuthMethod,
 		GrantTypes:                  []string{grantTypeAuthorizationCode, "refresh_token"},
-		ResponseTypes:               []string{"code"},
+		ResponseTypes:               []string{responseTypeCode},
 		ClientName:                  clientName,
 		Scopes:                      scopes,
 		CreatedAt:                   now,

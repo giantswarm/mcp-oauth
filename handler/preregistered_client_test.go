@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"testing"
 
 	"github.com/go-jose/go-jose/v4"
@@ -52,4 +53,38 @@ func TestPreRegisteredClientAuthenticatesAtTheTokenEndpoint(t *testing.T) {
 	response = matrixTokenRequest(t, handler, matrixClient{client: &storage.Client{ClientID: "gateway"}, key: key}, "private_key_jwt", brokeredExchangeForm())
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	require.Equal(t, "gateway", exchanger.gotReq.ClientID)
+}
+
+func TestPreRegisteredClientRedeemsIDJAG(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	jwks, err := json.Marshal(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "matrix", Algorithm: "ES256", Use: "sig"}}})
+	require.NoError(t, err)
+	harness := newJWTBearerHarness(t, true, server.ClientMetadata{
+		ClientID: "id-jag-client", GrantTypes: []string{server.GrantTypeJWTBearer},
+		TokenEndpointAuthMethod:     server.TokenEndpointAuthMethodPrivateKeyJWT,
+		TokenEndpointAuthSigningAlg: "ES256", JWKS: jwks,
+	})
+	harness.client = matrixClient{client: &storage.Client{ClientID: "id-jag-client"}, key: key}
+	for _, form := range []url.Values{
+		{"grant_type": {"authorization_code"}, "code": {"unused-code"}, "redirect_uri": {"https://client.example.test/callback"}},
+		{"grant_type": {"refresh_token"}, "refresh_token": {"unused-refresh"}},
+	} {
+		response := matrixTokenRequest(t, harness.handler, harness.client, "private_key_jwt", form)
+		require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+		require.Equal(t, "unauthorized_client", decodeErrorResponse(t, response).Error)
+	}
+	grant := harness.idJAG(t)
+	response := harness.request(t, "private_key_jwt", url.Values{"assertion": {grant}})
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
+	accessToken, ok := body["access_token"].(string)
+	require.True(t, ok)
+	_, err = harness.handler.server.ValidateToken(t.Context(), accessToken)
+	require.NoError(t, err)
+	require.NotContains(t, body, "refresh_token")
+	response = harness.request(t, "private_key_jwt", url.Values{"assertion": {grant}})
+	require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+	require.Equal(t, "invalid_grant", decodeErrorResponse(t, response).Error)
 }
