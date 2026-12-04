@@ -94,7 +94,36 @@ The ID-JAG's `email` is carried only
 when the ID-JAG also asserts `email_verified: true`, as for every other token
 this server issues.
 
-## Not supported
+## Outbound client
+
+`providers/oidc.IDJAGClient` composes RFC 8693 issuance and RFC 7523 redemption. The caller supplies the discovered backend issuer and token endpoint, the RFC 8707 resource, its IdP exchange credentials and an ES256 P-256 private key with its registered `kid`:
+
+```go
+client := oidc.NewIDJAGClient(oidc.TokenExchangeClientOptions{HTTPClient: httpClient})
+token, err := client.Exchange(ctx, oidc.IDJAGRequest{
+    TokenExchange: oidc.TokenExchangeRequest{
+        TokenEndpoint: "https://idp.example.com/token",
+        SubjectToken: idToken,
+        ConnectorID: "employees",
+        ClientID: "application",
+        ClientSecret: clientSecret,
+    },
+    Issuer: "https://authorization.example.com/",
+    TokenEndpoint: "https://authorization.example.com/token",
+    Resource: "https://api.example.com/mcp",
+    ClientID: "application",
+    ClientAssertionSigningKey: privateKey,
+    ClientAssertionKeyID: "installation-key",
+})
+```
+
+The issuance request always sends `resource` and the backend issuer as `audience`. Redemption uses the scopes in the ID-JAG, including any restriction applied by the IdP; it does not resend the original requested scope. Client authentication uses a fresh `client-authentication+jwt` assertion whose `aud` is that exact issuer, including its trailing slash, as required by [RFC 10070](https://www.rfc-editor.org/rfc/rfc10070.html). The client assertion is distinct from the ID-JAG: the client signs the former and the IdP signs the latter. The IdP grant's `client_id` must identify the client registered at the backend, including any audience-specific client mapping configured at the IdP.
+
+The client follows no token-endpoint redirects, bounds response sizes and exposes `IDJAGError` without response bodies or tokens in its error text. It returns an expiring bearer without a refresh token. The caller owns discovery, source-token refresh, key loading, cache isolation and renewal; another attempt obtains a fresh grant rather than replaying an ID-JAG.
+
+This client implements the single-resource, bearer-token profile of ID-JAG draft-06. Requiring HTTPS resources, positive `expires_in`, ES256 client authentication and no refresh token are client policy restrictions, not universal OAuth requirements. `connector_id` is a Dex extension, not an OAuth or MCP parameter. The returned scope is the authorization server's granted scope; callers must preserve it rather than substitute the requested scope.
+
+## Unsupported server features
 
 - Multi-tenant IdP Authorization Servers: configure only single-tenant issuers,
   where `iss` alone identifies the tenant (§6.1). Grants carrying `tenant` or
