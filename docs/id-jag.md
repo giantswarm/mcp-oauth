@@ -69,9 +69,11 @@ The request fails with `invalid_grant` unless the ID-JAG:
 - carries no `cnf`: sender-constrained ID-JAGs (§9.11) are not supported;
 - has not been presented before. Each `jti` is accepted once (§4.4.4), through
   the store set with `WithClientAssertionReplayStore`, which replicas must
-  share. `oauthconfig.Setup` uses the configured Valkey store automatically;
-  in-memory storage protects only one process. Direct `server.New` callers
-  must configure a shared replay store for replicas.
+  share. Server construction uses the token store's replay capability, then
+  the client store's; Valkey supplies it automatically, including through
+  `oauthconfig.Setup`. An explicit option takes precedence. Custom stores
+  without that capability require an explicit shared replay store for replicas;
+  the in-memory fallback protects only one process.
 
 The access token's `aud` is that resource and its `sub` the ID-JAG's `sub`
 (or the claim the issuer's `SubjectClaim` names). Its scope is the ID-JAG's
