@@ -352,8 +352,14 @@ config := &server.Config{
 |-------|------|---------|-------------|
 | `Issuer` | `string` | *required* | Canonical URL of your OAuth server |
 | `ResourceIdentifier` | `string` | `""` | Resource identifier for token audience binding (RFC 8707); defaults to `Issuer`. A `resource` parameter that is neither this value nor a `ResourceMetadataByPath` identifier is refused with `invalid_target` |
-| `SupportedScopes` | `[]string` | `nil` | Scopes this server supports |
+| `SupportedScopes` | `[]string` | `nil` | Discovery scopes and limits for authorization requests, ID-JAG redemption, and local token exchange for `PreRegisteredClients`; not a global issuance limit. See [scope policy](#scope-policy) |
 | `RequiredUpstreamScopes` | `[]string` | `nil` | Local policy adding scopes to every upstream authorization code request, for example Dex `federated:id`. Entries must be valid RFC 6749 scope tokens and accepted by the provider's scope resolver. This does not guarantee a grant or claims. Client grants and identity flows are unaffected; refreshes retain the original grant. Go-only, with no environment variable |
+
+### Scope Policy
+
+`SupportedScopes` supplies discovery metadata and limits authorization requests, ID-JAG redemption, and local token exchange for confidential clients in `PreRegisteredClients`. An empty list imposes no server-level scope restriction on those flows.
+
+Local token exchanges for stored clients retain their issuer and subject scope bounds; they do not enforce `SupportedScopes` or the stored client's scope list. Brokered exchanges use their audience and downstream scope policies. See [token exchange](token-exchange.md) for the applicable limits and defaults.
 
 ### Security Settings
 
