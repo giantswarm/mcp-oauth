@@ -30,9 +30,9 @@ type localAccessToken struct {
 	expiresAt time.Time
 }
 
-// issueLocalAccessToken signs the access token in describes and audits its
-// issuance. ctx must carry the exchange audit context.
-func (s *Server) issueLocalAccessToken(ctx context.Context, in localIssuance) (*localAccessToken, error) {
+// issueLocalAccessToken signs and audits an access token.
+// ctx must carry the exchange audit context.
+func (s *Server) issueLocalAccessToken(ctx context.Context, issuance localIssuance) (*localAccessToken, error) {
 	now := time.Now().UTC()
 	ttl := time.Duration(s.Config.AccessTokenTTL) * time.Second
 	if ttl <= 0 {
@@ -42,47 +42,47 @@ func (s *Server) issueLocalAccessToken(ctx context.Context, in localIssuance) (*
 	jti := generateRandomToken()
 
 	exchange, _ := ctx.Value(exchangeAuditContextKey{}).(exchangeAuditContext)
-	auditDetails := in.auditDetails
+	auditDetails := issuance.auditDetails
 	auditDetails[paramGrantType] = exchange.grantType
 	auditDetails[logKeySessionID] = exchange.sessionID
-	auditDetails[paramAudience] = in.audience
-	auditDetails[paramScope] = in.scope
+	auditDetails[paramAudience] = issuance.audience
+	auditDetails[paramScope] = issuance.scope
 	auditDetails[claimJTI] = jti
-	auditDetails[paramClientID] = in.clientID
-	if in.act != nil {
-		auditDetails["actor_iss"] = in.act.Iss
-		auditDetails["actor_sub_hash"] = helpers.HashForLogging(in.act.Sub)
+	auditDetails[paramClientID] = issuance.clientID
+	if issuance.act != nil {
+		auditDetails["actor_iss"] = issuance.act.Iss
+		auditDetails["actor_sub_hash"] = helpers.HashForLogging(issuance.act.Sub)
 	}
 
 	value, err := s.accessTokenIssuer.Issue(ctx, AccessTokenClaims{
-		Subject:       in.identity.Subject,
-		ClientID:      in.clientID,
-		Audience:      in.audience,
-		Scopes:        strings.Fields(in.scope),
+		Subject:       issuance.identity.Subject,
+		ClientID:      issuance.clientID,
+		Audience:      issuance.audience,
+		Scopes:        strings.Fields(issuance.scope),
 		IssuedAt:      now,
 		ExpiresAt:     expiresAt,
 		JTI:           jti,
-		Act:           in.act,
-		JKT:           in.dpopJKT,
-		Email:         in.options.Email,
-		EmailVerified: in.options.EmailVerified,
-		Name:          in.options.Name,
-		Groups:        in.options.Groups,
-		Extra:         in.options.Extra,
+		Act:           issuance.act,
+		JKT:           issuance.dpopJKT,
+		Email:         issuance.options.Email,
+		EmailVerified: issuance.options.EmailVerified,
+		Name:          issuance.options.Name,
+		Groups:        issuance.options.Groups,
+		Extra:         issuance.options.Extra,
 	})
 	if err != nil {
 		auditDetails[logKeyReason] = "access_token_issue_failed"
 		auditDetails[logKeySeverity] = severityWarning
 		s.Auditor.LogEvent(ctx, security.Event{
-			Type: security.EventAuthFailure, UserID: in.identity.Subject, ClientID: in.clientID, Details: auditDetails,
+			Type: security.EventAuthFailure, UserID: issuance.identity.Subject, ClientID: issuance.clientID, Details: auditDetails,
 		})
 		return nil, fmt.Errorf("failed to issue access token: %w", err)
 	}
 
 	s.Logger.Debug("issued access token", paramGrantType, exchange.grantType,
-		"aud", in.audience, paramScope, in.scope, "exp", expiresAt, "delegated", in.act != nil)
+		"aud", issuance.audience, paramScope, issuance.scope, "exp", expiresAt, "delegated", issuance.act != nil)
 	s.Auditor.LogEvent(ctx, security.Event{
-		Type: security.EventTokenIssued, UserID: in.identity.Subject, ClientID: in.clientID, Details: auditDetails,
+		Type: security.EventTokenIssued, UserID: issuance.identity.Subject, ClientID: issuance.clientID, Details: auditDetails,
 	})
 	return &localAccessToken{value: value, expiresAt: expiresAt}, nil
 }

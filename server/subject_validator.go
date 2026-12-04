@@ -205,7 +205,8 @@ type TrustedIssuer struct {
 	// An ID-JAG names this server's issuer as aud, so AllowedAudiences does not
 	// apply to it. The issuer is taken as single-tenant: iss alone identifies
 	// the tenant (§6.1). It requires JWT access tokens and the authorization
-	// server.
+	// server. Grants carrying tenant or aud_tenant are refused because this
+	// server does not resolve multi-tenant identities.
 	IdPAuthorizationServer bool
 }
 

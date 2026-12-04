@@ -188,10 +188,12 @@ func TestExchangeIDJAG_RefusesInvalidGrant(t *testing.T) {
 		{name: "access token typ", entry: idP, typ: "at+jwt"},
 		{name: "aud is another server", entry: idP, mutate: func(c map[string]any) { c["aud"] = "https://other.example.com" }},
 		{name: "aud is the resource", entry: idP, mutate: func(c map[string]any) { c["aud"] = idJAGTestResource }},
+		{name: "aud with trailing slash", entry: idP, mutate: func(c map[string]any) { c["aud"] = idJAGTestIssuer + "/" }},
 		{name: "aud array with two elements", entry: idP, mutate: func(c map[string]any) { c["aud"] = []string{idJAGTestIssuer, "https://other.example.com"} }},
 		{name: "client_id of another client", entry: idP, mutate: func(c map[string]any) { c["client_id"] = "other" }},
 		{name: "no client_id", entry: idP, mutate: func(c map[string]any) { delete(c, "client_id") }},
 		{name: "no sub", entry: idP, mutate: func(c map[string]any) { delete(c, "sub") }},
+		{name: "no sub with subject mapping", entry: TrustedIssuer{IdPAuthorizationServer: true, SubjectClaim: "email"}, mutate: func(c map[string]any) { delete(c, "sub") }},
 		{name: "no jti", entry: idP, mutate: func(c map[string]any) { delete(c, "jti") }},
 		{name: "no iat", entry: idP, mutate: func(c map[string]any) { delete(c, "iat") }},
 		{name: "no exp", entry: idP, mutate: func(c map[string]any) { delete(c, "exp") }},
@@ -201,11 +203,19 @@ func TestExchangeIDJAG_RefusesInvalidGrant(t *testing.T) {
 		}},
 		{name: "cnf", entry: idP, mutate: func(c map[string]any) { c["cnf"] = map[string]any{"jkt": "thumbprint"} }},
 		{name: "no resource", entry: idP, mutate: func(c map[string]any) { delete(c, "resource") }},
+		{name: "resource with trailing slash", entry: idP, mutate: func(c map[string]any) { c["resource"] = idJAGTestResource + "/" }},
+		{name: "tenant", entry: idP, mutate: func(c map[string]any) { c["tenant"] = "other" }},
+		{name: "aud_tenant", entry: idP, mutate: func(c map[string]any) { c["aud_tenant"] = "other" }},
+		{name: "authorization_details", entry: idP, mutate: func(c map[string]any) { c["authorization_details"] = []any{map[string]any{"type": "payment"}} }},
+		{name: "scope array", entry: idP, mutate: func(c map[string]any) { c["scope"] = []string{"mcp"} }},
+		{name: "scope with tab", entry: idP, mutate: func(c map[string]any) { c["scope"] = "mcp\tadmin" }},
+		{name: "empty scope claim", entry: idP, mutate: func(c map[string]any) { c["scope"] = "" }},
 		{name: "resource of another server", entry: idP, mutate: func(c map[string]any) { c["resource"] = "https://other.example.com/mcp" }},
 		{name: "resource array naming another server", entry: idP, mutate: func(c map[string]any) {
 			c["resource"] = []string{idJAGTestResource, "https://other.example.com/mcp"}
 		}},
 		{name: "empty resource array", entry: idP, mutate: func(c map[string]any) { c["resource"] = []string{} }},
+		{name: "duplicate resources", entry: idP, mutate: func(c map[string]any) { c["resource"] = []string{idJAGTestResource, idJAGTestResource} }},
 		{name: "claim outside AllowedClaims", entry: TrustedIssuer{IdPAuthorizationServer: true, AllowedClaims: map[string]string{"email": "*@corp.example"}}},
 	}
 	for _, tt := range tests {
@@ -221,6 +231,7 @@ func TestExchangeIDJAG_RefusesInvalidGrant(t *testing.T) {
 			}
 			_, _, err := h.exchange(t, h.sign(t, typ, claims))
 			require.ErrorIs(t, err, ErrInvalidGrant)
+			require.True(t, containsAuditEvent(h.audit.String(), security.EventAuthFailure))
 		})
 	}
 }
@@ -268,6 +279,8 @@ func TestExchangeIDJAG_RequestedScopeOnlyNarrows(t *testing.T) {
 		{name: "beyond the scope claim", idJAGScope: "mcp", requested: "mcp admin", wantErr: ErrInvalidScope},
 		{name: "beyond AllowedScopes", allowedScopes: []string{"mcp"}, idJAGScope: "mcp admin", requested: "admin", wantErr: ErrInvalidScope},
 		{name: "nothing granted to narrow", requested: "mcp", wantErr: ErrInvalidScope},
+		{name: "invalid scope separator", idJAGScope: "mcp admin", requested: "mcp\tadmin", wantErr: ErrInvalidScope},
+		{name: "empty scope token", idJAGScope: "mcp admin", requested: "mcp  admin", wantErr: ErrInvalidScope},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -298,6 +311,32 @@ func TestExchangeIDJAG_RefusedScopeDoesNotSpendTheJTI(t *testing.T) {
 	_, scope, err := h.exchange(t, assertion)
 	require.NoError(t, err)
 	require.Equal(t, "mcp", scope)
+}
+
+func TestExchangeIDJAG_AppliesServerAndClientScopeRestrictions(t *testing.T) {
+	for _, restriction := range []string{"server", "client"} {
+		t.Run(restriction, func(t *testing.T) {
+			h := newIDJAGHarness(t, TrustedIssuer{IdPAuthorizationServer: true})
+			if restriction == "server" {
+				h.srv.Config.SupportedScopes = []string{"mcp"}
+			} else {
+				client, err := h.store.GetClient(t.Context(), idJAGTestClient)
+				require.NoError(t, err)
+				client.Scopes = []string{"mcp"}
+				require.NoError(t, h.store.SaveClient(t.Context(), client))
+			}
+			claims := idJAGClaims()
+			claims["scope"] = "mcp admin"
+			assertion := h.sign(t, idJAGType, claims)
+			_, _, err := h.exchangeScope(t, assertion, "admin")
+			require.ErrorIs(t, err, ErrInvalidScope)
+			require.Contains(t, h.audit.String(), "id_jag_scope_not_granted")
+			accessToken, scope, err := h.exchange(t, assertion)
+			require.NoError(t, err)
+			require.Equal(t, "mcp", scope)
+			require.Equal(t, "mcp", accessToken["scope"])
+		})
+	}
 }
 
 func TestExchangeIDJAG_RequiresConfidentialClientRegisteredForTheGrant(t *testing.T) {

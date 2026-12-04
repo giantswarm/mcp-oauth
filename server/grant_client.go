@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"github.com/giantswarm/mcp-oauth/storage"
 )
 
 // clientRefusal is why a client may not use a grant.
@@ -61,40 +63,33 @@ func (e *grantClientError) auditReason() string {
 // whose registered grant_types (RFC 7591 §2) include grantType. The caller
 // authenticates the client. A refusal is audited and returned as a
 // grantClientError.
-func (s *Server) checkGrantClient(ctx context.Context, clientID, grantType string) error {
-	refusal, err := s.grantClientRefusal(ctx, clientID, grantType)
-	if err != nil || refusal == "" {
-		return err
+func (s *Server) checkGrantClient(ctx context.Context, clientID, grantType string) (*storage.Client, error) {
+	refuse := func(reason clientRefusal) (*storage.Client, error) {
+		refused := &grantClientError{grantType: grantType, refusal: reason}
+		s.auditLocalExchangeFailure(ctx, "", exchangeFailureReason(refused.auditReason()))
+		return nil, refused
 	}
-	refused := &grantClientError{grantType: grantType, refusal: refusal}
-	s.auditLocalExchangeFailure(ctx, "", exchangeFailureReason(refused.auditReason()))
-	return refused
-}
-
-// grantClientRefusal returns why clientID may not use grantType, or "" when it
-// may. Only a storage outage is returned as an error.
-func (s *Server) grantClientRefusal(ctx context.Context, clientID, grantType string) (clientRefusal, error) {
 	if clientID == "" {
-		return clientRefusalMissing, nil
+		return refuse(clientRefusalMissing)
 	}
 	client, err := s.GetRegisteredClient(ctx, clientID)
 	if errors.Is(err, ErrStorageUnavailable) {
-		return "", err
+		return nil, err
 	}
 	if err != nil || client == nil {
-		return clientRefusalUnknown, nil
+		return refuse(clientRefusalUnknown)
 	}
 	if !client.IsConfidential() {
-		return clientRefusalPublic, nil
+		return refuse(clientRefusalPublic)
 	}
 	if !slices.Contains(client.GrantTypes, grantType) {
-		return clientRefusalNotRegistered, nil
+		return refuse(clientRefusalNotRegistered)
 	}
 	if err := s.checkClientRevocation(ctx, clientID); err != nil {
 		if errors.Is(err, ErrStorageUnavailable) {
-			return "", err
+			return nil, err
 		}
-		return clientRefusalRevoked, nil
+		return refuse(clientRefusalRevoked)
 	}
-	return "", nil
+	return client, nil
 }

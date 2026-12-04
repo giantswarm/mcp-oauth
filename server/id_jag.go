@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -87,8 +88,8 @@ func (s *Server) AcceptsIDJAGs() bool {
 // The access token's aud is that resource. Its scope is the requested scope,
 // or else the ID-JAG's scope claim bounded by the issuer's AllowedScopes. Its email is carried only when
 // the ID-JAG asserts email_verified. No refresh token is issued (§4.4.4).
-func (s *Server) ExchangeIDJAG(ctx context.Context, req IDJAGAccessTokenRequest) (*oauth2.Token, string, error) {
-	ctx = withExchangeAuditContext(ctx, GrantTypeJWTBearer, req.ClientID, "")
+func (s *Server) ExchangeIDJAG(ctx context.Context, request IDJAGAccessTokenRequest) (*oauth2.Token, string, error) {
+	ctx = withExchangeAuditContext(ctx, GrantTypeJWTBearer, request.ClientID, "")
 	refuse := func(reason string) error {
 		s.auditLocalExchangeFailure(ctx, "", exchangeFailureReason(reason))
 		return ErrInvalidGrant
@@ -96,24 +97,25 @@ func (s *Server) ExchangeIDJAG(ctx context.Context, req IDJAGAccessTokenRequest)
 	if !s.AcceptsIDJAGs() {
 		return nil, "", refuse("id_jag_not_accepted")
 	}
-	if err := s.checkGrantClient(ctx, req.ClientID, GrantTypeJWTBearer); err != nil {
+	client, err := s.checkGrantClient(ctx, request.ClientID, GrantTypeJWTBearer)
+	if err != nil {
 		return nil, "", err
 	}
 
-	identity, err := s.trustedIssuerValidator.verifyIDJAG(ctx, req.Assertion, s.Config.Issuer)
+	identity, err := s.trustedIssuerValidator.verifyIDJAG(ctx, request.Assertion, s.Config.Issuer)
 	if errors.Is(err, ErrProviderUnavailable) || isTransientProviderError(err) {
-		return nil, "", s.providerUnavailable(ctx, "ID-JAG validation", "", req.ClientID, err)
+		return nil, "", s.providerUnavailable(ctx, "ID-JAG validation", "", request.ClientID, err)
 	}
 	if err != nil {
 		s.Logger.Debug("ID-JAG refused", logKeyError, err)
 		return nil, "", refuse("id_jag_invalid")
 	}
-	resource, reason := s.checkIDJAGClaims(identity, req.ClientID)
+	resource, reason := s.checkIDJAGClaims(identity, request.ClientID)
 	if reason != "" {
 		return nil, "", refuse(reason)
 	}
 
-	grantedScope, err := grantIDJAGScope(req.Scope, exchangeScopeEnvelope(identity.SubjectIdentity))
+	grantedScope, err := grantIDJAGScope(request.Scope, s.idJAGScopeEnvelope(identity.SubjectIdentity, client.Scopes))
 	if err != nil {
 		s.auditLocalExchangeFailure(ctx, identity.Subject, exchangeFailureReason("id_jag_scope_not_granted"))
 		return nil, "", err
@@ -132,11 +134,11 @@ func (s *Server) ExchangeIDJAG(ctx context.Context, req IDJAGAccessTokenRequest)
 	}
 	token, err := s.issueLocalAccessToken(ctx, localIssuance{
 		identity:     identity.SubjectIdentity,
-		clientID:     req.ClientID,
+		clientID:     request.ClientID,
 		audience:     resource,
 		scope:        grantedScope,
 		act:          priorActorChain(identity.SubjectIdentity),
-		dpopJKT:      req.DPoPJKT,
+		dpopJKT:      request.DPoPJKT,
 		options:      options,
 		auditDetails: map[string]any{"assertion_iss": identity.Issuer},
 	})
@@ -145,9 +147,22 @@ func (s *Server) ExchangeIDJAG(ctx context.Context, req IDJAGAccessTokenRequest)
 	}
 	return &oauth2.Token{
 		AccessToken: token.value,
-		TokenType:   tokenTypeForKeyBinding(req.DPoPJKT),
+		TokenType:   tokenTypeForKeyBinding(request.DPoPJKT),
 		Expiry:      token.expiresAt,
 	}, grantedScope, nil
+}
+
+func (s *Server) idJAGScopeEnvelope(identity *SubjectIdentity, clientScopes []string) []string {
+	envelope := exchangeScopeEnvelope(identity)
+	for _, restriction := range [][]string{s.Config.SupportedScopes, clientScopes} {
+		if envelope != nil && len(restriction) > 0 {
+			envelope = intersectScopes(envelope, restriction)
+			if envelope == nil {
+				envelope = []string{}
+			}
+		}
+	}
+	return envelope
 }
 
 // checkIDJAGClaims applies the claim rules of §4.4.1 to a verified ID-JAG
@@ -156,11 +171,11 @@ func (s *Server) ExchangeIDJAG(ctx context.Context, req IDJAGAccessTokenRequest)
 func (s *Server) checkIDJAGClaims(identity *idJAGIdentity, clientID string) (resource, refusal string) {
 	claims := identity.Claims
 	switch {
-	case len(claims.Audience) != 1:
+	case len(claims.Audience) != 1 || claims.Audience[0] != s.Config.Issuer:
 		return "", "id_jag_aud_invalid"
 	case claims.ClientID != clientID:
 		return "", "id_jag_client_id_mismatch"
-	case identity.Subject == "":
+	case claims.Subject == "" || identity.Subject == "":
 		return "", "id_jag_sub_missing"
 	case claims.IssuedAt == nil, claims.Expiry == nil, claims.ID == "":
 		return "", "id_jag_registered_claim_missing"
@@ -181,11 +196,25 @@ func grantIDJAGScope(requestedScope string, envelope []string) (string, error) {
 	if requestedScope == "" {
 		return grantedExchangeScope("", envelope)
 	}
-	requested := strings.Fields(requestedScope)
-	if len(intersectScopes(requested, envelope)) != len(requested) {
+	if err := validateIDJAGScope(requestedScope); err != nil {
 		return "", ErrInvalidScope
 	}
+	requested := strings.Split(requestedScope, " ")
+	for _, scope := range requested {
+		if !slices.Contains(envelope, scope) {
+			return "", ErrInvalidScope
+		}
+	}
 	return strings.Join(requested, " "), nil
+}
+
+func validateIDJAGScope(scope string) error {
+	for scopeToken := range strings.SplitSeq(scope, " ") {
+		if err := validateScopeFormat(scopeToken); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // servesResources reports whether resources is non-empty and names only this
@@ -193,7 +222,7 @@ func grantIDJAGScope(requestedScope string, envelope []string) (string, error) {
 func (s *Server) servesResources(resources []string) bool {
 	served := s.Config.GetResourceIdentifier()
 	for _, resource := range resources {
-		if _, err := parseResourceURI(resource); err != nil || !resourcesMatch(resource, served) {
+		if _, err := parseResourceURI(resource); err != nil || resource != served {
 			return false
 		}
 	}
@@ -253,12 +282,33 @@ func (v *OIDCValidator) verifyIDJAG(ctx context.Context, assertion, issuer strin
 	if err != nil {
 		return nil, err
 	}
+	if err := checkIDJAGAuthorizationClaims(raw); err != nil {
+		return nil, err
+	}
 	resource, err := resourceClaim(raw["resource"])
 	if err != nil {
 		return nil, err
 	}
 	_, hasConfirmation := raw["cnf"]
 	return &idJAGIdentity{SubjectIdentity: identity, resource: resource, hasConfirmation: hasConfirmation}, nil
+}
+
+func checkIDJAGAuthorizationClaims(claims map[string]any) error {
+	// This server has no tenant resolution or rich authorization policy.
+	// Dropping either context could change the authorized principal or access.
+	for _, unsupportedClaim := range []string{"tenant", "aud_tenant", "authorization_details"} {
+		if _, present := claims[unsupportedClaim]; present {
+			return fmt.Errorf("unsupported ID-JAG claim %q", unsupportedClaim)
+		}
+	}
+	if scope, present := claims["scope"]; present {
+		scopeString, ok := scope.(string)
+		if !ok {
+			return errors.New("ID-JAG scope must be a string")
+		}
+		return validateIDJAGScope(scopeString)
+	}
+	return nil
 }
 
 // resourceClaim decodes a resource claim: a string, or a non-empty array of
@@ -275,6 +325,9 @@ func resourceClaim(value any) ([]string, error) {
 			resource, ok := element.(string)
 			if !ok {
 				return nil, errors.New("resource claim: array element is not a string")
+			}
+			if slices.Contains(resources, resource) {
+				return nil, errors.New("resource claim: duplicate identifier")
 			}
 			resources = append(resources, resource)
 		}

@@ -101,8 +101,8 @@ With `OAUTH_ACCESS_TOKEN_FORMAT=jwt` (or `Server.AccessTokenFormat` set to
 2. else a P-256 key derived from the encryption key
    (`security.Encryptor.AccessTokenSigningKey`, HKDF-SHA256 with a fixed,
    versioned label), so every replica sharing the encryption key signs with the
-   same key and its tokens survive restarts. Valkey storage always takes this
-   path, as it requires the encryption key;
+   same key and its tokens survive restarts. Valkey storage takes this
+   path when no signing key is configured, as it requires the encryption key;
 3. else, with in-memory storage and no encryption key, a P-256 key generated at
    startup. A restart replaces it, as it replaces every stored token.
 

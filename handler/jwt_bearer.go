@@ -28,11 +28,15 @@ func (h *Handler) handleJWTBearerGrant(w http.ResponseWriter, r *http.Request, c
 		instrumentation.SetSpanError(span, description)
 		h.writeError(w, constants.ErrorCodeInvalidRequest, description, http.StatusBadRequest)
 	}
-	if len(r.Form["assertion"]) == 0 {
+	if r.PostForm.Get("assertion") == "" {
 		invalidRequest("jwt_bearer_assertion_missing", "assertion is required")
 		return
 	}
 	for _, parameter := range []string{"assertion", paramScope} {
+		if r.URL.Query().Has(parameter) {
+			invalidRequest("jwt_bearer_query_parameter", parameter+" must be in the form body")
+			return
+		}
 		if len(r.Form[parameter]) > 1 {
 			invalidRequest("jwt_bearer_duplicate_parameter", parameter+" must not be repeated")
 			return

@@ -93,6 +93,9 @@ func Setup(settings Settings, options ...server.Option) (*Runtime, func(context.
 	if err != nil {
 		return nil, nil, err
 	}
+	if persistentStore, ok := store.(*valkey.Store); ok {
+		options = append([]server.Option{server.WithClientAssertionReplayStore(persistentStore.ClientAssertionReplayStore())}, options...)
+	}
 	if settings.Instrumentation != nil {
 		options = append(options, server.WithInstrumentation(settings.Instrumentation))
 	}

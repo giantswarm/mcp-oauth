@@ -125,11 +125,7 @@ const (
 )
 
 func deriveKey(secret, salt []byte, info string) ([]byte, error) {
-	return deriveBytes(secret, salt, info, keySize)
-}
-
-func deriveBytes(secret, salt []byte, info string, size int) ([]byte, error) {
-	return hkdf.Key(sha256.New, secret, salt, info, size)
+	return hkdf.Key(sha256.New, secret, salt, info, keySize)
 }
 
 // deriveP256Key derives a P-256 private key from secret: 40 bytes of HKDF
@@ -137,7 +133,7 @@ func deriveBytes(secret, salt []byte, info string, size int) ([]byte, error) {
 // which keeps the bias negligible.
 func deriveP256Key(secret []byte, info string) (*ecdsa.PrivateKey, error) {
 	const seedSize = 40
-	seed, err := deriveBytes(secret, nil, info, seedSize)
+	seed, err := hkdf.Key(sha256.New, secret, nil, info, seedSize)
 	if err != nil {
 		return nil, err
 	}

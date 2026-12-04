@@ -166,7 +166,7 @@ func (s *Server) SelfIssuedExchange(ctx context.Context, req SelfIssuedExchangeR
 		return nil, ErrExchangeRateLimited
 	}
 
-	if err := s.checkGrantClient(ctx, req.ClientID, GrantTypeTokenExchange); err != nil {
+	if _, err := s.checkGrantClient(ctx, req.ClientID, GrantTypeTokenExchange); err != nil {
 		return nil, err
 	}
 

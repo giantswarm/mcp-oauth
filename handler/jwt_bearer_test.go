@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,7 +54,7 @@ func newJWTBearerHarness(t *testing.T, idPAuthorizationServer bool) *jwtBearerHa
 	srv, err := server.New(mock.NewProvider(), store, store, store, &server.Config{
 		Issuer:                      jwtBearerTestIssuer,
 		ResourceIdentifier:          jwtBearerTestResource,
-		SupportedScopes:             []string{"mcp"},
+		SupportedScopes:             []string{"mcp", "read"},
 		AccessTokenFormat:           server.AccessTokenFormatJWT,
 		AccessTokenSigningKey:       signingKey,
 		AccessTokenSigningKeyID:     "as",
@@ -69,6 +70,7 @@ func newJWTBearerHarness(t *testing.T, idPAuthorizationServer bool) *jwtBearerHa
 	handler := New(srv, nil)
 	client := newMatrixClient(t, handler, "client_secret_basic")
 	client.client.GrantTypes = append(client.client.GrantTypes, server.GrantTypeJWTBearer)
+	client.client.Scopes = []string{"mcp", "read"}
 	require.NoError(t, srv.SaveClient(t.Context(), client.client))
 	return &jwtBearerHarness{handler: handler, idPKey: idPKey, client: client}
 }
@@ -129,6 +131,11 @@ func TestJWTBearerGrant_Errors(t *testing.T) {
 			wantStatus: http.StatusBadRequest, wantError: "invalid_request",
 		},
 		{
+			name: "empty assertion", method: "client_secret_basic",
+			form:       func(*jwtBearerHarness) url.Values { return url.Values{"assertion": {""}} },
+			wantStatus: http.StatusBadRequest, wantError: "invalid_request",
+		},
+		{
 			name: "repeated assertion", method: "client_secret_basic",
 			form:       func(h *jwtBearerHarness) url.Values { return url.Values{"assertion": {h.idJAG(t), h.idJAG(t)}} },
 			wantStatus: http.StatusBadRequest, wantError: "invalid_request",
@@ -161,6 +168,17 @@ func TestJWTBearerGrant_Errors(t *testing.T) {
 			require.Equal(t, tt.wantError, decodeErrorResponse(t, response).Error)
 		})
 	}
+}
+
+func TestJWTBearerGrant_RefusesAssertionInQuery(t *testing.T) {
+	harness := newJWTBearerHarness(t, true)
+	form := url.Values{"grant_type": {server.GrantTypeJWTBearer}}
+	request := httptest.NewRequest(http.MethodPost, "/oauth/token?assertion="+url.QueryEscape(harness.idJAG(t)), strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response := httptest.NewRecorder()
+	harness.handler.ServeToken(response, request)
+	require.Equal(t, http.StatusBadRequest, response.Code)
+	require.Equal(t, "invalid_request", decodeErrorResponse(t, response).Error)
 }
 
 func TestJWTBearerGrant_ScopeNarrowsTheGrant(t *testing.T) {

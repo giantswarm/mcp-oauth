@@ -69,24 +69,39 @@ The request fails with `invalid_grant` unless the ID-JAG:
 - carries no `cnf`: sender-constrained ID-JAGs (§9.11) are not supported;
 - has not been presented before. Each `jti` is accepted once (§4.4.4), through
   the store set with `WithClientAssertionReplayStore`, which replicas must
-  share.
+  share. `oauthconfig.Setup` uses the configured Valkey store automatically;
+  in-memory storage protects only one process. Direct `server.New` callers
+  must configure a shared replay store for replicas.
 
 The access token's `aud` is that resource and its `sub` the ID-JAG's `sub`
 (or the claim the issuer's `SubjectClaim` names). Its scope is the ID-JAG's
-`scope`, bounded by the issuer's `AllowedScopes`; `invalid_scope` when nothing
+`scope`, bounded by the issuer's `AllowedScopes`, the server's `SupportedScopes`
+and the registered client's scopes; `invalid_scope` when nothing
 remains. The request may carry a `scope` parameter to narrow that scope (RFC
 7521 §4.1): every scope it names must be among the scopes the ID-JAG grants,
 otherwise the request fails with `invalid_scope`. An ID-JAG without a `scope`
 claim, from an issuer without `AllowedScopes`, grants no scope, so nothing can
-be requested with it. An `act` claim is carried over. The ID-JAG's `email` is carried only
+be requested with it. An `act` claim is carried over under the existing trusted
+issuer actor policy, using RFC 8693 §4.1 semantics. This is a local extension:
+ID-JAG draft-06 §9.10 leaves actor delegation to profiles and extensions.
+The ID-JAG's `email` is carried only
 when the ID-JAG also asserts `email_verified: true`, as for every other token
 this server issues.
 
 ## Not supported
 
-- Multi-tenant IdP Authorization Servers: the issuer is taken as single-tenant,
-  so `iss` alone identifies the tenant (§6.1), and `tenant`, `aud_tenant` and
-  `aud_sub` are ignored.
-- `authorization_details` (RFC 9396) is ignored, which §4.4.1 allows.
+- Multi-tenant IdP Authorization Servers: configure only single-tenant issuers,
+  where `iss` alone identifies the tenant (§6.1). Grants carrying `tenant` or
+  `aud_tenant` are rejected with `invalid_grant` rather than resolving a subject
+  without its tenant context. `aud_sub` is not used for subject resolution.
+- `authorization_details` (RFC 9396): grants carrying it are rejected with
+  `invalid_grant`. No rich authorization policy is implemented.
 - `sub_id` (RFC 9493) is not used for subject resolution.
 - Sender-constrained ID-JAGs and the `jwt-dpop` grant (§9.11.1).
+
+These are local policy restrictions, not requirements imposed by MCP or OAuth.
+Requiring JWT access tokens is an implementation restriction; neither protocol
+requires that format. Signing-key derivation is local key management, not an
+ID-JAG or MCP mechanism.
+ID-JAG redemption does not implement an A2A binding or Agent Card discovery;
+an A2A service must advertise its own authentication scheme separately.
