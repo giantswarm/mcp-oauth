@@ -21,6 +21,7 @@ import (
 
 	"github.com/giantswarm/mcp-oauth/handler"
 	"github.com/giantswarm/mcp-oauth/oauthconfig"
+	"github.com/giantswarm/mcp-oauth/providers/oidc"
 	"github.com/giantswarm/mcp-oauth/server"
 	"github.com/giantswarm/mcp-oauth/storage"
 	"github.com/giantswarm/mcp-oauth/storage/valkey"
@@ -45,6 +46,7 @@ func TestSetupIDJAGReplayAcrossReplicasLive(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AddCert(identityProvider.Certificate())
 	settings := jwtSettings(newEncryptor(t))
+	settings.ProtectedPaths = []string{"/mcp"}
 	settings.Valkey = &valkey.Config{Address: address, KeyPrefix: fmt.Sprintf("id-jag-test:%d:", time.Now().UnixNano())}
 	settings.TrustedIssuers = []server.TrustedIssuer{{
 		Issuer: "https://idp.example.test", JwksURL: identityProvider.URL,
@@ -72,6 +74,17 @@ func TestSetupIDJAGReplayAcrossReplicasLive(t *testing.T) {
 		t.Cleanup(listener.Close)
 		endpoints = append(endpoints, listener.URL)
 	}
+	metadataResponse, err := http.Get(endpoints[0] + "/.well-known/oauth-protected-resource/mcp")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, metadataResponse.StatusCode)
+	var metadata struct {
+		Resource             string   `json:"resource"`
+		AuthorizationServers []string `json:"authorization_servers"`
+	}
+	require.NoError(t, json.NewDecoder(metadataResponse.Body).Decode(&metadata))
+	require.NoError(t, metadataResponse.Body.Close())
+	require.Equal(t, settings.Server.Issuer+"/mcp", metadata.Resource)
+	require.Contains(t, metadata.AuthorizationServers, settings.Server.Issuer)
 	sign := func(key *ecdsa.PrivateKey, typ string, claims map[string]any) string {
 		signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: key}, (&jose.SignerOptions{}).WithType(jose.ContentType(typ)).WithHeader("kid", "test-key"))
 		require.NoError(t, err)
@@ -83,7 +96,7 @@ func TestSetupIDJAGReplayAcrossReplicasLive(t *testing.T) {
 	grant := sign(identityProviderKey, "oauth-id-jag+jwt", map[string]any{
 		"iss": settings.TrustedIssuers[0].Issuer, "sub": "user-1", "aud": settings.Server.Issuer,
 		"client_id": "gateway", "jti": rand.Text(), "iat": now.Unix(), "exp": now.Add(time.Minute).Unix(),
-		"resource": settings.Server.GetResourceIdentifier(), "scope": "mcp",
+		"resource": metadata.Resource, "scope": "mcp",
 	})
 	var accessToken string
 	for index, endpoint := range endpoints {
@@ -105,6 +118,9 @@ func TestSetupIDJAGReplayAcrossReplicasLive(t *testing.T) {
 			require.NotContains(t, body, "refresh_token")
 			accessToken, _ = body["access_token"].(string)
 			require.NotEmpty(t, accessToken)
+			claims, err := oidc.ParseUnverifiedClaims(accessToken)
+			require.NoError(t, err)
+			require.Equal(t, metadata.Resource, claims["aud"])
 		} else {
 			require.Equal(t, http.StatusBadRequest, response.StatusCode, body)
 			require.Equal(t, "invalid_grant", body["error"])

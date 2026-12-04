@@ -1,11 +1,13 @@
 package handler
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/mcp-oauth/providers/mock"
+	"github.com/giantswarm/mcp-oauth/security"
 	"github.com/giantswarm/mcp-oauth/server"
 	"github.com/giantswarm/mcp-oauth/storage/memory"
 )
@@ -179,6 +182,22 @@ func TestJWTBearerGrant_RefusesAssertionInQuery(t *testing.T) {
 	harness.handler.ServeToken(response, request)
 	require.Equal(t, http.StatusBadRequest, response.Code)
 	require.Equal(t, "invalid_request", decodeErrorResponse(t, response).Error)
+}
+
+func TestJWTBearerGrant_PublicClientRequiresAuthentication(t *testing.T) {
+	harness := newJWTBearerHarness(t, true)
+	var logs bytes.Buffer
+	harness.handler.server.Auditor = security.NewAuditor(slog.New(slog.NewJSONHandler(&logs, nil)), true)
+	client, _, err := harness.handler.server.RegisterClient(t.Context(), "public", server.ClientTypePublic,
+		server.TokenEndpointAuthMethodNone, []string{"http://localhost:3000/callback"}, nil, "192.0.2.1", 100)
+	require.NoError(t, err)
+	client.GrantTypes = []string{server.GrantTypeJWTBearer}
+	require.NoError(t, harness.handler.server.SaveClient(t.Context(), client))
+	harness.client = matrixClient{client: client}
+	response := harness.request(t, "none", url.Values{"assertion": {harness.idJAG(t)}})
+	require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+	require.Equal(t, "invalid_client", decodeErrorResponse(t, response).Error)
+	require.True(t, auditAuthFailureWithReason(t, &logs, "jwt_bearer_public_client"))
 }
 
 func TestJWTBearerGrant_ScopeNarrowsTheGrant(t *testing.T) {

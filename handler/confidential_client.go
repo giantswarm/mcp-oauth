@@ -72,6 +72,11 @@ func (h *Handler) authenticateConfidentialClient(w http.ResponseWriter, r *http.
 				"reason": reason, auditDetailSeverity: "warning", "grant_type": grant,
 			},
 		})
+		if grant == server.GrantTypeJWTBearer {
+			h.writeClientAuthenticationError(w, r, grant, span, startTime,
+				oauth.NewError(constants.ErrorCodeInvalidClient, "client authentication is required for "+grantName(grant), http.StatusBadRequest))
+			return "", false
+		}
 		h.recordTokenFailure(r.Context(), grant, constants.ErrorCodeUnauthorizedClient)
 		h.recordHTTPMetrics(r.Context(), endpointToken, http.MethodPost, http.StatusBadRequest, startTime)
 		instrumentation.SetSpanError(span, "public client not allowed")

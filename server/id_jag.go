@@ -107,7 +107,8 @@ func (s *Server) ExchangeIDJAG(ctx context.Context, request IDJAGAccessTokenRequ
 		return nil, "", s.providerUnavailable(ctx, "ID-JAG validation", "", request.ClientID, err)
 	}
 	if err != nil {
-		s.Logger.Debug("ID-JAG refused", logKeyError, err)
+		// Validation errors can contain claim values; non-audit logs carry reason codes only.
+		s.Logger.Debug("ID-JAG refused", logKeyReason, "id_jag_invalid")
 		return nil, "", refuse("id_jag_invalid")
 	}
 	resource, reason := s.checkIDJAGClaims(identity, request.ClientID)
@@ -184,7 +185,7 @@ func (s *Server) checkIDJAGClaims(identity *idJAGIdentity, clientID string) (res
 	case !s.servesResources(identity.resource):
 		return "", "id_jag_resource_not_served"
 	}
-	return s.Config.GetResourceIdentifier(), ""
+	return identity.resource[0], ""
 }
 
 // grantIDJAGScope returns the scope of the access token issued for an ID-JAG
@@ -217,12 +218,12 @@ func validateIDJAGScope(scope string) error {
 	return nil
 }
 
-// servesResources reports whether resources is non-empty and names only this
-// server's resource identifier.
+// servesResources requires exact identifiers of resources this server governs
+// (draft-ietf-oauth-identity-assertion-authz-grant-06 §4.4.1).
 func (s *Server) servesResources(resources []string) bool {
-	served := s.Config.GetResourceIdentifier()
+	served := s.Config.resourceIdentifiers()
 	for _, resource := range resources {
-		if _, err := parseResourceURI(resource); err != nil || resource != served {
+		if _, err := parseResourceURI(resource); err != nil || !slices.Contains(served, resource) {
 			return false
 		}
 	}

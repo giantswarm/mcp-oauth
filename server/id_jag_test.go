@@ -155,6 +155,27 @@ func TestExchangeIDJAG_ResourceClaimArray(t *testing.T) {
 	require.Equal(t, idJAGTestResource, accessToken["aud"])
 }
 
+func TestExchangeIDJAG_AdvertisedResources(t *testing.T) {
+	const pathResource = idJAGTestIssuer + "/files"
+	for _, resources := range [][]string{{pathResource}, {pathResource, idJAGTestResource}, {pathResource, "https://other.example.test/files"}} {
+		t.Run(resources[len(resources)-1], func(t *testing.T) {
+			h := newIDJAGHarness(t, TrustedIssuer{IdPAuthorizationServer: true})
+			h.srv.Config.ResourceMetadataByPath = map[string]ProtectedResourceConfig{
+				"/files": {ResourceIdentifier: pathResource},
+			}
+			claims := idJAGClaims()
+			claims["resource"] = resources
+			accessToken, _, err := h.exchange(t, h.sign(t, idJAGType, claims))
+			if resources[len(resources)-1] == "https://other.example.test/files" {
+				require.ErrorIs(t, err, ErrInvalidGrant)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, pathResource, accessToken["aud"])
+		})
+	}
+}
+
 func TestExchangeIDJAG_OmitsEmailWithoutEmailVerified(t *testing.T) {
 	h := newIDJAGHarness(t, TrustedIssuer{IdPAuthorizationServer: true})
 	claims := idJAGClaims()
@@ -163,6 +184,18 @@ func TestExchangeIDJAG_OmitsEmailWithoutEmailVerified(t *testing.T) {
 	accessToken, _, err := h.exchange(t, h.sign(t, idJAGType, claims))
 	require.NoError(t, err)
 	require.NotContains(t, accessToken, "email")
+}
+
+func TestExchangeIDJAG_RefusalDoesNotLogClaimValues(t *testing.T) {
+	h := newIDJAGHarness(t, TrustedIssuer{
+		IdPAuthorizationServer: true, AllowedClaims: map[string]string{"email": "*@corp.example"},
+	})
+	claims := idJAGClaims()
+	claims["email"] = "private@example.test"
+	_, _, err := h.exchange(t, h.sign(t, idJAGType, claims))
+	require.ErrorIs(t, err, ErrInvalidGrant)
+	require.NotContains(t, h.audit.String(), claims["email"])
+	require.Contains(t, h.audit.String(), "id_jag_invalid")
 }
 
 func TestExchangeIDJAG_AcceptsEachJTIOnce(t *testing.T) {

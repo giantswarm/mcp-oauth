@@ -63,9 +63,10 @@ The request fails with `invalid_grant` unless the ID-JAG:
 - names this server's issuer as its only `aud` (§4.4.1);
 - names the authenticated client as `client_id` (§4.4.1);
 - carries `sub`, `iat`, `exp` and `jti`, and is not expired;
-- carries a `resource` claim whose every identifier is this server's resource
-  identifier. The draft makes the claim optional and lets the server require
-  it; this server does;
+- carries a `resource` claim whose every identifier exactly matches a resource
+  this server governs: its main identifier or a `ResourceMetadataByPath` entry,
+  including paths advertised by `oauthconfig.Settings.ProtectedPaths`. The draft
+  makes the claim optional and lets the server require it; this server does;
 - carries no `cnf`: sender-constrained ID-JAGs (§9.11) are not supported;
 - has not been presented before. Each `jti` is accepted once (§4.4.4), through
   the store set with `WithClientAssertionReplayStore`, which replicas must
@@ -75,7 +76,8 @@ The request fails with `invalid_grant` unless the ID-JAG:
   without that capability require an explicit shared replay store for replicas;
   the in-memory fallback protects only one process.
 
-The access token's `aud` is that resource and its `sub` the ID-JAG's `sub`
+The access token's `aud` is the first resource in the claim; all identifiers are
+validated before that one-resource subset is selected (§4.4.1). Its `sub` is the ID-JAG's `sub`
 (or the claim the issuer's `SubjectClaim` names). Its scope is the ID-JAG's
 `scope`, bounded by the issuer's `AllowedScopes`, the server's `SupportedScopes`
 and the registered client's scopes; `invalid_scope` when nothing
