@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/giantswarm/mcp-oauth/internal/helpers"
 	"github.com/giantswarm/mcp-oauth/storage"
 )
 
@@ -316,35 +315,6 @@ func (s *Server) cacheAndReturnClient(clientID string, metadata *ClientMetadata,
 	s.metadataCache.Set(clientID, metadata, client, cacheLifetime)
 
 	return client
-}
-
-// metadataToClient converts ClientMetadata to storage.Client
-func metadataToClient(metadata *ClientMetadata) *storage.Client {
-	// Parse scope string into slice
-	var scopes []string
-	if metadata.Scope != "" {
-		scopes = helpers.SplitScopes(metadata.Scope)
-	}
-
-	// Default to public client (token_endpoint_auth_method="none")
-	clientType := ClientTypePublic
-	if metadata.TokenEndpointAuthMethod != "" && metadata.TokenEndpointAuthMethod != TokenEndpointAuthMethodNone {
-		clientType = ClientTypeConfidential
-	}
-
-	return &storage.Client{
-		JWKS:                        metadata.JWKS,
-		TokenEndpointAuthSigningAlg: metadata.TokenEndpointAuthSigningAlg,
-		ClientID:                    metadata.ClientID,
-		ClientType:                  clientType,
-		RedirectURIs:                metadata.RedirectURIs,
-		TokenEndpointAuthMethod:     metadata.TokenEndpointAuthMethod,
-		GrantTypes:                  metadata.GrantTypes,
-		ResponseTypes:               metadata.ResponseTypes,
-		ClientName:                  metadata.ClientName,
-		Scopes:                      scopes,
-		CreatedAt:                   time.Now(),
-	}
 }
 
 // recordCIMDCacheMetric records CIMD cache metrics.

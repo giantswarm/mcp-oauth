@@ -58,10 +58,8 @@ func validatePreRegisteredClient(metadata *ClientMetadata) error {
 		return err
 	}
 	if metadata.Scope != "" {
-		for scope := range strings.SplitSeq(metadata.Scope, " ") {
-			if err := validateScopeFormat(scope); err != nil {
-				return fmt.Errorf("scope: %w", err)
-			}
+		if err := helpers.ValidateScopes(strings.Split(metadata.Scope, " ")); err != nil {
+			return fmt.Errorf("scope: %w", err)
 		}
 	}
 	if metadata.ClientName != "" {

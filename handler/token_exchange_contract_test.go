@@ -59,7 +59,7 @@ func TestTokenExchangeRequestedAccessToken(t *testing.T) {
 
 func TestSelfIssuedExchangeRejectsClientIDOverride(t *testing.T) {
 	handler, logs := setupTokenExchangeHandler(t, withSubjectValidator(selfIssuedSubjectValidator()))
-	client := newLocalExchangeClient(t, handler, "client_secret_basic")
+	client := newMatrixClient(t, handler, "client_secret_basic")
 	logs.Reset()
 	result, err := handler.server.SelfIssuedExchange(t.Context(), server.SelfIssuedExchangeRequest{
 		ClientID: client.client.ClientID,
@@ -114,7 +114,7 @@ func TestTokenExchangeClientAuthenticationErrors(t *testing.T) {
 	for _, method := range []string{"client_secret_basic", "client_secret_post"} {
 		t.Run(method, func(t *testing.T) {
 			handler, _ := setupTokenExchangeHandler(t, withSubjectValidator(selfIssuedSubjectValidator()))
-			client := newLocalExchangeClient(t, handler, method)
+			client := newMatrixClient(t, handler, method)
 			client.secret = "incorrect"
 			response := matrixTokenRequest(t, handler, client, method, happyExchangeForm())
 			status := http.StatusBadRequest
