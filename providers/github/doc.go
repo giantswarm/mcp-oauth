@@ -27,6 +27,11 @@
 // Use the library's encryption features (security package) for token storage.
 // Consider implementing periodic token rotation or user re-authentication.
 //
+// RevokeToken deletes a single token through GitHub's app-token API using the
+// configured client ID and secret. It preserves the user's application grant,
+// refuses redirects, and returns failures without including response bodies.
+// See https://docs.github.com/en/rest/apps/oauth-applications#delete-an-app-token.
+//
 // # Rate Limiting
 //
 // GitHub API has rate limits (5,000 requests/hour for authenticated requests).

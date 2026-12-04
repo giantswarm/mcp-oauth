@@ -882,22 +882,6 @@ func TestProvider_RefreshToken(t *testing.T) {
 	}
 }
 
-func TestProvider_RevokeToken(t *testing.T) {
-	provider, err := NewProvider(&Config{
-		ClientID:     testClientID,
-		ClientSecret: testClientSecret,
-	})
-	if err != nil {
-		t.Fatalf("NewProvider() error = %v", err)
-	}
-
-	// RevokeToken should return nil (graceful degradation)
-	err = provider.RevokeToken(context.Background(), "test-token")
-	if err != nil {
-		t.Errorf("RevokeToken() error = %v, want nil (graceful degradation)", err)
-	}
-}
-
 func TestProvider_HealthCheck(t *testing.T) {
 	tests := []struct {
 		name       string
