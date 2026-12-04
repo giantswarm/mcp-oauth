@@ -22,9 +22,11 @@ const brokerTestUserSub = "user@example.com"
 type stubSubjectValidator struct {
 	identity SubjectIdentity
 	err      error
+	calls    int
 }
 
 func (f *stubSubjectValidator) Validate(_ context.Context, _ string, _ []string) (*SubjectIdentity, error) {
+	f.calls++
 	if f.err != nil {
 		return nil, f.err
 	}

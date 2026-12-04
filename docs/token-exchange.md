@@ -286,3 +286,17 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 ## Route registration
 
 Token exchange is handled by `ServeToken`; no separate route is required. It activates automatically when the `grant_type` is `urn:ietf:params:oauth:grant-type:token-exchange` and at least one `SubjectTokenValidator` is registered. No `SubjectTokenValidator` = token exchange returns `invalid_request`. The brokered flow additionally requires `server.WithExchanger`.
+
+### Broker subject classification
+
+`ExchangerRequest.SubjectUserInfo` carries the resource bearer classification
+computed from the validated exchange subject. `TokenSource` follows bearer
+precedence, including forwarded ID tokens before trusted issuers. `Username`
+is the mapped identity; `ID` remains the issuer's account identifier. Durable
+account keys use the issuer and `ID` together.
+
+The field is nil for exchange-only subjects and validators whose result cannot
+establish bearer acceptance. A nil value does not invalidate the exchange.
+Hosts requiring bearer identity must refuse that operation without revalidating
+the raw token. Forwarded classification requires the provider and exchange
+validator to use the same issuer and JWKS URI.
