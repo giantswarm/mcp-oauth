@@ -122,6 +122,9 @@ func TestRedirectURIPrivateHostsAuthorizationFlow(t *testing.T) {
 		})
 	}
 	resolver.setResult(privateHost, net.ParseIP("169.254.169.254"))
+	_, err = server.ValidateRedirectURIForAuthorization(t.Context(), client.ClientID, registeredURI)
+	require.ErrorIs(t, err, ErrRedirectURIRejected)
+	require.Equal(t, RedirectURIErrorCategoryDNSLinkLocal, GetRedirectURIErrorCategory(err))
 	_, err = server.StartAuthorizationFlow(t.Context(), client.ClientID, canonicalURI, "openid", "",
 		"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", PKCEMethodS256, strings.Repeat("b", 43), nil)
 	require.ErrorIs(t, err, ErrRedirectURIRejected)

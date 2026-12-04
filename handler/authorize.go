@@ -385,6 +385,10 @@ func (h *Handler) ServeAuthorization(w http.ResponseWriter, r *http.Request) {
 		h.failRequest(w, r, span, endpointAuthorize, http.MethodGet, http.StatusBadRequest, constants.ErrorCodeInvalidRequest, "redirect_uri is invalid", startTime)
 		return
 	}
+	// Preserve scheme spelling for exact matching against registered URIs.
+	if parsedRedirectURI.Scheme != "" {
+		parsedRedirectURI.Scheme = redirectURI[:len(parsedRedirectURI.Scheme)]
+	}
 	authorizationRequest, preparationError := h.server.PrepareAuthorization(r.Context(), clientID, parsedRedirectURI, scope, resource, codeChallenge, codeChallengeMethod, state, authOpts)
 	canonicalRedirectURI, ok := h.authorizationRedirectURI(w, r, span, startTime, clientID, authorizationRequest, preparationError)
 	if !ok {

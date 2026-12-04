@@ -13,10 +13,26 @@ import (
 
 	"github.com/giantswarm/mcp-oauth/internal/constants"
 	"github.com/giantswarm/mcp-oauth/internal/testutil"
+	"github.com/giantswarm/mcp-oauth/providers/mock"
+	"github.com/giantswarm/mcp-oauth/server"
 	storagemock "github.com/giantswarm/mcp-oauth/storage/mock"
 )
 
 const refusalRedirectURI = "https://example.com/callback"
+
+func TestServeAuthorization_RedirectURIMatchingPreservesSchemeSpelling(t *testing.T) {
+	flow := newConsentFlowWithProvider(t, mock.NewProvider(), func(config *server.Config) {
+		config.DisableDNSValidation = true
+	})
+	client, _, err := flow.h.server.RegisterClient(t.Context(), "exact redirect", "public", "none", []string{refusalRedirectURI}, nil, "203.0.113.1", 10)
+	require.NoError(t, err)
+	flow.client = client.ClientID
+	response := flow.get(flow.authorizeTarget("HTTPS://example.com/callback", "client-state", nil))
+	require.Equal(t, http.StatusBadRequest, response.Code)
+	require.Empty(t, response.Header().Get("Location"))
+	response = flow.get(flow.authorizeTarget(refusalRedirectURI, "client-state", nil))
+	requireConsentPage(t, response)
+}
 
 func requireAuthorizationErrorRedirect(t *testing.T, w *httptest.ResponseRecorder, wantCode, wantDescription, wantState string) {
 	t.Helper()

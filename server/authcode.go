@@ -289,11 +289,11 @@ func (s *Server) validatePKCEWithAudit(ctx context.Context, authCode *storage.Au
 // is ErrClientNotVerified, or ErrStorageUnavailable when the store did not
 // answer.
 func (s *Server) ValidateRedirectURIForAuthorization(ctx context.Context, clientID, redirectURI string) (*url.URL, error) {
-	_, canonical, err := s.resolveAuthorizationRedirect(ctx, clientID, redirectURI)
+	_, canonical, err := s.checkClientRedirectURI(ctx, clientID, redirectURI)
 	return canonical, err
 }
 
-func (s *Server) resolveAuthorizationRedirect(ctx context.Context, clientID, redirectURI string) (*storage.Client, *url.URL, error) {
+func (s *Server) checkClientRedirectURI(ctx context.Context, clientID, redirectURI string) (*storage.Client, *url.URL, error) {
 	client, err := s.GetClient(ctx, clientID)
 	if errors.Is(err, ErrStorageUnavailable) {
 		return nil, nil, err
@@ -310,6 +310,10 @@ func (s *Server) resolveAuthorizationRedirect(ctx context.Context, clientID, red
 	parsed, err := url.Parse(canonical)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: canonical redirect URI is not a valid URL: %w", ErrorCodeInvalidRedirectURI, err)
+	}
+	if err := s.ValidateRedirectURIAtAuthorizationTime(ctx, canonical); err != nil {
+		s.logAuthFailure(ctx, "", clientID, "redirect_uri_security_violation")
+		return nil, nil, newAuthorizationRequestError(ErrorCodeInvalidRequest, "redirect_uri failed security validation", fmt.Errorf("%w: %w", ErrRedirectURIRejected, err))
 	}
 	return client, parsed, nil
 }
@@ -344,13 +348,9 @@ func (s *Server) PrepareAuthorization(ctx context.Context, clientID string, redi
 	if redirectURI == nil {
 		return nil, newAuthorizationRequestError(ErrorCodeInvalidRequest, "redirect_uri is required", ErrRedirectURIRejected)
 	}
-	client, canonical, err := s.resolveAuthorizationRedirect(ctx, clientID, redirectURI.String())
+	client, canonical, err := s.checkClientRedirectURI(ctx, clientID, redirectURI.String())
 	if err != nil {
 		return nil, err
-	}
-	if err := s.ValidateRedirectURIAtAuthorizationTime(ctx, canonical.String()); err != nil {
-		s.logAuthFailure(ctx, "", clientID, "redirect_uri_security_violation")
-		return nil, newAuthorizationRequestError(ErrorCodeInvalidRequest, "redirect_uri failed security validation", fmt.Errorf("%w: %w", ErrRedirectURIRejected, err))
 	}
 	request, err := s.prepareAuthorization(ctx, client, canonical, scope, resource, codeChallenge, codeChallengeMethod, clientState, authOpts)
 	var refused *AuthorizationRequestError
@@ -417,7 +417,7 @@ func (s *Server) BeginAuthorization(ctx context.Context, authorizationRequest *A
 		}
 	}
 	if !authorizationRequest.checked {
-		client, err := s.checkClientRedirectURI(ctx, authorizationRequest.ClientID, authorizationRequest.RedirectURI)
+		client, _, err := s.checkClientRedirectURI(ctx, authorizationRequest.ClientID, authorizationRequest.RedirectURI)
 		if err != nil {
 			return "", err
 		}
@@ -459,25 +459,6 @@ func sameScopes(left, right []string) bool {
 }
 
 var ErrAuthorizationPermissionsChanged = errors.New("upstream permissions changed; consent is required again")
-
-// checkClientRedirectURI returns the client after checking that redirectURI is
-// registered for it and passes the authorization-time security check.
-func (s *Server) checkClientRedirectURI(ctx context.Context, clientID, redirectURI string) (*storage.Client, error) {
-	client, canonical, err := s.resolveAuthorizationRedirect(ctx, clientID, redirectURI)
-	if err != nil {
-		return nil, err
-	}
-
-	// SECURITY: Authorization-time redirect URI validation (TOCTOU protection)
-	if err := s.ValidateRedirectURIAtAuthorizationTime(ctx, canonical.String()); err != nil {
-		s.logAuthFailure(ctx, "", clientID, "redirect_uri_security_violation")
-		s.Logger.Warn("Redirect URI failed authorization-time security validation",
-			paramClientID, clientID, "redirect_uri", sanitizeURIForLogging(redirectURI), logKeyError, err.Error())
-		return nil, newAuthorizationRequestError(ErrorCodeInvalidRequest, "redirect_uri failed security validation",
-			fmt.Errorf("%w: redirect URI failed security validation: %w", ErrRedirectURIRejected, err))
-	}
-	return client, nil
-}
 
 // beginAuthorization stores the authorization state for a checked request and
 // returns the upstream authorization URL.
@@ -719,7 +700,7 @@ func (s *Server) IssueAuthorizationCode(ctx context.Context, result *Authorizati
 		s.logIdentityCodeEvent(ctx, security.EventIdentityCodeIssued, authCodeObj)
 		return authCodeObj, clientState, nil
 	}
-	client, err := s.checkClientRedirectURI(ctx, authState.ClientID, authState.RedirectURI)
+	client, _, err := s.checkClientRedirectURI(ctx, authState.ClientID, authState.RedirectURI)
 	if err != nil {
 		return nil, "", err
 	}
