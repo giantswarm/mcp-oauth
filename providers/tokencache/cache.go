@@ -53,6 +53,9 @@ type Token struct {
 
 	// IssuedTokenType is the RFC 8693 token-type URN of the cached token.
 	IssuedTokenType string
+
+	// Scope is the effective scope granted by the token endpoint.
+	Scope string
 }
 
 // Stats provides cache statistics for monitoring.
@@ -109,6 +112,11 @@ func (c *Cache) Get(key string) *Token {
 // a 30-second buffer is applied so the cached entry is treated as expired before
 // the actual expiry. If the cache is at capacity, the LRU entry is evicted.
 func (c *Cache) Set(key, accessToken, issuedTokenType string, expiresIn int) {
+	c.SetWithScope(key, accessToken, issuedTokenType, "", expiresIn)
+}
+
+// SetWithScope stores a token and its granted scope with the same expiry buffer and LRU bound as Set.
+func (c *Cache) SetWithScope(key, accessToken, issuedTokenType, scope string, expiresIn int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -118,6 +126,7 @@ func (c *Cache) Set(key, accessToken, issuedTokenType string, expiresIn int) {
 		AccessToken:     accessToken,
 		ExpiresAt:       expiry,
 		IssuedTokenType: issuedTokenType,
+		Scope:           scope,
 	}
 
 	if elem, ok := c.tokens[key]; ok {
