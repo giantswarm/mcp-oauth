@@ -118,6 +118,7 @@ func TestPrepareAuthorization_RefusalCarriesOAuthErrorCode(t *testing.T) {
 			var refused *AuthorizationRequestError
 			require.ErrorAs(t, err, &refused)
 			require.Equal(t, tt.wantCode, refused.Code)
+			require.Equal(t, redirectURI, refused.RedirectURI)
 			if tt.wantDescription != "" {
 				require.Equal(t, tt.wantDescription, refused.Description)
 			}
@@ -154,4 +155,5 @@ func TestPrepareAuthorization_UnregisteredRedirectURIIsRejected(t *testing.T) {
 	require.ErrorAs(t, err, &refused)
 	require.Equal(t, ErrorCodeInvalidRequest, refused.Code)
 	require.Equal(t, "redirect_uri is not registered for this client", refused.Description)
+	require.Nil(t, refused.RedirectURI)
 }

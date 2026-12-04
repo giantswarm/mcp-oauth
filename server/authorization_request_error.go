@@ -1,6 +1,9 @@
 package server
 
-import "errors"
+import (
+	"errors"
+	"net/url"
+)
 
 // ErrRedirectURIRejected marks a redirect_uri the server refuses: in an
 // authorization request, one not registered for its client or failing the
@@ -23,6 +26,10 @@ var ErrRedirectURIRejected = errors.New("redirect_uri rejected")
 type AuthorizationRequestError struct {
 	Code        string
 	Description string
+	// RedirectURI is the canonical registered redirect target when the
+	// client and redirect passed validation. It is nil for an unverified
+	// client, a rejected redirect or a state too large to echo safely.
+	RedirectURI *url.URL
 	cause       error
 }
 
