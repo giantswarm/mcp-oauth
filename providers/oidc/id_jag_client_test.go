@@ -28,12 +28,13 @@ func TestIDJAGClientWireContract(t *testing.T) {
 	assertions := map[string]bool{}
 	transport := idJAGTransport(func(request *http.Request) (*http.Response, error) {
 		require.NoError(t, request.ParseForm())
-		body := `{"access_token":"grant","issued_token_type":"urn:ietf:params:oauth:token-type:id-jag","token_type":"N_A"}`
+		body := `{"access_token":"grant","issued_token_type":"urn:ietf:params:oauth:token-type:id-jag","token_type":"N_A","scope":"read"}`
 		if request.URL.Host == "dex.test" {
 			require.Equal(t, "urn:ietf:params:oauth:token-type:id-jag", request.Form.Get("requested_token_type"))
 			require.Equal(t, "https://backend.test/issuer/", request.Form.Get("audience"))
 			require.Equal(t, "https://backend.test/mcp", request.Form.Get("resource"))
 			require.Equal(t, "local", request.Form.Get("connector_id"))
+			require.Equal(t, "read write", request.Form.Get("scope"))
 			require.Empty(t, request.Form.Get("actor_token"))
 		} else {
 			redemptions++
@@ -41,12 +42,14 @@ func TestIDJAGClientWireContract(t *testing.T) {
 			require.Equal(t, "grant", request.Form.Get("assertion"))
 			require.Equal(t, "urn:ietf:params:oauth:client-assertion-type:jwt-bearer", request.Form.Get("client_assertion_type"))
 			require.Empty(t, request.Header.Get("Authorization"))
+			require.Empty(t, request.Form.Get("scope"), "the ID-JAG carries the scopes granted by the IdP")
 			assertion := request.Form.Get("client_assertion")
 			require.False(t, assertions[assertion])
 			assertions[assertion] = true
 			parsed, err := jwt.ParseSigned(assertion, []jose.SignatureAlgorithm{jose.ES256})
 			require.NoError(t, err)
 			require.Equal(t, "key-1", parsed.Headers[0].KeyID)
+			require.Equal(t, "client-authentication+jwt", parsed.Headers[0].ExtraHeaders[jose.HeaderType])
 			var claims jwt.Claims
 			require.NoError(t, parsed.Claims(&key.PublicKey, &claims))
 			require.Equal(t, "muster", claims.Issuer)
@@ -60,7 +63,7 @@ func TestIDJAGClientWireContract(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: request}, nil
 	})
 	client := NewIDJAGClient(TokenExchangeClientOptions{AllowPrivateIP: true, HTTPClient: &http.Client{Transport: transport}})
-	request := IDJAGRequest{TokenExchange: TokenExchangeRequest{TokenEndpoint: "https://dex.test/token", SubjectToken: "person-id-token", ConnectorID: "local"}, Issuer: "https://backend.test/issuer/", TokenEndpoint: "https://backend.test/token", Resource: "https://backend.test/mcp", ClientID: "muster", SigningKey: key, KeyID: "key-1"}
+	request := IDJAGRequest{TokenExchange: TokenExchangeRequest{TokenEndpoint: "https://dex.test/token", SubjectToken: "person-id-token", ConnectorID: "local", Scope: "read write"}, Issuer: "https://backend.test/issuer/", TokenEndpoint: "https://backend.test/token", Resource: "https://backend.test/mcp", ClientID: "muster", ClientAssertionSigningKey: key, ClientAssertionKeyID: "key-1"}
 	for range 2 {
 		response, err := client.Exchange(t.Context(), request)
 		require.NoError(t, err)

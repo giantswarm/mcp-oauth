@@ -16,7 +16,7 @@ func validIDJAGRequest(t *testing.T) IDJAGRequest {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	return IDJAGRequest{TokenExchange: TokenExchangeRequest{TokenEndpoint: "https://dex.test/token", SubjectToken: "person", ConnectorID: "local"}, Issuer: "https://backend.test", TokenEndpoint: "https://backend.test/token", Resource: "https://backend.test/mcp", ClientID: "muster", SigningKey: key, KeyID: "key-1"}
+	return IDJAGRequest{TokenExchange: TokenExchangeRequest{TokenEndpoint: "https://dex.test/token", SubjectToken: "person", ConnectorID: "local"}, Issuer: "https://backend.test", TokenEndpoint: "https://backend.test/token", Resource: "https://backend.test/mcp", ClientID: "muster", ClientAssertionSigningKey: key, ClientAssertionKeyID: "key-1"}
 }
 
 func TestIDJAGClientInvalidRequest(t *testing.T) {
@@ -24,8 +24,8 @@ func TestIDJAGClientInvalidRequest(t *testing.T) {
 		"resource absent":   func(request *IDJAGRequest) { request.Resource = "" },
 		"resource fragment": func(request *IDJAGRequest) { request.Resource += "#" },
 		"endpoint userinfo": func(request *IDJAGRequest) { request.TokenEndpoint = "https://person:password@backend.test/token" },
-		"no key":            func(request *IDJAGRequest) { request.SigningKey = nil },
-		"no key ID":         func(request *IDJAGRequest) { request.KeyID = "" },
+		"no key":            func(request *IDJAGRequest) { request.ClientAssertionSigningKey = nil },
+		"no key ID":         func(request *IDJAGRequest) { request.ClientAssertionKeyID = "" },
 		"HTTP endpoint":     func(request *IDJAGRequest) { request.TokenEndpoint = "http://backend.test/token" },
 		"issuer fragment":   func(request *IDJAGRequest) { request.Issuer += "#fragment" },
 	} {
@@ -48,6 +48,8 @@ func TestIDJAGClientRefusesUnsafeResponses(t *testing.T) {
 		"unexpected refresh": `{"access_token":"secret-access","token_type":"Bearer","expires_in":90,"refresh_token":"unexpected"}`,
 		"unknown expiry":     `{"access_token":"secret-access","token_type":"Bearer"}`,
 		"malformed":          `{"access_token":"secret-access"`,
+		"trailing JSON":      `{"access_token":"secret-access","token_type":"Bearer","expires_in":90}{}`,
+		"oversized":          `{"access_token":"secret-access","token_type":"Bearer","expires_in":90}` + strings.Repeat(" ", maxTokenExchangeResponseSize),
 		"redirect":           "",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -71,6 +73,28 @@ func TestIDJAGClientRefusesUnsafeResponses(t *testing.T) {
 			require.NotContains(t, err.Error(), "secret-grant")
 			require.NotContains(t, err.Error(), "secret-access")
 			require.Equal(t, 2, calls)
+		})
+	}
+}
+
+func TestIDJAGClientPreservesAccessDenied(t *testing.T) {
+	for _, stage := range []string{"issuance", "redemption"} {
+		t.Run(stage, func(t *testing.T) {
+			client := NewIDJAGClient(TokenExchangeClientOptions{AllowPrivateIP: true, HTTPClient: &http.Client{Transport: idJAGTransport(func(request *http.Request) (*http.Response, error) {
+				body := `{"error":"access_denied","error_description":"secret-grant"}`
+				status := http.StatusBadRequest
+				if stage == "redemption" && request.URL.Host == "dex.test" {
+					status = http.StatusOK
+					body = `{"access_token":"grant","issued_token_type":"urn:ietf:params:oauth:token-type:id-jag","token_type":"N_A"}`
+				}
+				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Request: request}, nil
+			})}})
+			_, err := client.Exchange(t.Context(), validIDJAGRequest(t))
+			var failure *IDJAGError
+			require.ErrorAs(t, err, &failure)
+			require.Equal(t, stage, failure.Stage)
+			require.Equal(t, "access_denied", failure.Code)
+			require.NotContains(t, err.Error(), "secret-grant")
 		})
 	}
 }
