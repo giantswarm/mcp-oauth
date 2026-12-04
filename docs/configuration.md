@@ -173,6 +173,7 @@ needing overlap can construct a `requeststate.Sealer` with
 | `OAUTH_TRUSTED_CLIENTS` | JSON array of `{client_id, redirect_uris}` clients that skip the consent page |
 | `OAUTH_CONSENT_COOKIE_KEY` | Secret. 32-byte AES-GCM key for consent cookies, base64 or hex; defaults to a key the store derives per issuer |
 | `OAUTH_PRE_REGISTERED_CLIENT_METADATA` | JSON array of Client ID Metadata Documents used without a fetch |
+| `OAUTH_PRE_REGISTERED_CLIENTS` | JSON array of the RFC 7591 metadata of confidential `private_key_jwt` clients registered out of band; unknown fields are refused. See [Pre-registered clients](private-key-jwt.md#pre-registered-clients) |
 | `OAUTH_RESTRICT_CLIENT_METADATA` | Accept only pre-registered client IDs and those on `OAUTH_CLIENT_METADATA_HOSTS`; default `false` |
 | `OAUTH_CLIENT_METADATA_HOSTS` | Comma-separated hostnames whose Client ID Metadata Documents may be fetched under `OAUTH_RESTRICT_CLIENT_METADATA` |
 | `OAUTH_ALLOW_PRIVATE_IP_REDIRECT_URI_HOSTS` | Comma-separated hostnames whose redirect URIs may resolve to a private address |

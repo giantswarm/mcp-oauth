@@ -952,6 +952,17 @@ type Config struct {
 	// restart. This does not skip authorization consent.
 	PreRegisteredClientMetadata []ClientMetadata
 
+	// PreRegisteredClients are confidential clients registered out of band
+	// with their RFC 7591 §2 metadata: a client_id that is not a URL,
+	// token_endpoint_auth_method private_key_jwt with inline public jwks and a
+	// pinned token_endpoint_auth_signing_alg (RFC 7523 §2.2), and grant_types
+	// among authorization_code (which requires redirect_uris), refresh_token
+	// and token exchange. They are served from memory ahead of the client
+	// store and never written to it, so the configuration is their only
+	// source: a change takes effect at the next start, and RFC 7592 client
+	// management does not apply to them.
+	PreRegisteredClients []ClientMetadata
+
 	// RestrictClientMetadata accepts a URL client_id only when it is pinned in
 	// PreRegisteredClientMetadata or its host is in ClientMetadataHosts. Every other
 	// URL client_id is refused as invalid_client before any DNS lookup or
@@ -1327,6 +1338,7 @@ func (c *Config) Validate() error {
 	for _, check := range []func() error{
 		c.validateIntrospectionResourceServers,
 		func() error { return validatePreRegisteredClientMetadata(c) },
+		func() error { return validatePreRegisteredClients(c) },
 		func() error { return validateRestrictClientMetadata(c) },
 		func() error { return validateTrustedClients(c.TrustedClients) },
 		c.validateServerSwitches,

@@ -95,6 +95,7 @@ func FromEnvWithPrefix(prefix string) (*server.Config, error) {
 		loadResourceServerFromEnv,
 		loadTokenResponseAndRegistrationFromEnv,
 		loadAccessTokensFromEnv,
+		loadPreRegisteredClientsFromEnv,
 	} {
 		if err := load(prefix, cfg); err != nil {
 			return nil, err
@@ -201,6 +202,20 @@ func loadClientMetadataFromEnv(prefix string, cfg *server.Config) error {
 	}
 	cfg.RestrictClientMetadata = restrict
 	loadCSVIfSet(prefix+"CLIENT_METADATA_HOSTS", &cfg.ClientMetadataHosts)
+	return nil
+}
+
+// loadPreRegisteredClientsFromEnv reads PRE_REGISTERED_CLIENTS, a JSON array
+// of RFC 7591 client metadata. Unknown fields are refused: the operator writes
+// these, and a misspelt field would otherwise be dropped silently.
+func loadPreRegisteredClientsFromEnv(prefix string, cfg *server.Config) error {
+	raw := os.Getenv(prefix + "PRE_REGISTERED_CLIENTS")
+	if raw == "" {
+		return nil
+	}
+	if err := decodeJSON(raw, &cfg.PreRegisteredClients); err != nil {
+		return fmt.Errorf("%sPRE_REGISTERED_CLIENTS: %w", prefix, err)
+	}
 	return nil
 }
 

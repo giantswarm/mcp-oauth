@@ -43,6 +43,10 @@ type ClientMetadata struct {
 	Scope                   string   `json:"scope,omitempty"`
 	Contacts                []string `json:"contacts,omitempty"`
 	JWKSURI                 string   `json:"jwks_uri,omitempty"`
+	// JWKS and TokenEndpointAuthSigningAlg are the inline public keys and the
+	// pinned alg of a private_key_jwt client (RFC 7591 §2, RFC 7523 §2.2).
+	JWKS                        json.RawMessage `json:"jwks,omitempty"`
+	TokenEndpointAuthSigningAlg string          `json:"token_endpoint_auth_signing_alg,omitempty"`
 }
 
 // isClientIDMetadataDocumentURL reports whether clientID satisfies the CIMD identifier restrictions.
@@ -462,7 +466,7 @@ func validateClientMetadataRedirectURIs(redirectURIs []string) error {
 // setClientMetadataDefaults sets default values for optional metadata fields
 func setClientMetadataDefaults(metadata *ClientMetadata) {
 	if len(metadata.GrantTypes) == 0 {
-		metadata.GrantTypes = []string{"authorization_code"}
+		metadata.GrantTypes = []string{grantTypeAuthorizationCode}
 	}
 	if len(metadata.ResponseTypes) == 0 {
 		metadata.ResponseTypes = []string{"code"}

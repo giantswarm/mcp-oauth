@@ -222,6 +222,9 @@ func (s *Server) checkMetadataFetchRateLimit(ctx context.Context, clientID strin
 //   - Audit logging: all cache hits and fetches are logged for security monitoring
 func (s *Server) getOrFetchClient(ctx context.Context, clientID string) (*storage.Client, error) {
 	if !isClientIDMetadataDocumentURL(clientID) {
+		if client, ok := s.preRegisteredClients[clientID]; ok {
+			return clonePreRegisteredClient(client), nil
+		}
 		return s.clientStore.GetClient(ctx, clientID)
 	}
 
@@ -330,16 +333,17 @@ func metadataToClient(metadata *ClientMetadata) *storage.Client {
 	}
 
 	return &storage.Client{
-		ClientID:                metadata.ClientID,
-		ClientSecretHash:        "", // URL clients don't have secrets
-		ClientType:              clientType,
-		RedirectURIs:            metadata.RedirectURIs,
-		TokenEndpointAuthMethod: metadata.TokenEndpointAuthMethod,
-		GrantTypes:              metadata.GrantTypes,
-		ResponseTypes:           metadata.ResponseTypes,
-		ClientName:              metadata.ClientName,
-		Scopes:                  scopes,
-		CreatedAt:               time.Now(),
+		JWKS:                        metadata.JWKS,
+		TokenEndpointAuthSigningAlg: metadata.TokenEndpointAuthSigningAlg,
+		ClientID:                    metadata.ClientID,
+		ClientType:                  clientType,
+		RedirectURIs:                metadata.RedirectURIs,
+		TokenEndpointAuthMethod:     metadata.TokenEndpointAuthMethod,
+		GrantTypes:                  metadata.GrantTypes,
+		ResponseTypes:               metadata.ResponseTypes,
+		ClientName:                  metadata.ClientName,
+		Scopes:                      scopes,
+		CreatedAt:                   time.Now(),
 	}
 }
 

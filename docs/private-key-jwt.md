@@ -38,6 +38,38 @@ parameters, symmetric keys, unsupported algorithms and `jwks_uri` are rejected.
 An optional JWK `alg` must match the pin; `use` must be absent or `sig`, and
 `key_ops`, if present, must contain only `verify`.
 
+## Pre-registered clients
+
+A client can instead be registered out of band, from configuration
+(`server.Config.PreRegisteredClients`, or `OAUTH_PRE_REGISTERED_CLIENTS` with
+`oauthconfig`). Each entry is RFC 7591 §2 client metadata:
+
+```json
+[{
+  "client_id": "gateway",
+  "client_name": "Gateway",
+  "grant_types": ["urn:ietf:params:oauth:grant-type:token-exchange"],
+  "token_endpoint_auth_method": "private_key_jwt",
+  "token_endpoint_auth_signing_alg": "ES256",
+  "jwks": {"keys": [{"kty": "EC", "crv": "P-256", "kid": "gateway-2026-01", "x": "...", "y": "..."}]}
+}]
+```
+
+- `client_id` is required and is not a URL; Client ID Metadata Documents are
+  pinned in `PreRegisteredClientMetadata` instead.
+- `token_endpoint_auth_method` must be `private_key_jwt`, and `jwks` and
+  `token_endpoint_auth_signing_alg` follow the rules above.
+- `grant_types` is required: `authorization_code` (with `redirect_uris`),
+  `refresh_token` and `urn:ietf:params:oauth:grant-type:token-exchange`.
+
+The server keeps these clients in memory, ahead of the client store, and never
+writes them to it. The configuration is their only source: a client removed or
+changed there is removed or changed at the next start, on every replica that
+reads it, and a stored client with the same `client_id` is ignored. They have
+no registration access token, so RFC 7592 management does not apply; rotate
+keys by publishing old and new keys in the configuration, switching the client
+to the new key, then removing the old one.
+
 ## Assertions
 
 Send `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer`
