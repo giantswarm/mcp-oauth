@@ -1028,7 +1028,7 @@ func (s *Server) saveLoginProviderToken(ctx context.Context, upts storage.UserPr
 
 	if !locked && (providerToken == nil || providerToken.RefreshToken == "") {
 		s.Logger.Info("Skipping shared provider token write: login carries no refresh token and the provider refresh lock is unavailable",
-			"user_id", userID)
+			"user_id_hash", helpers.HashForLogging(userID))
 		return nil
 	}
 
@@ -1051,7 +1051,7 @@ func (s *Server) mergedLoginProviderToken(ctx context.Context, upts storage.User
 	if err != nil {
 		if !storage.IsNotFoundError(err) && !storage.IsExpiredError(err) {
 			s.Logger.Warn("Failed to read shared provider token for login merge, saving login token as-is",
-				"user_id", userID, logKeyError, err)
+				"user_id_hash", helpers.HashForLogging(userID), logKeyReason, "read_provider_token")
 		}
 		return providerToken
 	}
@@ -1060,7 +1060,7 @@ func (s *Server) mergedLoginProviderToken(ctx context.Context, upts storage.User
 	}
 
 	s.Logger.Debug("Login token has no refresh token, carrying the shared entry's refresh token forward",
-		"user_id", userID)
+		"user_id_hash", helpers.HashForLogging(userID))
 	return preserveRefreshToken(providerToken, existing.RefreshToken)
 }
 
@@ -1091,14 +1091,14 @@ func (s *Server) acquireProviderRefreshLockForLogin(ctx context.Context, userID 
 		lockValue, acquired, err := locker.AcquireProviderRefreshLock(waitCtx, userID, providerRefreshLockTTL)
 		if err != nil {
 			s.Logger.Warn("Provider refresh lock acquire failed during login token save, proceeding without lock",
-				"user_id", userID, logKeyError, err)
+				"user_id_hash", helpers.HashForLogging(userID), logKeyReason, "acquire_provider_refresh_lock")
 			return noop, false
 		}
 		if acquired {
 			return func() {
 				if releaseErr := locker.ReleaseProviderRefreshLock(context.WithoutCancel(ctx), userID, lockValue); releaseErr != nil {
 					s.Logger.Warn("Failed to release provider refresh lock after login token save",
-						"user_id", userID, logKeyError, releaseErr)
+						"user_id_hash", helpers.HashForLogging(userID), logKeyReason, "release_provider_refresh_lock")
 				}
 			}, true
 		}
@@ -1106,7 +1106,7 @@ func (s *Server) acquireProviderRefreshLockForLogin(ctx context.Context, userID 
 		select {
 		case <-waitCtx.Done():
 			s.Logger.Warn("Provider refresh lock busy during login token save, proceeding without lock",
-				"user_id", userID)
+				"user_id_hash", helpers.HashForLogging(userID))
 			return noop, false
 		case <-time.After(providerRefreshPollInterval):
 		}

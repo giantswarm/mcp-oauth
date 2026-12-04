@@ -653,7 +653,7 @@ func (h *Handler) cancelBrowserCallback(w http.ResponseWriter, r *http.Request, 
 	}
 	flow, err := h.server.CancelBrowserAuthorizationState(r.Context(), state, binding)
 	if err != nil {
-		h.failBrowserCallback(w, r, span, startTime, state, err)
+		h.failBrowserAuthorization(w, r, span, startTime, endpointCallback, state, err)
 		return
 	}
 	h.consent.clear(w, h.consent.flowName(state))
@@ -670,7 +670,7 @@ func (h *Handler) cancelBrowserCallback(w http.ResponseWriter, r *http.Request, 
 	redirect, err := h.server.ValidateRedirectURIForAuthorization(r.Context(), flow.ClientID, flow.RedirectURI)
 	if err != nil {
 		if errors.Is(err, server.ErrStorageUnavailable) {
-			h.failBrowserCallback(w, r, span, startTime, state, err)
+			h.failBrowserAuthorization(w, r, span, startTime, endpointCallback, state, err)
 			return
 		}
 		h.recordCallbackProcessed(r.Context(), flow.ClientID, false)
@@ -702,31 +702,31 @@ func clientErrorForProviderError(providerError string) (code, description string
 	}
 }
 
-func (h *Handler) failBrowserCallback(w http.ResponseWriter, r *http.Request, span trace.Span, startTime time.Time, state string, err error) {
+func (h *Handler) failBrowserAuthorization(w http.ResponseWriter, r *http.Request, span trace.Span, startTime time.Time, endpoint, state string, err error) {
 	h.recordCallbackProcessed(r.Context(), "", false)
 	for _, dependency := range []struct {
 		err  error
 		name string
 	}{{server.ErrStorageUnavailable, "storage"}, {server.ErrProviderUnavailable, "identity provider"}} {
 		if errors.Is(err, dependency.err) {
-			h.writeTemporarilyUnavailable(w, r, endpointCallback, r.Method, span, startTime, dependency.err, dependency.name,
+			h.writeTemporarilyUnavailable(w, r, endpoint, r.Method, span, startTime, dependency.err, dependency.name,
 				"Sign-in could not be completed; try signing in again shortly")
 			return
 		}
 	}
 	if errors.Is(err, providers.ErrAuthorizationCodeRejected) {
-		h.failRequest(w, r, span, endpointCallback, r.Method, http.StatusBadRequest, constants.ErrorCodeInvalidRequest, "the provider rejected the authorization code; start a new sign-in", startTime)
+		h.failRequest(w, r, span, endpoint, r.Method, http.StatusBadRequest, constants.ErrorCodeInvalidRequest, "the provider rejected the authorization code; start a new sign-in", startTime)
 		return
 	}
 	if errors.Is(err, server.ErrBrowserBinding) || storage.IsNotFoundError(err) || storage.IsExpiredError(err) {
 		if storage.IsNotFoundError(err) || storage.IsExpiredError(err) {
 			h.consent.clear(w, h.consent.flowName(state))
 		}
-		h.failRequest(w, r, span, endpointCallback, http.MethodGet, http.StatusBadRequest, constants.ErrorCodeInvalidRequest, "authorization callback does not match this browser or has expired", startTime)
+		h.failRequest(w, r, span, endpoint, r.Method, http.StatusBadRequest, constants.ErrorCodeInvalidRequest, "authorization callback does not match this browser or has expired", startTime)
 		return
 	}
 	h.logger.Error("Failed to handle callback", "ip", h.clientIP(r), "reason", "callback_failed")
-	h.recordHTTPMetrics(r.Context(), endpointCallback, r.Method, http.StatusInternalServerError, startTime)
+	h.recordHTTPMetrics(r.Context(), endpoint, r.Method, http.StatusInternalServerError, startTime)
 	instrumentation.RecordError(span, errors.New("callback handling failed"))
 	instrumentation.SetSpanError(span, "callback handling failed")
 	h.writeError(w, constants.ErrorCodeServerError, "Authorization failed", http.StatusInternalServerError)
@@ -742,19 +742,20 @@ func (h *Handler) completeBrowserCallback(w http.ResponseWriter, r *http.Request
 		h.consent.clear(w, h.consent.flowName(state))
 	}
 	if err != nil {
-		h.failBrowserCallback(w, r, span, startTime, state, err)
+		h.failBrowserAuthorization(w, r, span, startTime, endpointCallback, state, err)
 		return
 	}
 	if result.State.IdentityOnly {
-		h.finishBrowserAuthorization(w, r, span, startTime, nil, result)
+		h.finishBrowserAuthorization(w, r, span, startTime, endpointCallback, nil, result)
 		return
 	}
 	request, err := h.requestForResult(r, result)
 	if err != nil {
 		if errors.Is(err, server.ErrStorageUnavailable) {
-			h.failBrowserCallback(w, r, span, startTime, state, err)
+			h.failBrowserAuthorization(w, r, span, startTime, endpointCallback, state, err)
 			return
 		}
+		h.recordCallbackProcessed(r.Context(), result.State.ClientID, false)
 		h.failRequest(w, r, span, endpointCallback, http.MethodGet, http.StatusBadRequest, constants.ErrorCodeInvalidRequest, "authorization request is no longer valid", startTime)
 		return
 	}
@@ -766,10 +767,10 @@ func (h *Handler) completeBrowserCallback(w http.ResponseWriter, r *http.Request
 		h.showPendingConsent(w, r, span, startTime, request, result)
 		return
 	}
-	h.finishBrowserAuthorization(w, r, span, startTime, request, result)
+	h.finishBrowserAuthorization(w, r, span, startTime, endpointCallback, request, result)
 }
 
-func (h *Handler) redirectAuthorizationCode(w http.ResponseWriter, r *http.Request, span trace.Span, startTime time.Time, authCode *storage.AuthorizationCode, clientState string) {
+func (h *Handler) redirectAuthorizationCode(w http.ResponseWriter, r *http.Request, span trace.Span, startTime time.Time, endpoint string, authCode *storage.AuthorizationCode, clientState string) {
 	clientIP := h.clientIP(r)
 
 	// Record successful callback
@@ -787,7 +788,7 @@ func (h *Handler) redirectAuthorizationCode(w http.ResponseWriter, r *http.Reque
 	parsedRedirect, err := url.Parse(authCode.RedirectURI)
 	if err != nil {
 		h.logger.Error("Stored redirect URI failed to parse", "ip", clientIP, paramError, err, "client_id", authCode.ClientID)
-		h.failRequest(w, r, span, endpointCallback, http.MethodGet, http.StatusInternalServerError, constants.ErrorCodeServerError, "Authorization failed", startTime)
+		h.failRequest(w, r, span, endpoint, r.Method, http.StatusInternalServerError, constants.ErrorCodeServerError, "Authorization failed", startTime)
 		return
 	}
 	q := parsedRedirect.Query()
@@ -806,13 +807,13 @@ func (h *Handler) redirectAuthorizationCode(w http.ResponseWriter, r *http.Reque
 		h.logger.Debug("Serving success interstitial for custom URL scheme",
 			"client_id", authCode.ClientID,
 			"scheme", parsedRedirect.Scheme)
-		h.recordHTTPMetrics(r.Context(), endpointCallback, http.MethodGet, http.StatusOK, startTime)
+		h.recordHTTPMetrics(r.Context(), endpoint, r.Method, http.StatusOK, startTime)
 		h.serveSuccessInterstitial(w, r, redirectURL)
 		return
 	}
 
 	// Standard HTTP/HTTPS redirects work reliably
-	h.recordHTTPMetrics(r.Context(), endpointCallback, http.MethodGet, http.StatusFound, startTime)
+	h.recordHTTPMetrics(r.Context(), endpoint, r.Method, http.StatusFound, startTime)
 	// #nosec G710 -- redirectURL is built from authCode.RedirectURI, which was
 	// allowlist-validated against client.RedirectURIs and re-validated by
 	// ValidateRedirectURIAtAuthorizationTime when the authorization state was

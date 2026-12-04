@@ -11,4 +11,6 @@ The provider callback is a browser endpoint, separate from the OAuth token endpo
 
 A callback may already have consumed its state or provider code before a dependency fails. Retrying that callback URL is therefore not a supported recovery mechanism. No downstream authorization code is returned on failure.
 
+The same outage handling applies when account consent is needed after the provider callback and when consent approval finishes authorization. HTTP metrics identify the endpoint and method that handled the request.
+
 Error responses, callback audit events and recorded trace errors use fixed descriptions and reason codes. Provider response bodies, error descriptions, browser state and stored credentials are not copied into them.
