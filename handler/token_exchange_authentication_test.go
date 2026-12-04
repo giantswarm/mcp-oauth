@@ -81,7 +81,7 @@ func TestBrokeredExchangeAuthenticationMatrix(t *testing.T) {
 
 type recoverableAssertionReplayStore struct {
 	unavailable bool
-	store       server.ClientAssertionReplayStore
+	store       server.AssertionReplayStore
 }
 
 func (s *recoverableAssertionReplayStore) Seen(ctx context.Context, identifier string, lifetime time.Duration) (bool, error) {
@@ -96,8 +96,8 @@ func TestPrivateKeyBrokeredExchangeReplayAndRetry(t *testing.T) {
 	environment := setupBrokeredExchangeHandler(t, exchanger, nil, "confidential")
 	client := newMatrixClient(t, environment.handler, "private_key_jwt")
 	environment.srv.Config.TokenExchangeClientAudiences = map[string][]string{client.client.ClientID: {"gaggle"}}
-	replay := &recoverableAssertionReplayStore{unavailable: true, store: server.NewMemoryClientAssertionReplayStore()}
-	server.WithClientAssertionReplayStore(replay)(environment.srv)
+	replay := &recoverableAssertionReplayStore{unavailable: true, store: server.NewMemoryAssertionReplayStore()}
+	server.WithAssertionReplayStore(replay)(environment.srv)
 	var assertion string
 	response := matrixTokenRequest(t, environment.handler, client, "private_key_jwt", brokeredExchangeForm(), func(request *http.Request) {
 		require.NoError(t, request.ParseForm())

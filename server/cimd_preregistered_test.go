@@ -25,45 +25,70 @@ func preRegisteredMetadataFixture() ClientMetadata {
 	}
 }
 
-func TestPreRegisteredClientMetadataValidation(t *testing.T) {
+func TestLegacyPreRegisteredClientMetadata(t *testing.T) {
+	metadata := preRegisteredMetadataFixture()
+	configuration := &Config{
+		Issuer: testAuthIssuer, EnableClientIDMetadataDocuments: true,
+		RestrictClientMetadata:      true,
+		PreRegisteredClientMetadata: []ClientMetadata{metadata},
+	}
+	require.NoError(t, configuration.Validate())
+	require.NoError(t, configuration.Validate())
+	store := memory.New()
+	t.Cleanup(store.Stop)
+	service, err := NewWithCombined(mock.NewProvider(), store, configuration, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, service.Shutdown(context.WithoutCancel(t.Context()))) })
+	client, err := service.GetClient(t.Context(), metadata.ClientID)
+	require.NoError(t, err)
+	require.Equal(t, metadata.RedirectURIs, client.RedirectURIs)
+	configuration.PreRegisteredClientIDMetadataDocuments = []ClientMetadata{metadata}
+	require.ErrorContains(t, configuration.Validate(), "cannot be combined")
+}
+
+func TestPreRegisteredClientIDMetadataDocumentsValidation(t *testing.T) {
 	cases := []struct {
 		name   string
 		change func(*Config)
 	}{
 		{"disabled CIMD", func(c *Config) { c.EnableClientIDMetadataDocuments = false }},
 		{"duplicate", func(c *Config) {
-			c.PreRegisteredClientMetadata = append(c.PreRegisteredClientMetadata, c.PreRegisteredClientMetadata[0])
+			c.PreRegisteredClientIDMetadataDocuments = append(c.PreRegisteredClientIDMetadataDocuments, c.PreRegisteredClientIDMetadataDocuments[0])
 		}},
-		{"non URL", func(c *Config) { c.PreRegisteredClientMetadata[0].ClientID = "cli" }},
-		{"HTTP identifier", func(c *Config) { c.PreRegisteredClientMetadata[0].ClientID = "http://client.invalid/metadata.json" }},
-		{"query identifier", func(c *Config) { c.PreRegisteredClientMetadata[0].ClientID += "?x=1" }},
-		{"missing name", func(c *Config) { c.PreRegisteredClientMetadata[0].ClientName = "" }},
-		{"no callbacks", func(c *Config) { c.PreRegisteredClientMetadata[0].RedirectURIs = nil }},
+		{"non URL", func(c *Config) { c.PreRegisteredClientIDMetadataDocuments[0].ClientID = "cli" }},
+		{"HTTP identifier", func(c *Config) {
+			c.PreRegisteredClientIDMetadataDocuments[0].ClientID = "http://client.invalid/metadata.json"
+		}},
+		{"query identifier", func(c *Config) { c.PreRegisteredClientIDMetadataDocuments[0].ClientID += "?x=1" }},
+		{"missing name", func(c *Config) { c.PreRegisteredClientIDMetadataDocuments[0].ClientName = "" }},
+		{"no callbacks", func(c *Config) { c.PreRegisteredClientIDMetadataDocuments[0].RedirectURIs = nil }},
 		{"remote HTTP callback", func(c *Config) {
-			c.PreRegisteredClientMetadata[0].RedirectURIs = []string{"http://remote.invalid/callback"}
+			c.PreRegisteredClientIDMetadataDocuments[0].RedirectURIs = []string{"http://remote.invalid/callback"}
 		}},
-		{"confidential", func(c *Config) { c.PreRegisteredClientMetadata[0].TokenEndpointAuthMethod = "client_secret_basic" }},
+		{"confidential", func(c *Config) {
+			c.PreRegisteredClientIDMetadataDocuments[0].TokenEndpointAuthMethod = "client_secret_basic"
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := &Config{Issuer: testAuthIssuer, EnableClientIDMetadataDocuments: true, PreRegisteredClientMetadata: []ClientMetadata{preRegisteredMetadataFixture()}}
+			cfg := &Config{Issuer: testAuthIssuer, EnableClientIDMetadataDocuments: true, PreRegisteredClientIDMetadataDocuments: []ClientMetadata{preRegisteredMetadataFixture()}}
 			require.NoError(t, cfg.Validate())
 			tc.change(cfg)
-			require.ErrorContains(t, cfg.Validate(), "PreRegisteredClientMetadata")
+			require.ErrorContains(t, cfg.Validate(), "PreRegisteredClientIDMetadataDocuments")
 			store := memory.New()
 			defer store.Stop()
 			_, err := NewWithCombined(mock.NewProvider(), store, cfg, nil)
-			require.ErrorContains(t, err, "PreRegisteredClientMetadata")
+			require.ErrorContains(t, err, "PreRegisteredClientIDMetadataDocuments")
 		})
 	}
 }
 
-func TestPreRegisteredClientMetadataOfflineAndImmutable(t *testing.T) {
+func TestPreRegisteredClientIDMetadataDocumentsOfflineAndImmutable(t *testing.T) {
 	metadata := preRegisteredMetadataFixture()
 	cfg := &Config{
 		Issuer: testAuthIssuer, EnableClientIDMetadataDocuments: true,
-		RequirePKCE:                 true,
-		PreRegisteredClientMetadata: []ClientMetadata{metadata},
+		RequirePKCE:                            true,
+		PreRegisteredClientIDMetadataDocuments: []ClientMetadata{metadata},
 	}
 	store := memory.New()
 	srv, err := NewWithCombined(mock.NewProvider(), store, cfg, nil)
@@ -75,8 +100,8 @@ func TestPreRegisteredClientMetadataOfflineAndImmutable(t *testing.T) {
 
 	// The reserved .invalid domain cannot supply metadata. Resolution must
 	// survive cache clearing and must not read a caller-mutated config slice.
-	cfg.PreRegisteredClientMetadata[0].RedirectURIs[0] = "https://attacker.invalid/callback"
-	cfg.PreRegisteredClientMetadata = nil
+	cfg.PreRegisteredClientIDMetadataDocuments[0].RedirectURIs[0] = "https://attacker.invalid/callback"
+	cfg.PreRegisteredClientIDMetadataDocuments = nil
 	for range 2 {
 		client, err := srv.GetClient(t.Context(), metadata.ClientID)
 		require.NoError(t, err)
@@ -104,7 +129,7 @@ func TestPreRegisteredClientMetadataOfflineAndImmutable(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestPreRegisteredClientMetadataExactMatchAndFetchFallback(t *testing.T) {
+func TestPreRegisteredClientIDMetadataDocumentsExactMatchAndFetchFallback(t *testing.T) {
 	var requests atomic.Int32
 	endpoint := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -118,9 +143,9 @@ func TestPreRegisteredClientMetadataExactMatchAndFetchFallback(t *testing.T) {
 	metadata.ClientID = endpoint.URL + "/pinned.json"
 	cfg := &Config{
 		Issuer: testAuthIssuer, EnableClientIDMetadataDocuments: true,
-		AllowPrivateIPClientMetadata: true,
-		ClientMetadataRootCAs:        endpoint.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs,
-		PreRegisteredClientMetadata:  []ClientMetadata{metadata},
+		AllowPrivateIPClientMetadata:           true,
+		ClientMetadataRootCAs:                  endpoint.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs,
+		PreRegisteredClientIDMetadataDocuments: []ClientMetadata{metadata},
 	}
 	store := memory.New()
 	srv, err := NewWithCombined(mock.NewProvider(), store, cfg, nil)

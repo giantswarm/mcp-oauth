@@ -74,7 +74,7 @@ type TokenRefreshHandler func(ctx context.Context, userID, familyID string, newT
 // Server implements the OAuth 2.1 server logic (provider-agnostic).
 // It coordinates the OAuth flow using a Provider and storage backends.
 type Server struct {
-	clientAssertionReplayStore    ClientAssertionReplayStore
+	assertionReplayStore          AssertionReplayStore
 	provider                      providers.Provider
 	tokenStore                    storage.TokenStore
 	clientStore                   storage.ClientStore
@@ -210,7 +210,7 @@ func New(
 		return nil, err
 	}
 
-	srv.preRegisteredClients = buildPreRegisteredClients(slices.Concat(config.PreRegisteredClientMetadata, config.PreRegisteredClients))
+	srv.preRegisteredClients = buildPreRegisteredClients(slices.Concat(config.preRegisteredClientIDMetadataDocuments(), config.PreRegisteredClients))
 	srv.clientMetadataHosts = privateaddr.NewHostSet(config.ClientMetadataHosts)
 	srv.attachRevokedTokenStore(tokenStore)
 
@@ -232,9 +232,9 @@ func New(
 
 	srv.registerSelfIssuedSubjectValidator()
 
-	srv.attachClientAssertionReplayStore(tokenStore, clientStore)
-	if srv.clientAssertionReplayStore == nil {
-		srv.clientAssertionReplayStore = NewMemoryClientAssertionReplayStore()
+	srv.attachAssertionReplayStore(tokenStore, clientStore)
+	if srv.assertionReplayStore == nil {
+		srv.assertionReplayStore = NewMemoryAssertionReplayStore()
 	}
 	if srv.dpopReplayCache == nil {
 		srv.dpopReplayCache = NewMemoryDPoPReplayCache()

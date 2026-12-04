@@ -622,7 +622,7 @@ type Config struct {
 	// Dynamic Client Registration (RFC 7591) and client updates (RFC 7592).
 	// A registration with any other redirect URI is refused with
 	// invalid_redirect_uri. Client ID Metadata Documents, including
-	// PreRegisteredClientMetadata, do not register at /oauth/register and are
+	// PreRegisteredClientIDMetadataDocuments, do not register at /oauth/register and are
 	// not affected. Clients already in the store keep their redirect URIs
 	// until they are updated. TrustedPublicRegistrationSchemes and
 	// TrustedPublicRegistrationRedirectURIs admit no URI this option accepts.
@@ -676,7 +676,7 @@ type Config struct {
 	//
 	// Default: false
 	//
-	// Deprecated: pre-register the clients in PreRegisteredClientMetadata. Setting
+	// Deprecated: pre-register the clients in PreRegisteredClientIDMetadataDocuments. Setting
 	// it logs a deprecation warning and still lifts the guard for every host.
 	AllowPrivateIPClientMetadata bool
 
@@ -688,7 +688,7 @@ type Config struct {
 	// client_id URL's hostname case-insensitively, ignoring one trailing dot (no
 	// port, no wildcard), like TrustedIssuer.AllowPrivateIPJWKSHosts.
 	//
-	// Deprecated: pre-register the clients in PreRegisteredClientMetadata instead;
+	// Deprecated: pre-register the clients in PreRegisteredClientIDMetadataDocuments instead;
 	// a pinned client needs no fetch. Setting the list logs a warning.
 	//
 	// This list deviates from draft-ietf-oauth-client-id-metadata-document-03
@@ -942,7 +942,7 @@ type Config struct {
 	// Default: false (disabled for backward compatibility)
 	EnableClientIDMetadataDocuments bool
 
-	// PreRegisteredClientMetadata pre-registers public clients by their Client
+	// PreRegisteredClientIDMetadataDocuments pre-registers public clients by their Client
 	// ID Metadata Document (CIMD draft 03 section 9.2), for installations that
 	// cannot or must not fetch the clients' documents. Requires
 	// EnableClientIDMetadataDocuments. Exact client IDs only; these documents
@@ -950,6 +950,12 @@ type Config struct {
 	// them. All other clients retain the normal CIMD fetch policy. Configure only
 	// documents you reviewed against their live URL; updates require a server
 	// restart. This does not skip authorization consent.
+	PreRegisteredClientIDMetadataDocuments []ClientMetadata
+
+	// PreRegisteredClientMetadata pre-registers Client ID Metadata Documents.
+	// It cannot be combined with PreRegisteredClientIDMetadataDocuments.
+	//
+	// Deprecated: Use PreRegisteredClientIDMetadataDocuments.
 	PreRegisteredClientMetadata []ClientMetadata
 
 	// PreRegisteredClients are confidential clients registered out of band
@@ -965,7 +971,7 @@ type Config struct {
 	PreRegisteredClients []ClientMetadata
 
 	// RestrictClientMetadata accepts a URL client_id only when it is pinned in
-	// PreRegisteredClientMetadata or its host is in ClientMetadataHosts. Every other
+	// PreRegisteredClientIDMetadataDocuments or its host is in ClientMetadataHosts. Every other
 	// URL client_id is refused as invalid_client before any DNS lookup or
 	// request (draft-ietf-oauth-client-id-metadata-document-03 sections 9.2
 	// and 10.8). Requires EnableClientIDMetadataDocuments and at least one pin
@@ -1338,7 +1344,7 @@ func (c *Config) Validate() error {
 
 	for _, check := range []func() error{
 		c.validateIntrospectionResourceServers,
-		func() error { return validatePreRegisteredClientMetadata(c) },
+		func() error { return validatePreRegisteredClientIDMetadataDocuments(c) },
 		func() error { return validatePreRegisteredClients(c) },
 		func() error { return validateRestrictClientMetadata(c) },
 		func() error { return validateTrustedClients(c.TrustedClients) },
