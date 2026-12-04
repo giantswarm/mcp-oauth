@@ -30,9 +30,9 @@ func TestClientAssertion_TypHeader(t *testing.T) {
 		t.Run("typ="+tt.typ, func(t *testing.T) {
 			var logs bytes.Buffer
 			srv := &Server{
-				Config:                     &Config{Issuer: "https://auth.example.com"},
-				Logger:                     slog.New(slog.NewTextHandler(&logs, nil)),
-				clientAssertionReplayStore: NewMemoryClientAssertionReplayStore(),
+				Config:               &Config{Issuer: "https://auth.example.com"},
+				Logger:               slog.New(slog.NewTextHandler(&logs, nil)),
+				assertionReplayStore: NewMemoryAssertionReplayStore(),
 			}
 			options := &jose.SignerOptions{}
 			if tt.typ != "" {

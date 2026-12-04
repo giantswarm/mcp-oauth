@@ -513,7 +513,7 @@ func (s *Server) createMetadataHTTPClient(timeout time.Duration) *http.Client {
 func metadataFetchError(clientID string, err error) error {
 	var refused *proxytunnel.ConnectRefusedError
 	if errors.As(err, &refused) && refused.StatusCode == http.StatusForbidden {
-		return fmt.Errorf("failed to fetch metadata from %s: %w (a proxy that allows by domain refuses a CONNECT to an IP address: pre-register this client in PreRegisteredClientMetadata)", clientID, err)
+		return fmt.Errorf("failed to fetch metadata from %s: %w (a proxy that allows by domain refuses a CONNECT to an IP address: pre-register this client in PreRegisteredClientIDMetadataDocuments)", clientID, err)
 	}
 	return fmt.Errorf("failed to fetch metadata from %s: %w", clientID, err)
 }

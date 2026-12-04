@@ -18,6 +18,8 @@ This folder contains the documentation for the mcp-oauth library.
 | Document | Description |
 |----------|-------------|
 | [Discovery Mechanisms](./discovery.md) | OAuth discovery (RFC 8414, RFC 9728), WWW-Authenticate |
+| [Authorization glossary](./GLOSSARY.md) | Client assertions, authorization grants and preregistration |
+| [Assertion and preregistration API names](./api-names.md) | Preferred names and compatibility with earlier APIs |
 | [Browser callback failures](./callback-errors.md) | Callback status codes, safe error reporting and sign-in recovery |
 | [MCP 2026-07-28](./mcp-2026-07-28.md) | Authorization audit, known gaps, and consumer inventory |
 | [MCP 2025-11-25](./mcp-2025-11-25.md) | New MCP specification features and migration |

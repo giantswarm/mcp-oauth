@@ -11,7 +11,7 @@ import (
 )
 
 // ErrClientMetadataNotAllowed is returned for a URL client_id that
-// RestrictClientMetadata refuses: it is neither pinned in PreRegisteredClientMetadata
+// RestrictClientMetadata refuses: it is neither pinned in PreRegisteredClientIDMetadataDocuments
 // nor on a host in ClientMetadataHosts. No DNS lookup or request is made for it.
 var ErrClientMetadataNotAllowed = errors.New("client_id metadata URL is not pre-registered and its host is not in ClientMetadataHosts")
 
@@ -25,8 +25,8 @@ func validateRestrictClientMetadata(cfg *Config) error {
 	if !cfg.EnableClientIDMetadataDocuments {
 		return fmt.Errorf("RestrictClientMetadata requires EnableClientIDMetadataDocuments")
 	}
-	if len(cfg.PreRegisteredClientMetadata) == 0 && len(cfg.ClientMetadataHosts) == 0 {
-		return fmt.Errorf("RestrictClientMetadata needs PreRegisteredClientMetadata or ClientMetadataHosts: it would refuse every URL client_id")
+	if len(cfg.preRegisteredClientIDMetadataDocuments()) == 0 && len(cfg.ClientMetadataHosts) == 0 {
+		return fmt.Errorf("RestrictClientMetadata needs PreRegisteredClientIDMetadataDocuments or ClientMetadataHosts: it would refuse every URL client_id")
 	}
 	for i, host := range cfg.ClientMetadataHosts {
 		if err := validateClientMetadataHost(host); err != nil {

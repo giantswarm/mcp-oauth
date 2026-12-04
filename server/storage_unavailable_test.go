@@ -26,9 +26,6 @@ import (
 // hanging fault blocks exactly this long.
 const faultyOpTimeout = 150 * time.Millisecond
 
-// faultyGrantFixture is a server on a fault-injecting store with one
-// confidential client, the shape of the Slack gateway against muster. The
-// grant tests run it in JWT mode; the validation tests in both formats.
 type faultyGrantFixture struct {
 	srv          *Server
 	provider     *mock.Provider

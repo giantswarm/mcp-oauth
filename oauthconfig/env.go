@@ -180,28 +180,46 @@ func loadResourceServerFromEnv(prefix string, cfg *server.Config) error {
 	return loadProtectedResourcesFromEnv(prefix, cfg)
 }
 
-// loadClientMetadataFromEnv reads PRE_REGISTERED_CLIENT_METADATA, a JSON array
+// loadClientMetadataFromEnv reads PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS, a JSON array
 // of Client ID Metadata Documents, RESTRICT_CLIENT_METADATA and
 // CLIENT_METADATA_HOSTS. Unknown document fields are ignored, as in a fetched
 // document: a pinned copy of a live document may carry any RFC 7591 field.
-func loadClientMetadataFromEnv(prefix string, cfg *server.Config) error {
+func loadClientMetadataFromEnv(prefix string, configuration *server.Config) error {
 	enabled, err := optionalBool(prefix+"ENABLE_CLIENT_ID_METADATA_DOCUMENTS", false)
 	if err != nil {
 		return err
 	}
-	cfg.EnableClientIDMetadataDocuments = enabled
+	configuration.EnableClientIDMetadataDocuments = enabled
 
-	if raw := os.Getenv(prefix + "PRE_REGISTERED_CLIENT_METADATA"); raw != "" {
-		if err := json.Unmarshal([]byte(raw), &cfg.PreRegisteredClientMetadata); err != nil {
-			return fmt.Errorf("%sPRE_REGISTERED_CLIENT_METADATA: %w", prefix, err)
-		}
+	if err := loadPreRegisteredClientIDMetadataDocumentsFromEnv(prefix, configuration); err != nil {
+		return err
 	}
 	restrict, err := optionalBool(prefix+"RESTRICT_CLIENT_METADATA", false)
 	if err != nil {
 		return err
 	}
-	cfg.RestrictClientMetadata = restrict
-	loadCSVIfSet(prefix+"CLIENT_METADATA_HOSTS", &cfg.ClientMetadataHosts)
+	configuration.RestrictClientMetadata = restrict
+	loadCSVIfSet(prefix+"CLIENT_METADATA_HOSTS", &configuration.ClientMetadataHosts)
+	return nil
+}
+
+func loadPreRegisteredClientIDMetadataDocumentsFromEnv(prefix string, configuration *server.Config) error {
+	name := prefix + "PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS"
+	legacyName := prefix + "PRE_REGISTERED_CLIENT_METADATA"
+	raw, legacyRaw := os.Getenv(name), os.Getenv(legacyName)
+	if raw != "" && legacyRaw != "" {
+		return fmt.Errorf("%s and %s cannot be combined", name, legacyName)
+	}
+	documents := &configuration.PreRegisteredClientIDMetadataDocuments
+	if legacyRaw != "" {
+		name, raw = legacyName, legacyRaw
+		documents = &configuration.PreRegisteredClientMetadata //nolint:staticcheck // Deprecated input populates its matching public config field.
+	}
+	if raw != "" {
+		if err := json.Unmarshal([]byte(raw), documents); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
 	return nil
 }
 

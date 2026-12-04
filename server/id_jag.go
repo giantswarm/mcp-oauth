@@ -243,7 +243,7 @@ func (s *Server) recordIDJAG(ctx context.Context, issuer string, claims *oidc.ID
 	}
 	digest := sha256.Sum256(key)
 	ttl := time.Until(claims.Expiry.Time()) + oidc.DefaultClockSkewLeeway
-	seen, err := s.clientAssertionReplayStore.Seen(ctx, hex.EncodeToString(digest[:]), ttl)
+	seen, err := s.assertionReplayStore.Seen(ctx, hex.EncodeToString(digest[:]), ttl)
 	if err != nil {
 		return s.storageUnavailable(ctx, "record ID-JAG", claims.ClientID, "", err)
 	}
