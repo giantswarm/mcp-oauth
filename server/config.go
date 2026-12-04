@@ -303,8 +303,11 @@ type Config struct {
 	// Default: 0.5 (50% - at least half must succeed)
 	ProviderRevocationFailureThreshold float64 // default: 0.5
 
-	// SupportedScopes lists the scopes that are allowed for clients
-	// If empty, all scopes are allowed
+	// SupportedScopes supplies discovery metadata and limits authorization
+	// requests, ID-JAG redemption, and local token exchange for PreRegisteredClients.
+	// Stored-client local exchanges use issuer and subject scope bounds instead;
+	// brokered exchanges use their audience and downstream scope policies.
+	// If empty, no server-level scope restriction applies.
 	SupportedScopes []string
 
 	// ResourceMetadataByPath enables per-path Protected Resource Metadata (RFC 9728).
