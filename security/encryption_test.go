@@ -2,6 +2,7 @@ package security
 
 import (
 	"bytes"
+	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
@@ -853,4 +854,41 @@ func TestConsentCookieKey(t *testing.T) {
 	none, err := newTestEncryptor(t, nil).ConsentCookieKey(issuer)
 	require.NoError(t, err)
 	require.Nil(t, none, "no key without encryption")
+}
+
+// The scalar is pinned: changing the HKDF info replaces the signing key and
+// invalidates every access token it signed. The expected value is
+// openssl kdf ... HKDF (40 bytes, the same inputs) reduced per FIPS 186-5
+// A.2.1.
+func TestAccessTokenSigningKeyIsPinned(t *testing.T) {
+	encryptor, err := NewEncryptor([]byte("0123456789abcdef0123456789ABCDEF")) // #nosec G101 gitleaks:allow -- a test value
+	require.NoError(t, err)
+
+	key, ok := encryptor.AccessTokenSigningKey()
+	require.True(t, ok)
+	require.Equal(t, elliptic.P256(), key.Curve)
+	raw, err := key.Bytes()
+	require.NoError(t, err)
+	require.Equal(t, "bd512b4378d3cf5c697bdd3c5f1f33f1e7274e1abb360f3617ebf1f43637749e", hex.EncodeToString(raw)) // gitleaks:allow -- a test value
+}
+
+func TestAccessTokenSigningKey(t *testing.T) {
+	encryptionKey, err := GenerateKey()
+	require.NoError(t, err)
+	otherEncryptionKey, err := GenerateKey()
+	require.NoError(t, err)
+
+	key, ok := newTestEncryptor(t, encryptionKey).AccessTokenSigningKey()
+	require.True(t, ok)
+	same, _ := newTestEncryptor(t, encryptionKey).AccessTokenSigningKey()
+	other, _ := newTestEncryptor(t, otherEncryptionKey).AccessTokenSigningKey()
+
+	require.True(t, key.Equal(same), "replicas sharing the encryption key derive the same key")
+	require.False(t, key.Equal(other))
+
+	_, ok = newTestEncryptor(t, nil).AccessTokenSigningKey()
+	require.False(t, ok, "no key without encryption")
+	var none *Encryptor
+	_, ok = none.AccessTokenSigningKey()
+	require.False(t, ok, "no key from a nil encryptor")
 }

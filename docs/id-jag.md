@@ -10,7 +10,9 @@ extension uses this flow.
 ## Enabling it
 
 Mark the IdP Authorization Server among the trusted issuers. It requires JWT
-access tokens and the authorization server.
+access tokens (`OAUTH_ACCESS_TOKEN_FORMAT=jwt`; `oauthconfig.Setup` provides the
+signing key, see [JWT access token signing key](configuration.md#jwt-access-token-signing-key))
+and the authorization server.
 
 ```go
 server.WithTrustedIssuers([]server.TrustedIssuer{{

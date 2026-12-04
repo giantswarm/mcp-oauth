@@ -38,6 +38,13 @@
 //
 //   - OAUTH_ACCESS_TOKEN_TTL                  — Go duration (e.g. "1h")
 //
+//   - OAUTH_ACCESS_TOKEN_FORMAT               — "opaque" (default) or "jwt" (server.Config.AccessTokenFormat)
+//
+//   - OAUTH_ACCESS_TOKEN_SIGNING_KEY          — PEM private key signing JWT access tokens; requires
+//     OAUTH_ACCESS_TOKEN_FORMAT=jwt. Without it, [Setup] derives a P-256 key from the encryption key,
+//     or generates one at startup with in-memory storage and no encryption key. Changing the
+//     encryption key replaces a derived key and invalidates the access tokens it signed
+//
 //   - OAUTH_REFRESH_TOKEN_TTL                 — Go duration
 //
 //   - OAUTH_MAX_CLIENTS_PER_IP                — positive integer
@@ -136,6 +143,7 @@
 //
 //   - OAUTH_INITIAL_ACCESS_TOKEN_FILE (deprecated: OAUTH_REGISTRATION_ACCESS_TOKEN_FILE)
 //   - OAUTH_ENCRYPTION_KEY_FILE
+//   - OAUTH_ACCESS_TOKEN_SIGNING_KEY_FILE
 //   - OAUTH_REQUEST_STATE_KEY_FILE (deprecated)
 //   - OAUTH_REQUEST_STATE_PREVIOUS_KEY_FILE (deprecated)
 //   - OAUTH_SESSION_ID_HMAC_KEY_FILE

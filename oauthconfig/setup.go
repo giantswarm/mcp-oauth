@@ -24,6 +24,9 @@ import (
 // Settings contains resolved configuration. Exactly one provider must be set,
 // or none when Server.DisableAuthorizationServer is true.
 // Nil Valkey selects in-memory storage; persistent storage requires encryption.
+// JWT access tokens without a configured signing key are signed with the key
+// Encryptor derives, or with a key generated at startup when there is no
+// Encryptor, which only in-memory storage allows.
 // TrustedIssuers are the issuers whose JWTs are accepted besides the server's
 // own tokens; see [TrustedIssuersFromEnv]. Logger is also the Dex provider's
 // logger unless Dex sets its own.
@@ -69,6 +72,9 @@ func Setup(settings Settings, options ...server.Option) (*Runtime, func(context.
 	serverConfig := *settings.Server
 	serverConfig.ResourceMetadataByPath = protectedPaths(&serverConfig, settings.ProtectedPaths)
 	if err := applyRootCAs(&settings, &serverConfig); err != nil {
+		return nil, nil, err
+	}
+	if err := applyAccessTokenSigningKey(settings.Encryptor, &serverConfig); err != nil {
 		return nil, nil, err
 	}
 	if settings.Dex != nil && settings.Dex.Logger == nil {
