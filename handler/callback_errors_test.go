@@ -11,8 +11,13 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"golang.org/x/oauth2"
 
+	"github.com/giantswarm/mcp-oauth/instrumentation"
 	"github.com/giantswarm/mcp-oauth/providers"
 	"github.com/giantswarm/mcp-oauth/providers/mock"
 	"github.com/giantswarm/mcp-oauth/security"
@@ -107,7 +112,13 @@ func TestCallbackFailureContract(t *testing.T) {
 			provider := mock.NewProvider()
 			var logs bytes.Buffer
 			logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-			authorizationServer, err := server.New(provider, store, store, store, &server.Config{Issuer: testIssuer, DisableNonceEchoRequirement: true, DisableDNSValidation: true}, logger, server.WithAuditor(security.NewAuditor(logger, true)))
+			reader := sdkmetric.NewManualReader()
+			meterProvider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+			t.Cleanup(func() { require.NoError(t, meterProvider.Shutdown(context.WithoutCancel(t.Context()))) })
+			telemetry, err := instrumentation.New(instrumentation.Config{Enabled: true, MeterProvider: meterProvider})
+			require.NoError(t, err)
+			authorizationServer, err := server.New(provider, store, store, store, &server.Config{Issuer: testIssuer, DisableNonceEchoRequirement: true, DisableDNSValidation: true}, logger,
+				server.WithAuditor(security.NewAuditor(logger, true)), server.WithInstrumentation(telemetry))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, authorizationServer.Shutdown(context.WithoutCancel(t.Context()))) })
 			client, _, err := authorizationServer.RegisterClient(t.Context(), "callback contract", "public", "none", []string{consentTestRedirect}, nil, "203.0.113.1", 10)
@@ -133,6 +144,35 @@ func TestCallbackFailureContract(t *testing.T) {
 			require.Empty(t, response.Header().Get("Location"))
 			require.NotContains(t, response.Body.String(), sensitive)
 			require.NotContains(t, logs.String(), sensitive)
+			require.Equal(t, codes.Error, findSpan(t, spans, "oauth.http.callback").Status.Code)
+			var metrics metricdata.ResourceMetrics
+			require.NoError(t, reader.Collect(t.Context(), &metrics))
+			httpCounts := map[int]int64{}
+			var callbackCount int64
+			for _, scope := range metrics.ScopeMetrics {
+				for _, metric := range scope.Metrics {
+					counter, ok := metric.Data.(metricdata.Sum[int64])
+					if !ok {
+						continue
+					}
+					for _, point := range counter.DataPoints {
+						switch metric.Name {
+						case "oauth.http.requests.total":
+							endpoint, _ := point.Attributes.Value(attribute.Key("endpoint"))
+							if endpoint.AsString() == endpointCallback {
+								status, _ := point.Attributes.Value(attribute.Key("status"))
+								httpCounts[int(status.AsInt64())] += point.Value
+							}
+						case "oauth.callback.processed":
+							success, _ := point.Attributes.Value(attribute.Key("success"))
+							require.False(t, success.AsBool())
+							callbackCount += point.Value
+						}
+					}
+				}
+			}
+			require.Equal(t, map[int]int64{test.status: 1}, httpCounts)
+			require.Equal(t, int64(1), callbackCount)
 			for _, span := range spans.Ended() {
 				encoded, err := json.Marshal(span.Events())
 				require.NoError(t, err)
