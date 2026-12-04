@@ -268,7 +268,12 @@ func (p *Provider) ExchangeCode(ctx context.Context, code string, verifier strin
 	ctx, cancel := providers.EnsureTimeout(ctx, p.requestTimeout)
 	defer cancel()
 
-	return providers.ExchangeCodeWithPKCE(ctx, p, p.httpClient, code, verifier)
+	token, err := providers.ExchangeCodeWithPKCE(ctx, p, p.httpClient, code, verifier)
+	var retrieveError *oauth2.RetrieveError
+	if errors.As(err, &retrieveError) && retrieveError.ErrorCode == "bad_verification_code" {
+		return nil, fmt.Errorf("%w: %w", providers.ErrAuthorizationCodeRejected, err)
+	}
+	return token, err
 }
 
 // ValidateToken validates an access token by calling GitHub's user endpoint.

@@ -254,6 +254,10 @@ func browserID(binding string) string {
 }
 
 func (h *Handler) showPendingConsent(w http.ResponseWriter, r *http.Request, span trace.Span, startTime time.Time, authorizationRequest *server.AuthorizationRequest, result *server.AuthorizationResult) {
+	endpoint := endpointAuthorize
+	if result != nil {
+		endpoint = endpointCallback
+	}
 	id := newConsentID()
 	binding := ""
 	if cookie, err := r.Cookie(h.consent.pendingName()); err == nil && consentIDPattern.MatchString(cookie.Value) {
@@ -271,12 +275,7 @@ func (h *Handler) showPendingConsent(w http.ResponseWriter, r *http.Request, spa
 	}
 	err := h.storePendingConsent(r, binding, pending)
 	if err != nil {
-		h.logger.Warn("Authorization request cannot be held for consent", "client_id", authorizationRequest.ClientID, paramError, err)
-		if errors.Is(err, storage.ErrPendingConsentLimit) {
-			h.failRequest(w, r, span, endpointAuthorize, r.Method, http.StatusTooManyRequests, constants.ErrorCodeInvalidRequest, "too many pending sign-ins", startTime)
-			return
-		}
-		h.failRequest(w, r, span, endpointAuthorize, r.Method, http.StatusServiceUnavailable, constants.ErrorCodeTemporarilyUnavailable, "consent is temporarily unavailable", startTime)
+		h.failPendingConsent(w, r, span, startTime, endpoint, pending, err)
 		return
 	}
 
@@ -298,9 +297,29 @@ func (h *Handler) showPendingConsent(w http.ResponseWriter, r *http.Request, spa
 	http.SetCookie(w, h.consent.cookie(h.consent.pendingName(), binding, consentPendingTTL))
 	security.SetConsentPageSecurityHeaders(w, h.server.Config.Issuer)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	h.recordHTTPMetrics(r.Context(), endpointAuthorize, http.MethodGet, http.StatusOK, startTime)
+	h.recordHTTPMetrics(r.Context(), endpoint, r.Method, http.StatusOK, startTime)
 	instrumentation.SetSpanSuccess(span)
 	_, _ = buf.WriteTo(w)
+}
+
+func (h *Handler) failPendingConsent(w http.ResponseWriter, r *http.Request, span trace.Span, startTime time.Time, endpoint string, pending pendingConsent, err error) {
+	if pending.Result != nil && !errors.Is(err, storage.ErrPendingConsentLimit) {
+		h.failBrowserAuthorization(w, r, span, startTime, endpoint, pending.Result.State.ProviderState, err)
+		return
+	}
+	h.logger.Warn("Authorization request cannot be held for consent", "client_id", pending.Request.ClientID)
+	if pending.Result != nil {
+		h.recordCallbackProcessed(r.Context(), pending.Request.ClientID, false)
+	}
+	if errors.Is(err, storage.ErrPendingConsentLimit) {
+		h.failRequest(w, r, span, endpoint, r.Method, http.StatusTooManyRequests, constants.ErrorCodeInvalidRequest, "too many pending sign-ins", startTime)
+		return
+	}
+	if errors.Is(err, server.ErrStorageUnavailable) {
+		h.writeStorageUnavailable(w, r, endpoint, r.Method, span, startTime, server.ErrStorageUnavailable)
+		return
+	}
+	h.failRequest(w, r, span, endpoint, r.Method, http.StatusInternalServerError, constants.ErrorCodeServerError, "consent could not be stored", startTime)
 }
 
 func (h *Handler) storePendingConsent(r *http.Request, binding string, pending pendingConsent) error {
@@ -384,7 +403,7 @@ func (h *Handler) serveConsentDecision(w http.ResponseWriter, r *http.Request, s
 
 	h.auditConsent(r, security.EventClientConsentApproved, authorizationRequest)
 	if pending.Result != nil {
-		h.finishBrowserAuthorization(w, r, span, startTime, authorizationRequest, pending.Result)
+		h.finishBrowserAuthorization(w, r, span, startTime, endpointAuthorize, authorizationRequest, pending.Result)
 		return
 	}
 	authorizationRequest.ConsentApproved = true
@@ -406,11 +425,10 @@ func (h *Handler) requestForResult(r *http.Request, result *server.Authorization
 	return request, nil
 }
 
-func (h *Handler) finishBrowserAuthorization(w http.ResponseWriter, r *http.Request, span trace.Span, startTime time.Time, request *server.AuthorizationRequest, result *server.AuthorizationResult) {
+func (h *Handler) finishBrowserAuthorization(w http.ResponseWriter, r *http.Request, span trace.Span, startTime time.Time, endpoint string, request *server.AuthorizationRequest, result *server.AuthorizationResult) {
 	code, state, err := h.server.IssueAuthorizationCode(r.Context(), result)
 	if err != nil {
-		h.logger.Error("Authorization code issuance failed", paramError, err)
-		h.failRequest(w, r, span, endpointCallback, r.Method, http.StatusInternalServerError, constants.ErrorCodeServerError, "Authorization failed", startTime)
+		h.failBrowserAuthorization(w, r, span, startTime, endpoint, result.State.ProviderState, err)
 		return
 	}
 	if request != nil && request.CanRememberConsent() && h.server.RequiresConsent(request.ClientID, request.RedirectURI) {
@@ -418,7 +436,7 @@ func (h *Handler) finishBrowserAuthorization(w http.ResponseWriter, r *http.Requ
 			h.logger.Warn("Consent approval could not be remembered", paramError, err)
 		}
 	}
-	h.redirectAuthorizationCode(w, r, span, startTime, code, state)
+	h.redirectAuthorizationCode(w, r, span, startTime, endpoint, code, state)
 }
 
 func (h *Handler) serveConsentDenied(w http.ResponseWriter, r *http.Request, span trace.Span, startTime time.Time, authorizationRequest *server.AuthorizationRequest) {

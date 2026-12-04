@@ -117,7 +117,11 @@ func (s *Server) SavePendingConsent(ctx context.Context, browserID, consentID st
 	if !ok {
 		return fmt.Errorf("flow store does not implement storage.ConsentStore")
 	}
-	return store.SavePendingConsent(ctx, browserID, consentID, data, expiresAt)
+	err := store.SavePendingConsent(ctx, browserID, consentID, data, expiresAt)
+	if !errors.Is(err, storage.ErrPendingConsentLimit) && storage.IsTransientError(err) {
+		return s.storageUnavailable(ctx, "save pending consent", "", "", err)
+	}
+	return err
 }
 
 func (s *Server) ConsumePendingConsent(ctx context.Context, browserID, consentID string) ([]byte, error) {
