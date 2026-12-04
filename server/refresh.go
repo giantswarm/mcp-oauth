@@ -476,6 +476,9 @@ func (s *Server) refreshAccessTokenForResource(ctx context.Context, refreshToken
 	if err := s.requireAuthorizationServer(); err != nil {
 		return nil, nil, err
 	}
+	if err := s.checkConfiguredClientGrant(ctx, clientID, "refresh_token"); err != nil {
+		return nil, nil, err
+	}
 	if err := refreshGrantError(s.checkClientRevocation(ctx, clientID)); err != nil {
 		return nil, nil, err
 	}
@@ -485,9 +488,6 @@ func (s *Server) refreshAccessTokenForResource(ctx context.Context, refreshToken
 	metadata, err := s.TokenMetadata(ctx, refreshToken)
 	if err != nil {
 		return nil, nil, err
-	}
-	if metadata == nil {
-		metadata = &storage.TokenMetadata{}
 	}
 	metadata, err = s.refreshProofMetadata(ctx, clientID, metadata, proof)
 	if err != nil {
@@ -548,6 +548,9 @@ func (s *Server) refreshAccessScopes(granted, requested []string, clientID strin
 }
 
 func (s *Server) refreshProofMetadata(ctx context.Context, clientID string, metadata *storage.TokenMetadata, proof *refreshDPoPBinding) (*storage.TokenMetadata, error) {
+	if metadata == nil {
+		metadata = &storage.TokenMetadata{}
+	}
 	if proof == nil {
 		return metadata, nil
 	}

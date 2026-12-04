@@ -130,27 +130,27 @@ type SelfIssuedExchangeRequest struct {
 
 // SelfIssuedExchange validates the subject token (and optional actor token)
 // against the registered SubjectTokenValidator, then issues a JWT access token
-// this server signs. req.Resource becomes the aud claim, defaulting to the
-// server's own resource identifier when empty. req.Scope is intersected against
+// this server signs. request.Resource becomes the aud claim, defaulting to the
+// server's own resource identifier when empty. request.Scope is intersected against
 // the per-issuer AllowedScopes envelope from TrustedIssuer configuration and
 // against the subject token's own scope claim, when it carries one, so an
 // exchange never grants a scope the subject token lacks. When either bound is
 // set and nothing remains, the exchange fails with ErrInvalidScope instead of
 // issuing a token without a scope claim, which a later re-exchange would read
 // as unrestricted.
-// req.DPoPJKT, when non-empty, is written into the cnf.jkt claim (RFC 9449 §6.1).
+// request.DPoPJKT, when non-empty, is written into the cnf.jkt claim (RFC 9449 §6.1).
 //
 // When an actor token is present it is validated against the server's trusted
 // issuers and written as the act claim; any act chain already on the subject
 // token is nested beneath it so a multi-hop delegation chain is preserved (RFC
 // 8693 §4.1). A chain deeper than the bound is rejected.
 //
-// req.Options identity fields are emitted as standard JWT claims; email,
+// request.Options identity fields are emitted as standard JWT claims; email,
 // email_verified, name and groups default from the validated subject when Options
 // leaves them unset, and an explicit Options value takes precedence.
-func (s *Server) SelfIssuedExchange(ctx context.Context, req SelfIssuedExchangeRequest) (*TokenExchangeResult, error) {
-	sessionID := s.bearerSessionID(req.Subject.Token)
-	ctx = withExchangeAuditContext(ctx, GrantTypeTokenExchange, req.ClientID, sessionID)
+func (s *Server) SelfIssuedExchange(ctx context.Context, request SelfIssuedExchangeRequest) (*TokenExchangeResult, error) {
+	sessionID := s.bearerSessionID(request.Subject.Token)
+	ctx = withExchangeAuditContext(ctx, GrantTypeTokenExchange, request.ClientID, sessionID)
 	if !s.Config.IsJWTAccessTokenFormat() {
 		s.auditLocalExchangeFailure(ctx, "", exchangeFailureReason("token_exchange_jwt_mode_required"))
 		return nil, fmt.Errorf("token exchange requires JWT access token mode (set AccessTokenFormat=jwt)")
@@ -166,26 +166,27 @@ func (s *Server) SelfIssuedExchange(ctx context.Context, req SelfIssuedExchangeR
 		return nil, ErrExchangeRateLimited
 	}
 
-	if _, err := s.checkGrantClient(ctx, req.ClientID, GrantTypeTokenExchange); err != nil {
+	client, err := s.checkGrantClient(ctx, request.ClientID, GrantTypeTokenExchange)
+	if err != nil {
 		return nil, err
 	}
 
 	auditContext := exchangeFailureAuditDetails(ctx, map[string]any{})
-	identity, err := s.validateExchangeSubjectToken(ctx, req.Subject, nil, auditContext)
+	identity, err := s.validateExchangeSubjectToken(ctx, request.Subject, nil, auditContext)
 	if err != nil {
 		return nil, err
 	}
 
-	if err := s.checkSubjectKeyBinding(ctx, identity, req.DPoPJKT); err != nil {
+	if err := s.checkSubjectKeyBinding(ctx, identity, request.DPoPJKT); err != nil {
 		return nil, err
 	}
 
-	act, err := s.resolveSelfIssuedActorChain(ctx, req, identity, auditContext)
+	act, err := s.resolveSelfIssuedActorChain(ctx, request, identity, auditContext)
 	if err != nil {
 		return nil, err
 	}
 
-	audience := req.Resource
+	audience := request.Resource
 	if audience == "" {
 		audience = s.Config.GetResourceIdentifier()
 	}
@@ -193,27 +194,31 @@ func (s *Server) SelfIssuedExchange(ctx context.Context, req SelfIssuedExchangeR
 		return nil, err
 	}
 
-	grantedScope, err := s.grantExchangeScope(ctx, req.Scope, identity)
+	grantedScope, err := s.grantExchangeScope(ctx, request.Scope, identity)
 	if err != nil {
 		return nil, err
+	}
+	if s.validateScopes(grantedScope) != nil || s.validateClientScopes(grantedScope, client.Scopes) != nil {
+		s.auditLocalExchangeFailure(ctx, identity.Subject, exchangeFailureReason("token_exchange_scope_not_granted"))
+		return nil, ErrInvalidScope
 	}
 
 	token, err := s.issueLocalAccessToken(ctx, localIssuance{
 		identity:     identity,
-		clientID:     req.ClientID,
+		clientID:     request.ClientID,
 		audience:     audience,
 		scope:        grantedScope,
 		act:          act,
-		dpopJKT:      req.DPoPJKT,
-		options:      defaultExchangeOptions(req.Options, identity),
-		auditDetails: map[string]any{"subject_token_type": req.Subject.Type},
+		dpopJKT:      request.DPoPJKT,
+		options:      defaultExchangeOptions(request.Options, identity),
+		auditDetails: map[string]any{"subject_token_type": request.Subject.Type},
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &TokenExchangeResult{
 		AccessToken:     token.value,
-		TokenType:       tokenTypeForKeyBinding(req.DPoPJKT),
+		TokenType:       tokenTypeForKeyBinding(request.DPoPJKT),
 		ExpiresAt:       token.expiresAt,
 		Scope:           grantedScope,
 		IssuedTokenType: SubjectTokenTypeAccessToken,
@@ -225,8 +230,8 @@ func (s *Server) SelfIssuedExchange(ctx context.Context, req SelfIssuedExchangeR
 // the issued token. The returned chain is nil when the exchange adds no
 // delegation hop. Any act chain already on the subject token is nested beneath
 // the new actor so a multi-hop delegation chain is preserved (RFC 8693 §4.1).
-func (s *Server) resolveSelfIssuedActorChain(ctx context.Context, req SelfIssuedExchangeRequest, identity *SubjectIdentity, auditContext map[string]any) (*Actor, error) {
-	actor, err := s.resolveExchangeActor(ctx, req.Actor, identity, auditContext)
+func (s *Server) resolveSelfIssuedActorChain(ctx context.Context, request SelfIssuedExchangeRequest, identity *SubjectIdentity, auditContext map[string]any) (*Actor, error) {
+	actor, err := s.resolveExchangeActor(ctx, request.Actor, identity, auditContext)
 	if err != nil {
 		return nil, err
 	}
@@ -241,12 +246,12 @@ func (s *Server) resolveSelfIssuedActorChain(ctx context.Context, req SelfIssued
 		return nil, err
 	}
 	// The email gate applies only when the subject's own email would be
-	// defaulted into the issued token; an explicit req.Options.Email is the
+	// defaulted into the issued token; an explicit request.Options.Email is the
 	// in-process caller's assertion and takes precedence over subject claims
 	// (see defaultExchangeOptions), so there is no subject email to prove.
 	// The HTTP handler always passes zero Options, so the external exchange
 	// surface is fully gated.
-	if req.Options.Email == "" {
+	if request.Options.Email == "" {
 		if err := s.checkSubjectEmailVerified(ctx, identity); err != nil {
 			return nil, err
 		}

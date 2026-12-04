@@ -76,6 +76,7 @@ func setRequired(t *testing.T, issuer string) {
 		"OAUTH_ALLOW_PRIVATE_IP_REDIRECT_URI_HOSTS",
 		"OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS",
 		"OAUTH_PRE_REGISTERED_CLIENT_METADATA",
+		"OAUTH_PRE_REGISTERED_CLIENTS",
 		"OAUTH_RESTRICT_CLIENT_METADATA",
 		"OAUTH_CLIENT_METADATA_HOSTS",
 	} {
@@ -669,6 +670,33 @@ func TestFromEnv_Consent(t *testing.T) {
 		RedirectURIs: []string{"https://claude.ai/api/mcp/auth_callback"},
 	}}, cfg.TrustedClients)
 	require.Equal(t, []byte("0123456789abcdef0123456789abcdef"), cfg.ConsentCookieKey)
+}
+
+func TestFromEnv_PreRegisteredClients(t *testing.T) {
+	const jwks = `{"keys":[{"kty":"EC","crv":"P-256","alg":"ES256","use":"sig","kid":"gateway-2026-01","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}]}`
+	setRequired(t, "https://auth.example.com")
+	t.Setenv("OAUTH_PRE_REGISTERED_CLIENTS", `[{"client_id":"gateway","grant_types":["urn:ietf:params:oauth:grant-type:token-exchange"],"token_endpoint_auth_method":"private_key_jwt","token_endpoint_auth_signing_alg":"ES256","jwks":`+jwks+`}]`)
+
+	cfg, err := oauthconfig.FromEnv()
+
+	require.NoError(t, err)
+	require.Len(t, cfg.PreRegisteredClients, 1)
+	client := cfg.PreRegisteredClients[0]
+	require.Equal(t, "gateway", client.ClientID)
+	require.Equal(t, []string{server.GrantTypeTokenExchange}, client.GrantTypes)
+	require.Equal(t, server.TokenEndpointAuthMethodPrivateKeyJWT, client.TokenEndpointAuthMethod)
+	require.Equal(t, "ES256", client.TokenEndpointAuthSigningAlg)
+	require.JSONEq(t, jwks, string(client.JWKS))
+	require.NoError(t, cfg.Validate())
+}
+
+func TestFromEnv_PreRegisteredClientsRefusesUnknownFields(t *testing.T) {
+	setRequired(t, "https://auth.example.com")
+	t.Setenv("OAUTH_PRE_REGISTERED_CLIENTS", `[{"client_id":"gateway","grant_type":"urn:ietf:params:oauth:grant-type:token-exchange"}]`)
+
+	_, err := oauthconfig.FromEnv()
+
+	require.ErrorContains(t, err, "OAUTH_PRE_REGISTERED_CLIENTS")
 }
 
 func TestFromEnv_ClientMetadata(t *testing.T) {

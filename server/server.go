@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -88,7 +89,7 @@ type Server struct {
 	ClientRegistrationRateLimiter *security.ClientRegistrationRateLimiter // Time-windowed rate limiter for client registrations
 	Instrumentation               *instrumentation.Instrumentation        // OpenTelemetry instrumentation
 	tracer                        trace.Tracer                            // OpenTelemetry tracer for server operations
-	preRegisteredClients          map[string]*storage.Client              // Immutable operator-pinned CIMD documents
+	preRegisteredClients          map[string]*storage.Client              // Immutable operator-pinned clients
 	clientMetadataHosts           privateaddr.HostSet                     // Hosts RestrictClientMetadata lets the server fetch
 	metadataCache                 *clientMetadataCache                    // Cache for URL-based client metadata (MCP 2025-11-25)
 	metadataFetchGroup            singleflight.Group                      // Deduplicates concurrent metadata fetches (DoS protection)
@@ -209,7 +210,7 @@ func New(
 		return nil, err
 	}
 
-	srv.preRegisteredClients = buildPreRegisteredClients(config.PreRegisteredClientMetadata)
+	srv.preRegisteredClients = buildPreRegisteredClients(slices.Concat(config.PreRegisteredClientMetadata, config.PreRegisteredClients))
 	srv.clientMetadataHosts = privateaddr.NewHostSet(config.ClientMetadataHosts)
 	srv.attachRevokedTokenStore(tokenStore)
 

@@ -71,6 +71,10 @@
 //   - OAUTH_PRE_REGISTERED_CLIENT_METADATA    — JSON array of Client ID Metadata Documents, used
 //     without any fetch (server.Config.PreRegisteredClientMetadata)
 //
+//   - OAUTH_PRE_REGISTERED_CLIENTS            — JSON array of the RFC 7591 metadata of confidential
+//     private_key_jwt clients registered out of band (server.Config.PreRegisteredClients); unknown
+//     fields are refused
+//
 //   - OAUTH_RESTRICT_CLIENT_METADATA          (default false) — accept only pre-registered client IDs
 //     and those on OAUTH_CLIENT_METADATA_HOSTS (server.Config.RestrictClientMetadata)
 //
