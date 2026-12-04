@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 
@@ -62,10 +63,23 @@ func TestPreRegisteredClientRedeemsIDJAG(t *testing.T) {
 	require.NoError(t, err)
 	harness := newJWTBearerHarness(t, true, server.ClientMetadata{
 		ClientID: "id-jag-client", GrantTypes: []string{server.GrantTypeJWTBearer},
+		RedirectURIs:                []string{"http://localhost:3000/callback"},
 		TokenEndpointAuthMethod:     server.TokenEndpointAuthMethodPrivateKeyJWT,
 		TokenEndpointAuthSigningAlg: "ES256", JWKS: jwks,
 	})
 	harness.client = matrixClient{client: &storage.Client{ClientID: "id-jag-client"}, key: key}
+	trustClient(harness.handler.server, harness.client.client.ClientID)
+	authorizationResponse := httptest.NewRecorder()
+	authorizationRequest := httptest.NewRequest(http.MethodGet, "/authorize?"+url.Values{
+		"response_type": {"code"}, "client_id": {harness.client.client.ClientID},
+		"redirect_uri": {"http://localhost:3000/callback"}, "state": {"client-state"},
+	}.Encode(), nil)
+	harness.handler.ServeAuthorization(authorizationResponse, authorizationRequest)
+	require.Equal(t, http.StatusFound, authorizationResponse.Code, authorizationResponse.Body.String())
+	errorRedirect, err := url.Parse(authorizationResponse.Header().Get("Location"))
+	require.NoError(t, err)
+	require.Equal(t, "unauthorized_client", errorRedirect.Query().Get("error"))
+	require.Equal(t, "client-state", errorRedirect.Query().Get("state"))
 	for _, form := range []url.Values{
 		{"grant_type": {"authorization_code"}, "code": {"unused-code"}, "redirect_uri": {"https://client.example.test/callback"}},
 		{"grant_type": {"refresh_token"}, "refresh_token": {"unused-refresh"}},

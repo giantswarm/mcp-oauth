@@ -8,7 +8,9 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
 
+	"github.com/giantswarm/mcp-oauth/providers"
 	"github.com/giantswarm/mcp-oauth/providers/mock"
 	"github.com/giantswarm/mcp-oauth/security"
 	"github.com/giantswarm/mcp-oauth/storage"
@@ -141,8 +143,26 @@ func TestPreRegisteredClientsRefuseUnregisteredGrants(t *testing.T) {
 	var refusal *AuthorizationRequestError
 	require.ErrorAs(t, err, &refusal)
 	require.Equal(t, "unauthorized_client", refusal.Code)
+	require.Equal(t, redirect, refusal.RedirectURI)
+	for _, state := range []string{"state", strings.Repeat("a", srv.Config.MaxStateLength+1)} {
+		rejectedRedirect := *redirect
+		if state == "state" {
+			rejectedRedirect.Path = "/unregistered"
+		}
+		_, err = srv.PrepareAuthorization(t.Context(), metadata.ClientID, &rejectedRedirect, "", "",
+			"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", "S256", state, nil)
+		require.ErrorAs(t, err, &refusal)
+		require.Nil(t, refusal.RedirectURI)
+		require.Equal(t, ErrorCodeInvalidRequest, refusal.Code)
+	}
 	_, err = srv.BeginAuthorization(t.Context(), &AuthorizationRequest{
 		ClientID: metadata.ClientID, RedirectURI: redirect.String(),
+	})
+	require.ErrorIs(t, err, ErrClientGrantNotRegistered)
+	_, _, err = srv.IssueAuthorizationCode(t.Context(), &AuthorizationResult{
+		State: &storage.AuthorizationState{ClientID: metadata.ClientID, RedirectURI: redirect.String()},
+		User:  &providers.UserInfo{ID: "subject"},
+		Token: &oauth2.Token{},
 	})
 	require.ErrorIs(t, err, ErrClientGrantNotRegistered)
 	_, _, err = srv.ExchangeAuthorizationCode(t.Context(), "unused-code", metadata.ClientID, redirect.String(), "", "", "")
