@@ -37,10 +37,7 @@ func (h *Handler) extractDPoPJKT(r *http.Request) (string, error) {
 }
 
 func (h *Handler) writeTokenDPoPError(w http.ResponseWriter, r *http.Request, grant, clientID string, span trace.Span, startTime time.Time, err error) {
-	var reasonPrefix string
-	if grant == server.GrantTypeTokenExchange {
-		reasonPrefix = "token_exchange_"
-	}
+	reasonPrefix := grantAuditReasonPrefix(grant)
 	if errors.Is(err, server.ErrStorageUnavailable) {
 		h.logAuthFailure(r.Context(), clientID, h.clientIP(r), reasonPrefix+"dpop_replay_store_unavailable", "DPoP replay store unavailable")
 		h.writeTokenStorageUnavailable(w, r, grant, span, startTime, err)

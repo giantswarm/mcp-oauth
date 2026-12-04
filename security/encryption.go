@@ -2,6 +2,8 @@ package security
 
 import (
 	"crypto/cipher"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
@@ -10,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"slices"
 	"time"
 )
@@ -99,13 +102,15 @@ type KeyRing interface {
 
 // Encryptor handles token encryption at rest using AES-256-GCM. Emits v1
 // envelopes; decrypts v0 (legacy) and v1. It derives separate keys for
-// consent cookies ([Encryptor.ConsentCookieKey]) and MCP requestState
-// ([Encryptor.RequestStateKey]) from the same encryption key.
+// consent cookies ([Encryptor.ConsentCookieKey]), MCP requestState
+// ([Encryptor.RequestStateKey]) and the JWT access token signing key
+// ([Encryptor.AccessTokenSigningKey]) from the same encryption key.
 type Encryptor struct {
-	ring                 KeyRing
-	enabled              bool
-	consentCookieRootKey []byte
-	requestStateKey      Key
+	ring                  KeyRing
+	enabled               bool
+	consentCookieRootKey  []byte
+	requestStateKey       Key
+	accessTokenSigningKey *ecdsa.PrivateKey
 }
 
 // The HKDF info (RFC 5869) of every key this package derives. Each names its
@@ -115,11 +120,28 @@ const (
 	infoConsentCookieRoot  = "mcp-oauth consent root v1"
 	infoConsentCookie      = "mcp-oauth consent cookies v1"
 	infoRequestState       = "mcp-oauth requestState v1"
-	infoClientSecretPrefix = "mcp-oauth client secret v1:" //nolint:gosec // G101: an HKDF info label, not a credential
+	infoAccessTokenSigning = "mcp-oauth access token signing key P-256 v1" //nolint:gosec // G101: an HKDF info label, not a credential
+	infoClientSecretPrefix = "mcp-oauth client secret v1:"                 //nolint:gosec // G101: an HKDF info label, not a credential
 )
 
 func deriveKey(secret, salt []byte, info string) ([]byte, error) {
 	return hkdf.Key(sha256.New, secret, salt, info, keySize)
+}
+
+// deriveP256Key derives a P-256 private key from secret: 40 bytes of HKDF
+// output, reduced to a scalar in [1, n-1] as in FIPS 186-5 Appendix A.2.1,
+// which keeps the bias negligible.
+func deriveP256Key(secret []byte, info string) (*ecdsa.PrivateKey, error) {
+	const seedSize = 40
+	seed, err := hkdf.Key(sha256.New, secret, nil, info, seedSize)
+	if err != nil {
+		return nil, err
+	}
+	one := big.NewInt(1)
+	nMinusOne := new(big.Int).Sub(elliptic.P256().Params().N, one)
+	d := new(big.Int).SetBytes(seed)
+	d.Mod(d, nMinusOne).Add(d, one)
+	return ecdsa.ParseRawPrivateKey(elliptic.P256(), d.FillBytes(make([]byte, 32)))
 }
 
 // NewEncryptor creates a new encryptor.
@@ -151,11 +173,16 @@ func NewEncryptor(key []byte) (*Encryptor, error) {
 	if err != nil {
 		return nil, fmt.Errorf("derive requestState key: %w", err)
 	}
+	accessTokenSigningKey, err := deriveP256Key(key, infoAccessTokenSigning)
+	if err != nil {
+		return nil, fmt.Errorf("derive access token signing key: %w", err)
+	}
 	return &Encryptor{
-		ring:                 ring,
-		enabled:              true,
-		consentCookieRootKey: consentCookieRootKey,
-		requestStateKey:      Key{ID: KeyID(requestStateSecret), Secret: requestStateSecret},
+		ring:                  ring,
+		enabled:               true,
+		consentCookieRootKey:  consentCookieRootKey,
+		requestStateKey:       Key{ID: KeyID(requestStateSecret), Secret: requestStateSecret},
+		accessTokenSigningKey: accessTokenSigningKey,
 	}, nil
 }
 
@@ -181,6 +208,18 @@ func (e *Encryptor) RequestStateKey() (key Key, ok bool) {
 		return Key{}, false
 	}
 	return Key{ID: e.requestStateKey.ID, Secret: slices.Clone(e.requestStateKey.Secret)}, true
+}
+
+// AccessTokenSigningKey returns the P-256 key that signs JWT access tokens
+// when no other key is configured. It is derived from the token encryption key
+// with HKDF-SHA256, so every replica sharing that key signs with the same key,
+// and replacing the encryption key replaces it. ok is false when encryption is
+// disabled.
+func (e *Encryptor) AccessTokenSigningKey() (key *ecdsa.PrivateKey, ok bool) {
+	if e == nil || !e.enabled {
+		return nil, false
+	}
+	return e.accessTokenSigningKey, true
 }
 
 // ClientSecretEncryptionKey returns the key that encrypts a client's stored

@@ -436,7 +436,7 @@ func (h *Handler) buildAuthServerMetadata() map[string]any {
 		"authorization_endpoint":                           h.server.Config.AuthorizationEndpoint(),
 		"token_endpoint":                                   h.server.Config.TokenEndpoint(),
 		"response_types_supported":                         oauth.DefaultResponseTypes,
-		"grant_types_supported":                            []string{grantTypeAuthorizationCode, grantTypeRefreshToken, server.GrantTypeTokenExchange},
+		"grant_types_supported":                            h.grantTypesSupported(),
 		"code_challenge_methods_supported":                 []string{constants.PKCEMethodS256},
 		"token_endpoint_auth_methods_supported":            oauth.SupportedTokenAuthMethods,
 		"token_endpoint_auth_signing_alg_values_supported": []string{server.SigningAlgorithmES256, server.SigningAlgorithmRS256, "PS256"},
@@ -447,6 +447,16 @@ func (h *Handler) buildAuthServerMetadata() map[string]any {
 
 	h.addOptionalMetadata(metadata)
 	return metadata
+}
+
+// grantTypesSupported returns the grant_types_supported metadata. Accepting
+// ID-JAGs adds the JWT bearer grant (draft-ietf-oauth-identity-assertion-authz-grant-06 §7.2).
+func (h *Handler) grantTypesSupported() []string {
+	grantTypes := []string{grantTypeAuthorizationCode, grantTypeRefreshToken, server.GrantTypeTokenExchange}
+	if h.server.AcceptsIDJAGs() {
+		grantTypes = append(grantTypes, server.GrantTypeJWTBearer)
+	}
+	return grantTypes
 }
 
 // addOptionalMetadata adds optional endpoints based on configuration.
@@ -481,6 +491,12 @@ func (h *Handler) addOptionalMetadata(metadata map[string]any) {
 
 	if h.server.Config.EnableClientManagementEndpoint {
 		metadata["registration_management_endpoint"] = h.server.Config.ClientManagementEndpoint()
+	}
+
+	// draft-ietf-oauth-identity-assertion-authz-grant-06 §7.2. The trusted
+	// IdP Authorization Servers are not disclosed (§9.7).
+	if h.server.AcceptsIDJAGs() {
+		metadata["authorization_grant_profiles_supported"] = []string{server.GrantProfileIDJAG}
 	}
 
 	// jwks_uri (RFC 8414) is advertised only in JWT mode. Advertising it in

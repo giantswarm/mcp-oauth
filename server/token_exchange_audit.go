@@ -9,15 +9,16 @@ import (
 type exchangeAuditContextKey struct{}
 
 type exchangeAuditContext struct {
+	grantType string
 	clientID  string
 	sessionID string
 }
 
-// withExchangeAuditContext records the requesting client and session so that
-// every failure audit emitted while serving the exchange, including those from
+// withExchangeAuditContext records the grant, requesting client and session so
+// that every audit emitted while serving the exchange, including those from
 // shared storage, provider and revocation helpers, correlates with it.
-func withExchangeAuditContext(ctx context.Context, clientID, sessionID string) context.Context {
-	return context.WithValue(ctx, exchangeAuditContextKey{}, exchangeAuditContext{clientID: clientID, sessionID: sessionID})
+func withExchangeAuditContext(ctx context.Context, grantType, clientID, sessionID string) context.Context {
+	return context.WithValue(ctx, exchangeAuditContextKey{}, exchangeAuditContext{grantType: grantType, clientID: clientID, sessionID: sessionID})
 }
 
 func exchangeFailureAuditDetails(ctx context.Context, details map[string]any) map[string]any {
@@ -27,7 +28,7 @@ func exchangeFailureAuditDetails(ctx context.Context, details map[string]any) ma
 	}
 	details[paramClientID] = exchange.clientID
 	details[logKeySessionID] = exchange.sessionID
-	details[paramGrantType] = GrantTypeTokenExchange
+	details[paramGrantType] = exchange.grantType
 	details[logKeySeverity] = severityWarning
 	return details
 }

@@ -94,6 +94,7 @@ func FromEnvWithPrefix(prefix string) (*server.Config, error) {
 		loadConsentFromEnv,
 		loadResourceServerFromEnv,
 		loadTokenResponseAndRegistrationFromEnv,
+		loadAccessTokensFromEnv,
 	} {
 		if err := load(prefix, cfg); err != nil {
 			return nil, err

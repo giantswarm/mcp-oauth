@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/giantswarm/mcp-oauth/internal/helpers"
 	"github.com/giantswarm/mcp-oauth/providers/oidc"
 	"github.com/giantswarm/mcp-oauth/security"
 )
@@ -151,7 +150,7 @@ type SelfIssuedExchangeRequest struct {
 // leaves them unset, and an explicit Options value takes precedence.
 func (s *Server) SelfIssuedExchange(ctx context.Context, req SelfIssuedExchangeRequest) (*TokenExchangeResult, error) {
 	sessionID := s.bearerSessionID(req.Subject.Token)
-	ctx = withExchangeAuditContext(ctx, req.ClientID, sessionID)
+	ctx = withExchangeAuditContext(ctx, GrantTypeTokenExchange, req.ClientID, sessionID)
 	if !s.Config.IsJWTAccessTokenFormat() {
 		s.auditLocalExchangeFailure(ctx, "", exchangeFailureReason("token_exchange_jwt_mode_required"))
 		return nil, fmt.Errorf("token exchange requires JWT access token mode (set AccessTokenFormat=jwt)")
@@ -167,7 +166,7 @@ func (s *Server) SelfIssuedExchange(ctx context.Context, req SelfIssuedExchangeR
 		return nil, ErrExchangeRateLimited
 	}
 
-	if err := s.checkExchangeClient(ctx, req.ClientID); err != nil {
+	if _, err := s.checkGrantClient(ctx, req.ClientID, GrantTypeTokenExchange); err != nil {
 		return nil, err
 	}
 
@@ -199,73 +198,23 @@ func (s *Server) SelfIssuedExchange(ctx context.Context, req SelfIssuedExchangeR
 		return nil, err
 	}
 
-	now := time.Now().UTC()
-	ttl := time.Duration(s.Config.AccessTokenTTL) * time.Second
-	if ttl <= 0 {
-		ttl = 10 * time.Minute
-	}
-	expiresAt := now.Add(ttl)
-
-	options := defaultExchangeOptions(req.Options, identity)
-
-	jti := generateRandomToken()
-	auditDetails := map[string]any{
-		paramGrantType:       GrantTypeTokenExchange,
-		"subject_token_type": req.Subject.Type,
-		paramAudience:        audience,
-		paramScope:           grantedScope,
-		claimJTI:             jti,
-		logKeySessionID:      sessionID,
-		paramClientID:        req.ClientID,
-	}
-	if act != nil {
-		auditDetails["actor_iss"] = act.Iss
-		auditDetails["actor_sub_hash"] = helpers.HashForLogging(act.Sub)
-	}
-
-	tokenStr, err := s.accessTokenIssuer.Issue(ctx, AccessTokenClaims{
-		Subject:       identity.Subject,
-		ClientID:      req.ClientID,
-		Audience:      audience,
-		Scopes:        strings.Fields(grantedScope),
-		IssuedAt:      now,
-		ExpiresAt:     expiresAt,
-		JTI:           jti,
-		Act:           act,
-		JKT:           req.DPoPJKT,
-		Email:         options.Email,
-		EmailVerified: options.EmailVerified,
-		Name:          options.Name,
-		Groups:        options.Groups,
-		Extra:         options.Extra,
+	token, err := s.issueLocalAccessToken(ctx, localIssuance{
+		identity:     identity,
+		clientID:     req.ClientID,
+		audience:     audience,
+		scope:        grantedScope,
+		act:          act,
+		dpopJKT:      req.DPoPJKT,
+		options:      defaultExchangeOptions(req.Options, identity),
+		auditDetails: map[string]any{"subject_token_type": req.Subject.Type},
 	})
 	if err != nil {
-		auditDetails[logKeyReason] = "access_token_issue_failed"
-		auditDetails[logKeySeverity] = severityWarning
-		s.Auditor.LogEvent(ctx, security.Event{
-			Type:     security.EventAuthFailure,
-			UserID:   identity.Subject,
-			ClientID: req.ClientID,
-			Details:  auditDetails,
-		})
-		return nil, fmt.Errorf("failed to issue exchange token: %w", err)
+		return nil, err
 	}
-
-	s.Logger.Debug("token exchange: issued token",
-		"aud", audience, paramScope, grantedScope, "exp", expiresAt,
-		"delegated", act != nil)
-
-	s.Auditor.LogEvent(ctx, security.Event{
-		Type:     security.EventTokenIssued,
-		UserID:   identity.Subject,
-		ClientID: req.ClientID,
-		Details:  auditDetails,
-	})
-
 	return &TokenExchangeResult{
-		AccessToken:     tokenStr,
+		AccessToken:     token.value,
 		TokenType:       tokenTypeForKeyBinding(req.DPoPJKT),
-		ExpiresAt:       expiresAt,
+		ExpiresAt:       token.expiresAt,
 		Scope:           grantedScope,
 		IssuedTokenType: SubjectTokenTypeAccessToken,
 	}, nil
@@ -641,38 +590,4 @@ func (s *Server) grantExchangeScope(ctx context.Context, requestedScope string, 
 		return "", err
 	}
 	return granted, nil
-}
-
-// checkExchangeClient requires a registered confidential client that has not
-// been retired and whose registered grant_types (RFC 7591 §2) include the token
-// exchange grant. The caller is responsible for authenticating that client.
-func (s *Server) checkExchangeClient(ctx context.Context, clientID string) error {
-	refuse := func(reason string) error {
-		s.auditLocalExchangeFailure(ctx, "", exchangeFailureReason(reason))
-		return ErrExchangeClientRequired
-	}
-	if clientID == "" {
-		return refuse("token_exchange_client_required")
-	}
-	client, err := s.GetRegisteredClient(ctx, clientID)
-	if errors.Is(err, ErrStorageUnavailable) {
-		return err
-	}
-	if err != nil || client == nil {
-		return refuse("token_exchange_client_unknown")
-	}
-	if !client.IsConfidential() {
-		return refuse("token_exchange_public_client")
-	}
-	if !slices.Contains(client.GrantTypes, GrantTypeTokenExchange) {
-		s.auditLocalExchangeFailure(ctx, "", exchangeFailureReason("token_exchange_grant_not_registered"))
-		return ErrExchangeGrantNotRegistered
-	}
-	if err := s.checkClientRevocation(ctx, clientID); err != nil {
-		if errors.Is(err, ErrStorageUnavailable) {
-			return err
-		}
-		return refuse("token_exchange_client_revoked")
-	}
-	return nil
 }

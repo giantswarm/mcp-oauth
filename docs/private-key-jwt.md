@@ -78,8 +78,12 @@ Audit events contain a specific failure reason without assertion contents.
 
 ## Replay storage and rotation
 
-The default replay store is process-local memory. Multiple replicas must receive
-a shared `ClientAssertionReplayStore` through `WithClientAssertionReplayStore`.
+Server construction uses the token store's replay capability, then the client
+store's. Valkey supplies it automatically, including through `oauthconfig.Setup`.
+With in-memory storage, the default protects one process only. Custom stores
+without that capability must supply a shared `ClientAssertionReplayStore`
+through `WithClientAssertionReplayStore` when running multiple replicas; an
+explicit option takes precedence over storage selection.
 `storage/valkey.NewClientAssertionReplayStore` uses atomic SET NX EX with an
 application-supplied prefix. Entries are scoped to client and JTI, retained until
 expiry plus skew, with TTL rounded up. Storage failures fail closed and remain

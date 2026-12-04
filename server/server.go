@@ -231,6 +231,7 @@ func New(
 
 	srv.registerSelfIssuedSubjectValidator()
 
+	srv.attachClientAssertionReplayStore(tokenStore, clientStore)
 	if srv.clientAssertionReplayStore == nil {
 		srv.clientAssertionReplayStore = NewMemoryClientAssertionReplayStore()
 	}

@@ -45,6 +45,23 @@ func WithClientAssertionReplayStore(store ClientAssertionReplayStore) Option {
 	return func(s *Server) { s.clientAssertionReplayStore = store }
 }
 
+func (s *Server) attachClientAssertionReplayStore(stores ...any) {
+	if s.clientAssertionReplayStore != nil {
+		return
+	}
+	for _, store := range stores {
+		provider, ok := store.(interface {
+			ClientAssertionReplayStore() ClientAssertionReplayStore
+		})
+		if ok {
+			s.clientAssertionReplayStore = provider.ClientAssertionReplayStore()
+			if s.clientAssertionReplayStore != nil {
+				return
+			}
+		}
+	}
+}
+
 // ValidateClientKeyMetadata validates inline public signing keys without discarding private fields.
 func ValidateClientKeyMetadata(method string, raw json.RawMessage, algorithm string, jwksURI string) error {
 	if jwksURI != "" {

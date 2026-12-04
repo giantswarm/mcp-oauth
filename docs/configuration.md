@@ -88,6 +88,33 @@ access, so the `0644` default still warns or fails strict mode.
 | `OAUTH_FORWARDED_SESSION_IDENTITY` | Session identity of a forwarded token: `bearer` (default) or `principal` |
 | `OAUTH_SESSION_ID_HMAC_KEY` | Secret. Base64 32-byte key replacing the SHA-256 session ID derivation; every replica needs the same key |
 | `OAUTH_ENCRYPTION_KEY` | Secret. 32-byte AES-GCM key, base64 or hex, encrypting stored tokens; required with Valkey. `NewRequestStateSealerFromEnv` derives the key sealing the `requestState` a server returns in an `InputRequiredResult` from it (`security.Encryptor.RequestStateKey`, HKDF-SHA256), so replicas sharing it open each other's `requestState`. Changing it invalidates `requestState` in flight |
+| `OAUTH_ACCESS_TOKEN_FORMAT` | `opaque` (default) or `jwt`: issue RFC 9068 JWT access tokens. See [JWT access token signing key](#jwt-access-token-signing-key) |
+| `OAUTH_ACCESS_TOKEN_SIGNING_KEY` | Secret. Optional PEM private key (PKCS #8, SEC 1 or PKCS #1) signing JWT access tokens; requires `OAUTH_ACCESS_TOKEN_FORMAT=jwt`. Normally set through `OAUTH_ACCESS_TOKEN_SIGNING_KEY_FILE` |
+
+### JWT access token signing key
+
+With `OAUTH_ACCESS_TOKEN_FORMAT=jwt` (or `Server.AccessTokenFormat` set to
+`server.AccessTokenFormatJWT`), `Setup` signs access tokens with, in order:
+
+1. the configured key: `OAUTH_ACCESS_TOKEN_SIGNING_KEY[_FILE]` or
+   `Server.AccessTokenSigningKey`;
+2. else a P-256 key derived from the encryption key
+   (`security.Encryptor.AccessTokenSigningKey`, HKDF-SHA256 with a fixed,
+   versioned label), so every replica sharing the encryption key signs with the
+   same key and its tokens survive restarts. Valkey storage takes this
+   path when no signing key is configured, as it requires the encryption key;
+3. else, with in-memory storage and no encryption key, a P-256 key generated at
+   startup. A restart replaces it, as it replaces every stored token.
+
+The `kid` defaults to the RFC 7638 JWK thumbprint of the key and the `alg` to
+the one its type calls for (`ES256` for P-256, `ES384` for P-384, `RS256` for
+RSA). The public key is served at the JWKS endpoint.
+
+**Changing the encryption key replaces a derived signing key.** Every access
+token signed with the old key then fails validation, at this server and at
+every resource server that checks it against the JWKS, and clients must
+refresh or sign in again. Set `OAUTH_ACCESS_TOKEN_SIGNING_KEY_FILE` to keep the
+signing key independent of the encryption key.
 
 ### Request-state key migration
 
@@ -599,7 +626,7 @@ The library issues access tokens in one of two formats. Default is opaque; JWT i
 **Validation rules** (`Config.Validate()`, run by `server.New`):
 
 - Opaque mode (default): no signing fields are needed; if any are set, they're ignored.
-- JWT mode: all three signing fields must be set.
+- JWT mode: all three signing fields must be set. `oauthconfig.Setup` fills them when they are not; see [JWT access token signing key](#jwt-access-token-signing-key).
 - Algorithm must be in the closed accepted set; HMAC and `none` are rejected.
 - Key family must match the algorithm: `RS*` requires `*rsa.PrivateKey`; `ES256` requires P-256; `ES384` requires P-384.
 

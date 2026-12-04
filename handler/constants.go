@@ -13,6 +13,9 @@ const (
 	paramErrorDescription = "error_description"
 )
 
+// paramScope is the scope request parameter (RFC 6749 Section 3.3).
+const paramScope = "scope"
+
 // OIDC claim and client registration metadata field names (OpenID Connect
 // Core 1.0, RFC 7591).
 const (

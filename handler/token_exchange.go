@@ -8,7 +8,6 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
-	oauth "github.com/giantswarm/mcp-oauth"
 	"github.com/giantswarm/mcp-oauth/instrumentation"
 	"github.com/giantswarm/mcp-oauth/internal/constants"
 	"github.com/giantswarm/mcp-oauth/security"
@@ -20,7 +19,7 @@ func (h *Handler) handleTokenExchangeGrant(w http.ResponseWriter, r *http.Reques
 	r, span, endSpan := h.startHandlerSpan(r, "oauth.http.token_exchange")
 	defer endSpan()
 
-	for _, parameter := range []string{"subject_token", "subject_token_type", "actor_token", "actor_token_type", "requested_token_type", "scope"} {
+	for _, parameter := range []string{"subject_token", "subject_token_type", "actor_token", "actor_token_type", "requested_token_type", paramScope} {
 		if len(r.Form[parameter]) > 1 {
 			h.logAuthFailure(r.Context(), "", clientIP, "token_exchange_duplicate_parameter", "token exchange: duplicate "+parameter)
 			h.recordTokenFailure(r.Context(), server.GrantTypeTokenExchange, constants.ErrorCodeInvalidRequest)
@@ -45,7 +44,7 @@ func (h *Handler) handleTokenExchangeGrant(w http.ResponseWriter, r *http.Reques
 	actorTokenType := r.Form.Get("actor_token_type")
 	resource := r.Form.Get("resource")
 	audience := r.Form.Get("audience")
-	scope := r.Form.Get("scope")
+	scope := r.Form.Get(paramScope)
 
 	if subjectToken == "" {
 		h.logAuthFailure(r.Context(), "", clientIP, "token_exchange_subject_token_missing",
@@ -90,7 +89,7 @@ func (h *Handler) handleTokenExchangeGrant(w http.ResponseWriter, r *http.Reques
 		h.writeError(w, constants.ErrorCodeInvalidRequest, "requested_token_type is not supported for this exchange", http.StatusBadRequest)
 		return
 	}
-	clientID, ok := h.authenticateTokenExchangeClient(w, r, clientIP, startTime, span)
+	clientID, ok := h.authenticateConfidentialClient(w, r, server.GrantTypeTokenExchange, clientIP, startTime, span)
 	if !ok {
 		return
 	}
@@ -139,51 +138,6 @@ func supportedExchangeOutputType(tokenType string, brokered bool) bool {
 		return true
 	}
 	return brokered && (tokenType == server.SubjectTokenTypeIDToken || tokenType == server.SubjectTokenTypeJWT)
-}
-
-// authenticateTokenExchangeClient enforces this server's confidential-client
-// policy for RFC 8693 exchanges using the registered authentication method.
-func (h *Handler) authenticateTokenExchangeClient(w http.ResponseWriter, r *http.Request, clientIP string, startTime time.Time, span trace.Span) (string, bool) {
-	if !hasClientIdentificationOrCredentials(r) {
-		h.server.Auditor.LogEvent(r.Context(), security.Event{
-			Type: security.EventAuthFailure, IPAddress: clientIP,
-			Details: map[string]any{
-				"reason": "token_exchange_client_required", auditDetailSeverity: "warning",
-				"grant_type": server.GrantTypeTokenExchange,
-			},
-		})
-		h.writeClientAuthenticationError(w, r, server.GrantTypeTokenExchange, span, startTime,
-			oauth.NewError(constants.ErrorCodeInvalidClient, "client authentication is required for token exchange", http.StatusBadRequest))
-		return "", false
-	}
-	client, err := h.authenticateRegisteredClient(r, r.Form.Get("client_id"), clientIP)
-	if err != nil {
-		h.writeClientAuthenticationError(w, r, server.GrantTypeTokenExchange, span, startTime, err)
-		return "", false
-	}
-	instrumentation.SetSpanAttributes(span,
-		attribute.String(instrumentation.AttrClientID, client.ClientID),
-		attribute.String(instrumentation.AttrGrantType, server.GrantTypeTokenExchange),
-	)
-	if !client.IsConfidential() {
-		reason := "token_exchange_public_client"
-		if r.Form.Get("audience") != "" {
-			reason = "token_exchange_public_client_audience"
-		}
-		h.server.Auditor.LogEvent(r.Context(), security.Event{
-			Type: security.EventAuthFailure, ClientID: client.ClientID, IPAddress: clientIP,
-			Details: map[string]any{
-				"reason": reason, auditDetailSeverity: "warning", "grant_type": server.GrantTypeTokenExchange,
-			},
-		})
-		h.recordTokenFailure(r.Context(), server.GrantTypeTokenExchange, constants.ErrorCodeUnauthorizedClient)
-		h.recordHTTPMetrics(r.Context(), endpointToken, http.MethodPost, http.StatusBadRequest, startTime)
-		instrumentation.SetSpanError(span, "public client not allowed")
-		h.writeError(w, constants.ErrorCodeUnauthorizedClient,
-			"token exchange requires a confidential client", http.StatusBadRequest)
-		return "", false
-	}
-	return client.ClientID, true
 }
 
 func hasClientIdentificationOrCredentials(r *http.Request) bool {

@@ -92,12 +92,22 @@ func (h *Handler) ServeToken(w http.ResponseWriter, r *http.Request) {
 		h.handleRefreshTokenGrant(w, r, clientIP)
 	case server.GrantTypeTokenExchange:
 		h.handleTokenExchangeGrant(w, r, clientIP)
+	case server.GrantTypeJWTBearer:
+		if !h.server.AcceptsIDJAGs() {
+			h.writeUnsupportedGrantType(w, r, grantType, span, startTime)
+			return
+		}
+		h.handleJWTBearerGrant(w, r, clientIP)
 	default:
-		h.recordTokenFailure(r.Context(), grantType, constants.ErrorCodeUnsupportedGrantType)
-		h.recordHTTPMetrics(r.Context(), endpointToken, http.MethodPost, http.StatusBadRequest, startTime)
-		instrumentation.SetSpanError(span, "unsupported grant_type")
-		h.writeError(w, constants.ErrorCodeUnsupportedGrantType, fmt.Sprintf("Grant type %s not supported", grantType), http.StatusBadRequest)
+		h.writeUnsupportedGrantType(w, r, grantType, span, startTime)
 	}
+}
+
+func (h *Handler) writeUnsupportedGrantType(w http.ResponseWriter, r *http.Request, grantType string, span trace.Span, startTime time.Time) {
+	h.recordTokenFailure(r.Context(), grantType, constants.ErrorCodeUnsupportedGrantType)
+	h.recordHTTPMetrics(r.Context(), endpointToken, http.MethodPost, http.StatusBadRequest, startTime)
+	instrumentation.SetSpanError(span, "unsupported grant_type")
+	h.writeError(w, constants.ErrorCodeUnsupportedGrantType, fmt.Sprintf("Grant type %s not supported", grantType), http.StatusBadRequest)
 }
 
 // recordTokenFailure records a token-endpoint failure metric labelled by
@@ -106,7 +116,7 @@ func (h *Handler) ServeToken(w http.ResponseWriter, r *http.Request) {
 // grant_type=<random> would otherwise mint a fresh series per probe).
 func (h *Handler) recordTokenFailure(ctx context.Context, grantType, errorCode string) {
 	switch grantType {
-	case grantTypeAuthorizationCode, grantTypeRefreshToken, "client_credentials", "password", server.GrantTypeTokenExchange:
+	case grantTypeAuthorizationCode, grantTypeRefreshToken, "client_credentials", "password", server.GrantTypeTokenExchange, server.GrantTypeJWTBearer:
 	default:
 		grantType = "unknown"
 	}
@@ -224,7 +234,7 @@ func (h *Handler) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Request
 	refreshToken := r.Form.Get(grantTypeRefreshToken)
 	clientID := r.Form.Get("client_id")
 	resource := r.Form.Get("resource")
-	requestedScope := strings.Fields(r.Form.Get("scope"))
+	requestedScope := strings.Fields(r.Form.Get(paramScope))
 
 	if refreshToken == "" {
 		h.recordTokenFailure(r.Context(), grantTypeRefreshToken, constants.ErrorCodeInvalidRequest)

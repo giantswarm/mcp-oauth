@@ -151,7 +151,7 @@ func TestTrustedIssuersFromEnv(t *testing.T) {
 	t.Setenv("OAUTH_TRUSTED_ISSUERS", `[
 		{"issuer": "https://dex.example.com", "jwksURI": "https://dex.example.com/keys",
 		 "audiences": ["platform"], "subjectClaim": "email", "acceptedTypHeaders": ["JWT"], "caFile": "`+caFile+`",
-		 "openIDProvider": true},
+		 "openIDProvider": true, "idPAuthorizationServer": true},
 		{"issuer": "https://kubernetes.default.svc", "jwksURI": "https://kubernetes.default.svc/openid/v1/jwks",
 		 "audiences": ["https://mcp.example.com/mcp"], "acceptedTypHeaders": [""],
 		 "allowedClaims": {"sub": "system:serviceaccount:agents:*"},
@@ -167,6 +167,8 @@ func TestTrustedIssuersFromEnv(t *testing.T) {
 	require.NotNil(t, issuers[0].RootCAs)
 	require.True(t, issuers[0].OpenIDProvider)
 	require.False(t, issuers[1].OpenIDProvider)
+	require.True(t, issuers[0].IdPAuthorizationServer)
+	require.False(t, issuers[1].IdPAuthorizationServer)
 	require.Equal(t, []string{"https://mcp.example.com/mcp"}, issuers[1].AllowedAudiences)
 	require.Equal(t, map[string]string{"sub": "system:serviceaccount:agents:*"}, issuers[1].AllowedClaims)
 	require.Equal(t, []string{"kubernetes.default.svc"}, issuers[1].AllowPrivateIPJWKSHosts)
