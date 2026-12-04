@@ -1,0 +1,72 @@
+package oidc
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
+	"github.com/stretchr/testify/require"
+)
+
+type idJAGTransport func(*http.Request) (*http.Response, error)
+
+func (transport idJAGTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	return transport(request)
+}
+
+func TestIDJAGClientWireContract(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	redemptions := 0
+	assertions := map[string]bool{}
+	transport := idJAGTransport(func(request *http.Request) (*http.Response, error) {
+		require.NoError(t, request.ParseForm())
+		body := `{"access_token":"grant","issued_token_type":"urn:ietf:params:oauth:token-type:id-jag","token_type":"N_A"}`
+		if request.URL.Host == "dex.test" {
+			require.Equal(t, "urn:ietf:params:oauth:token-type:id-jag", request.Form.Get("requested_token_type"))
+			require.Equal(t, "https://backend.test/issuer/", request.Form.Get("audience"))
+			require.Equal(t, "https://backend.test/mcp", request.Form.Get("resource"))
+			require.Equal(t, "local", request.Form.Get("connector_id"))
+			require.Empty(t, request.Form.Get("actor_token"))
+		} else {
+			redemptions++
+			require.Equal(t, "urn:ietf:params:oauth:grant-type:jwt-bearer", request.Form.Get("grant_type"))
+			require.Equal(t, "grant", request.Form.Get("assertion"))
+			require.Equal(t, "urn:ietf:params:oauth:client-assertion-type:jwt-bearer", request.Form.Get("client_assertion_type"))
+			require.Empty(t, request.Header.Get("Authorization"))
+			assertion := request.Form.Get("client_assertion")
+			require.False(t, assertions[assertion])
+			assertions[assertion] = true
+			parsed, err := jwt.ParseSigned(assertion, []jose.SignatureAlgorithm{jose.ES256})
+			require.NoError(t, err)
+			require.Equal(t, "key-1", parsed.Headers[0].KeyID)
+			var claims jwt.Claims
+			require.NoError(t, parsed.Claims(&key.PublicKey, &claims))
+			require.Equal(t, "muster", claims.Issuer)
+			require.Equal(t, "muster", claims.Subject)
+			require.Equal(t, jwt.Audience{"https://backend.test/issuer/"}, claims.Audience)
+			require.NotEmpty(t, claims.ID)
+			require.WithinDuration(t, time.Now(), claims.IssuedAt.Time(), time.Second)
+			require.WithinDuration(t, time.Now().Add(time.Minute), claims.Expiry.Time(), time.Second)
+			body = `{"access_token":"backend-access","token_type":"Bearer","expires_in":90}`
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: request}, nil
+	})
+	client := NewIDJAGClient(TokenExchangeClientOptions{AllowPrivateIP: true, HTTPClient: &http.Client{Transport: transport}})
+	request := IDJAGRequest{TokenExchange: TokenExchangeRequest{TokenEndpoint: "https://dex.test/token", SubjectToken: "person-id-token", ConnectorID: "local"}, Issuer: "https://backend.test/issuer/", TokenEndpoint: "https://backend.test/token", Resource: "https://backend.test/mcp", ClientID: "muster", SigningKey: key, KeyID: "key-1"}
+	for range 2 {
+		response, err := client.Exchange(t.Context(), request)
+		require.NoError(t, err)
+		require.Equal(t, "backend-access", response.AccessToken)
+		require.Equal(t, 90, response.ExpiresIn)
+		require.Empty(t, response.RefreshToken)
+	}
+	require.Equal(t, 2, redemptions)
+}

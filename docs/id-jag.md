@@ -94,7 +94,34 @@ The ID-JAG's `email` is carried only
 when the ID-JAG also asserts `email_verified: true`, as for every other token
 this server issues.
 
-## Not supported
+## Outbound client
+
+`providers/oidc.IDJAGClient` composes RFC 8693 issuance and RFC 7523 redemption. The caller supplies the discovered backend issuer and token endpoint, the RFC 8707 resource, its IdP exchange credentials and an ES256 P-256 private key with its registered `kid`:
+
+```go
+client := oidc.NewIDJAGClient(oidc.TokenExchangeClientOptions{HTTPClient: httpClient})
+token, err := client.Exchange(ctx, oidc.IDJAGRequest{
+    TokenExchange: oidc.TokenExchangeRequest{
+        TokenEndpoint: "https://idp.example.com/token",
+        SubjectToken: idToken,
+        ConnectorID: "employees",
+        ClientID: "application",
+        ClientSecret: clientSecret,
+    },
+    Issuer: "https://authorization.example.com/",
+    TokenEndpoint: "https://authorization.example.com/token",
+    Resource: "https://api.example.com/mcp",
+    ClientID: "application",
+    SigningKey: privateKey,
+    KeyID: "installation-key",
+})
+```
+
+The issuance request always sends `resource` and the backend issuer as `audience`. Redemption uses a fresh `client-authentication+jwt` assertion whose `aud` is that exact issuer, including its trailing slash. The IdP grant's `client_id` must identify the client registered at the backend, including any audience-specific client mapping configured at the IdP.
+
+The client follows no token-endpoint redirects, bounds response sizes and exposes `IDJAGError` without response bodies or tokens in its error text. It returns an expiring bearer without a refresh token. The caller owns discovery, source-token refresh, key loading, cache isolation and renewal; another attempt obtains a fresh grant rather than replaying an ID-JAG.
+
+## Unsupported server features
 
 - Multi-tenant IdP Authorization Servers: configure only single-tenant issuers,
   where `iss` alone identifies the tenant (§6.1). Grants carrying `tenant` or
