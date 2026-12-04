@@ -35,8 +35,10 @@ func TestLegacyPreRegisteredClientMetadata(t *testing.T) {
 	require.NoError(t, configuration.Validate())
 	require.NoError(t, configuration.Validate())
 	store := memory.New()
-	t.Cleanup(store.Stop)
 	service, err := NewWithCombined(mock.NewProvider(), store, configuration, nil)
+	if err != nil {
+		store.Stop()
+	}
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, service.Shutdown(context.WithoutCancel(t.Context()))) })
 	client, err := service.GetClient(t.Context(), metadata.ClientID)
