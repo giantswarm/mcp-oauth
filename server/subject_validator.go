@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/giantswarm/mcp-oauth/providers"
 	"github.com/giantswarm/mcp-oauth/providers/oidc"
 )
 
@@ -43,11 +44,16 @@ func (v *selfIssuedSubjectValidator) Validate(ctx context.Context, tokenString s
 		}
 		return nil, fmt.Errorf("%w: not self-issued and no trusted-issuer validator configured", ErrIssuerNotTrusted)
 	}
-	_, claims, err := v.srv.validateSelfIssuedJWT(ctx, tokenString)
+	userInfo, claims, err := v.srv.validateSelfIssuedJWT(ctx, tokenString)
 	if err != nil {
 		return nil, err
 	}
-	return subjectIdentityFromSelfIssuedClaims(claims)
+	identity, err := subjectIdentityFromSelfIssuedClaims(claims)
+	if err != nil {
+		return nil, err
+	}
+	identity.bearerUserInfo = userInfo
+	return identity, nil
 }
 
 // registerSelfIssuedSubjectValidator chains a self-issued validator ahead of any
@@ -103,6 +109,9 @@ type SubjectIdentity struct {
 	// ConfirmationJKT is the RFC 9449 §6.1 cnf.jkt thumbprint the token is bound
 	// to, empty when the token carries no proof-of-possession confirmation.
 	ConfirmationJKT string
+
+	oidcValidator  *OIDCValidator
+	bearerUserInfo *providers.UserInfo
 }
 
 // confirmationJKTFromClaims extracts the RFC 9449 §6.1 cnf.jkt thumbprint from a
@@ -415,6 +424,7 @@ func (v *OIDCValidator) verify(ctx context.Context, tokenString string, ti Trust
 		Subject:         subject,
 		Issuer:          claims.Issuer,
 		AllowedScopes:   ti.AllowedScopes,
+		oidcValidator:   v,
 		Claims:          claims,
 		ConfirmationJKT: confirmationJKTFromClaims(rawClaims),
 	}, nil

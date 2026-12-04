@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/giantswarm/mcp-oauth/internal/helpers"
+	"github.com/giantswarm/mcp-oauth/providers"
 	"github.com/giantswarm/mcp-oauth/security"
 )
 
@@ -58,6 +59,9 @@ type ExchangerRequest struct {
 	ClientID string
 	// Subject is the verified identity extracted from the subject token.
 	Subject *SubjectIdentity
+	// SubjectUserInfo is the bearer classification derived from subject validation.
+	// Nil means the validator cannot establish resource bearer acceptance.
+	SubjectUserInfo *providers.UserInfo
 	// SubjectToken is the raw subject token. Hosts typically forward it
 	// unchanged as the subject_token of their own downstream exchange.
 	SubjectToken string
@@ -111,7 +115,7 @@ type ExchangerResult struct {
 // and retries the same request. Any other error is reported to the client as a
 // generic invalid_request without leaking detail.
 type Exchanger interface {
-	Exchange(ctx context.Context, req *ExchangerRequest) (*ExchangerResult, error)
+	Exchange(ctx context.Context, request *ExchangerRequest) (*ExchangerResult, error)
 }
 
 // Exchanger returns the configured Exchanger, or nil when brokered token
@@ -148,52 +152,52 @@ type BrokeredExchangeRequest struct {
 // from the subject token's bytes (it is computed before validation), so broker
 // audit lines correlate with downstream MCP audit lines for the same token
 // under the default bearer session identity.
-func (s *Server) BrokeredExchange(ctx context.Context, req BrokeredExchangeRequest) (*TokenExchangeResult, error) {
-	sessionID := s.bearerSessionID(req.Subject.Token)
-	ctx = withExchangeAuditContext(ctx, GrantTypeTokenExchange, req.ClientID, sessionID)
+func (s *Server) BrokeredExchange(ctx context.Context, request BrokeredExchangeRequest) (*TokenExchangeResult, error) {
+	sessionID := s.bearerSessionID(request.Subject.Token)
+	ctx = withExchangeAuditContext(ctx, GrantTypeTokenExchange, request.ClientID, sessionID)
 
-	if s.exchangeRateLimited(ctx, req.ClientID, req.Audience, sessionID) {
+	if s.exchangeRateLimited(ctx, request.ClientID, request.Audience, sessionID) {
 		return nil, ErrExchangeRateLimited
 	}
 
 	if s.exchanger == nil {
-		s.auditExchangeFailure(ctx, req.ClientID, req.Audience, sessionID, "", "token_exchange_no_exchanger", nil)
+		s.auditExchangeFailure(ctx, request.ClientID, request.Audience, sessionID, "", "token_exchange_no_exchanger", nil)
 		return nil, fmt.Errorf("%w: no exchanger configured", ErrInvalidTarget)
 	}
 
-	if !slices.Contains(s.Config.TokenExchangeClientAudiences[req.ClientID], req.Audience) {
-		s.auditExchangeFailure(ctx, req.ClientID, req.Audience, sessionID, "", "token_exchange_audience_not_allowed", nil)
-		return nil, fmt.Errorf("%w: audience %q", ErrInvalidTarget, req.Audience)
+	if !slices.Contains(s.Config.TokenExchangeClientAudiences[request.ClientID], request.Audience) {
+		s.auditExchangeFailure(ctx, request.ClientID, request.Audience, sessionID, "", "token_exchange_audience_not_allowed", nil)
+		return nil, fmt.Errorf("%w: audience %q", ErrInvalidTarget, request.Audience)
 	}
-	if req.Resource != "" {
-		if _, err := parseResourceURI(req.Resource); err != nil {
-			s.auditExchangeFailure(ctx, req.ClientID, req.Audience, sessionID, "", "token_exchange_resource_invalid", map[string]any{logKeySeverity: severityWarning})
+	if request.Resource != "" {
+		if _, err := parseResourceURI(request.Resource); err != nil {
+			s.auditExchangeFailure(ctx, request.ClientID, request.Audience, sessionID, "", "token_exchange_resource_invalid", map[string]any{logKeySeverity: severityWarning})
 			return nil, fmt.Errorf("%w: %v", ErrInvalidTarget, err)
 		}
 	}
 
-	auditCtx := map[string]any{
+	auditContext := map[string]any{
 		logKeyExchange:  exchangeBrokered,
-		paramClientID:   req.ClientID,
-		paramAudience:   req.Audience,
+		paramClientID:   request.ClientID,
+		paramAudience:   request.Audience,
 		logKeySessionID: sessionID,
 	}
 
-	identity, err := s.validateExchangeSubjectToken(ctx, req.Subject, nil, auditCtx)
+	identity, err := s.validateExchangeSubjectToken(ctx, request.Subject, nil, auditContext)
 	if err != nil {
 		return nil, err
 	}
 	if identity.ConfirmationJKT != "" {
-		s.auditExchangeFailure(ctx, req.ClientID, req.Audience, sessionID, identity.Subject, "token_exchange_subject_key_mismatch", nil)
+		s.auditExchangeFailure(ctx, request.ClientID, request.Audience, sessionID, identity.Subject, "token_exchange_subject_key_mismatch", nil)
 		return nil, ErrSubjectKeyMismatch
 	}
 
-	actor, err := s.resolveExchangeActor(ctx, req.Actor, identity, auditCtx)
+	actor, err := s.resolveExchangeActor(ctx, request.Actor, identity, auditContext)
 	if err != nil {
 		return nil, err
 	}
 
-	return s.dispatchDownstreamExchange(ctx, req, sessionID, identity, actor)
+	return s.dispatchDownstreamExchange(ctx, request, sessionID, identity, actor)
 }
 
 // dispatchDownstreamExchange calls the Exchanger and emits the outcome audit
@@ -216,6 +220,7 @@ func (s *Server) dispatchDownstreamExchange(
 		ClientID:           request.ClientID,
 		RequestedTokenType: request.RequestedTokenType,
 		Subject:            identity,
+		SubjectUserInfo:    s.classifyExchangeSubject(ctx, request.Subject.Token, identity),
 		SubjectToken:       request.Subject.Token,
 		SubjectTokenType:   request.Subject.Type,
 		ActorToken:         request.Actor.Token,
