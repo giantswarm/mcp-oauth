@@ -47,7 +47,7 @@ const (
 	// ClientID is the client the environment of [IdP.Env] signs in with
 	// and trusts forwarded ID tokens for.
 	ClientID = "oauthtest-client"
-	// Subject, Email, Name and Group are the claims a minted token carries
+	// Subject, Email, Name and Group are the claims an issued token carries
 	// unless the caller overrides them.
 	Subject = "oauthtest-subject"
 	Email   = "person@idp.test"
@@ -125,7 +125,7 @@ func New(t testing.TB, opts ...Option) *IdP {
 	return p
 }
 
-// IDToken mints an ID token (typ JWT) for audience, valid for 30 minutes,
+// IDToken issues an ID token (typ JWT) for audience, valid for 30 minutes,
 // for Subject with the Email, Name and Group profile. claims are added last
 // and replace any of these, registered claims included.
 func (p *IdP) IDToken(t testing.TB, audience []string, claims map[string]any) string {
@@ -140,7 +140,21 @@ func (p *IdP) AccessToken(t testing.TB, audience []string, claims map[string]any
 	return p.sign(t, "at+jwt", audience, claims)
 }
 
-func (p *IdP) sign(t testing.TB, typ string, audience []string, more map[string]any) string {
+// IDJAG issues an Identity Assertion JWT Authorization Grant (typ
+// oauth-id-jag+jwt, draft-ietf-oauth-identity-assertion-authz-grant section
+// 3) that the Resource Authorization Server whose issuer identifier is
+// audience exchanges for an access token, for the client it knows as
+// clientID. It carries a fresh jti and the IDToken profile; claims, such as
+// resource or scope, are added last and replace any of these.
+func (p *IdP) IDJAG(t testing.TB, audience, clientID string, claims map[string]any) string {
+	t.Helper()
+	grant := map[string]any{"client_id": clientID, "jti": rand.Text()}
+	maps.Copy(grant, claims)
+	return p.sign(t, "oauth-id-jag+jwt", audience, grant)
+}
+
+// sign issues a token of type typ whose aud is audience, a string or a list.
+func (p *IdP) sign(t testing.TB, typ string, audience any, more map[string]any) string {
 	t.Helper()
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: p.key},
 		(&jose.SignerOptions{}).WithHeader("kid", keyID).WithType(jose.ContentType(typ)))
