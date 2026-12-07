@@ -393,7 +393,9 @@ func (s *Server) validateFetchedClientMetadata(ctx context.Context, metadata *Cl
 	return validateClientMetadata(metadata)
 }
 
-// validateClientMetadata checks both fetched and operator-pinned documents.
+// validateClientMetadata checks both fetched and operator-pinned documents and
+// normalizes them in place: it records the selected authentication method and,
+// for private_key_jwt documents, keeps only the JWT bearer grant.
 //
 // CIMD draft 03 section 5 defines client authentication method selection.
 // This server supports public clients and private_key_jwt clients using
@@ -434,7 +436,7 @@ func selectClientMetadataAuthMethod(metadata *ClientMetadata) (string, error) {
 		return "", fmt.Errorf("token_endpoint_auth_method must be included in token_endpoint_auth_methods_supported")
 	}
 	for _, method := range methods {
-		if method == TokenEndpointAuthMethodBasic || method == TokenEndpointAuthMethodPost || method == "client_secret_jwt" {
+		if method == TokenEndpointAuthMethodBasic || method == TokenEndpointAuthMethodPost || method == TokenEndpointAuthMethodClientSecretJWT {
 			return "", fmt.Errorf("client metadata token_endpoint_auth_methods_supported must not include shared-secret methods")
 		}
 	}

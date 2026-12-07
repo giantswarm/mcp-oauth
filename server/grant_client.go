@@ -20,9 +20,10 @@ const (
 	clientRefusalRevoked       clientRefusal = "client_revoked"
 )
 
-// checkClientGrant enforces declared grants for configured clients and
-// confidential clients identified by a Client ID Metadata Document URL.
-func (s *Server) checkClientGrant(ctx context.Context, clientID, grantType string) error {
+// checkDeclaredGrant enforces the grant_types of configured clients and of
+// confidential clients identified by a Client ID Metadata Document URL. Other
+// clients pass: their grants are checked by the grant itself.
+func (s *Server) checkDeclaredGrant(ctx context.Context, clientID, grantType string) error {
 	client, configured := s.preRegisteredClients[clientID]
 	reason := "pre_registered_client_grant_not_registered"
 	if isClientIDMetadataDocumentURL(clientID) {
@@ -84,6 +85,17 @@ func (e *grantClientError) auditReason() string {
 	}
 }
 
+// GetGrantClient resolves the client of a grant that requires a confidential
+// client. Only the JWT bearer grant resolves Client ID Metadata Documents: the
+// ID-JAG it redeems names its client_id, so the trusted IdP authorized that
+// client. Token exchange accepts configured or stored clients only.
+func (s *Server) GetGrantClient(ctx context.Context, clientID, grantType string) (*storage.Client, error) {
+	if grantType == GrantTypeJWTBearer {
+		return s.GetClient(ctx, clientID)
+	}
+	return s.GetRegisteredClient(ctx, clientID)
+}
+
 // checkGrantClient requires a non-retired confidential client whose grant_types
 // (RFC 7591 section 2) include grantType. JWT bearer clients may use discovered
 // metadata; token exchange requires a configured or stored client.
@@ -98,11 +110,7 @@ func (s *Server) checkGrantClient(ctx context.Context, clientID, grantType strin
 	if clientID == "" {
 		return refuse(clientRefusalMissing)
 	}
-	lookup := s.GetRegisteredClient
-	if grantType == GrantTypeJWTBearer {
-		lookup = s.GetClient
-	}
-	client, err := lookup(ctx, clientID)
+	client, err := s.GetGrantClient(ctx, clientID, grantType)
 	if errors.Is(err, ErrStorageUnavailable) {
 		return nil, err
 	}

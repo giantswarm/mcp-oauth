@@ -43,9 +43,11 @@ client publish a [`private_key_jwt` metadata document](cimd.md#private_key_jwt-c
 fetched or pinned in `PreRegisteredClientIDMetadataDocuments`. Its client ID is the `client_id` the IdP
 Authorization Server writes into the ID-JAGs for this server (§5.1).
 
-Confidential-client-only support is this library's policy. MCP Enterprise-Managed
-Authorization §5 also describes CIMD clients without client authentication;
-this implementation does not accept public clients for ID-JAG redemption.
+MCP Enterprise-Managed Authorization §5 lets a client that is not pre-registered
+use its Client ID Metadata Document as its client ID "and optionally authenticate
+using private_key_jwt". This library makes that authentication mandatory: it
+does not accept public clients for ID-JAG redemption. `Server.GetGrantClient`
+is the single place that decides which registrations a grant may resolve.
 
 The Access Token Request carries the ID-JAG as `assertion` and authenticates the
 client (§4.4):

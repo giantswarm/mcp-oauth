@@ -37,6 +37,10 @@ const (
 
 	// TokenEndpointAuthMethodPost represents POST form parameters
 	TokenEndpointAuthMethodPost = "client_secret_post"
+
+	// TokenEndpointAuthMethodClientSecretJWT represents an HMAC client
+	// assertion keyed by the client secret (OIDC Core section 9).
+	TokenEndpointAuthMethodClientSecretJWT = "client_secret_jwt"
 )
 
 // RegisterClient registers a new OAuth client with IP-based DoS protection

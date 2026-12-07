@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/giantswarm/mcp-oauth/internal/constants"
 	"github.com/giantswarm/mcp-oauth/security"
 	"github.com/giantswarm/mcp-oauth/server"
+	"github.com/giantswarm/mcp-oauth/storage"
 )
 
 // grantAuditReasonPrefix keeps the audit reasons of the grants that require a
@@ -37,8 +39,8 @@ func grantName(grant string) string {
 }
 
 // authenticateConfidentialClient authenticates a client for a grant that requires
-// a confidential client and returns its ID. Only the JWT bearer grant permits
-// client metadata discovery.
+// a confidential client and returns its ID, resolving the client as
+// server.GetGrantClient does.
 func (h *Handler) authenticateConfidentialClient(w http.ResponseWriter, r *http.Request, grant, clientIP string, startTime time.Time, span trace.Span) (string, bool) {
 	reasonPrefix := grantAuditReasonPrefix(grant)
 	if !hasClientIdentificationOrCredentials(r) {
@@ -52,11 +54,9 @@ func (h *Handler) authenticateConfidentialClient(w http.ResponseWriter, r *http.
 			oauth.NewError(constants.ErrorCodeInvalidClient, "client authentication is required for "+grantName(grant), http.StatusBadRequest))
 		return "", false
 	}
-	lookup := h.server.GetRegisteredClient
-	if grant == server.GrantTypeJWTBearer {
-		lookup = h.server.GetClient
-	}
-	client, err := h.authenticateClientWithLookup(r, r.Form.Get("client_id"), clientIP, lookup)
+	client, err := h.authenticateClientWithLookup(r, r.Form.Get("client_id"), clientIP, func(ctx context.Context, clientID string) (*storage.Client, error) {
+		return h.server.GetGrantClient(ctx, clientID, grant)
+	})
 	if err != nil {
 		h.writeClientAuthenticationError(w, r, grant, span, startTime, err)
 		return "", false

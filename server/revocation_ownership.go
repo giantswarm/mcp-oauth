@@ -6,8 +6,9 @@ import (
 	"github.com/giantswarm/mcp-oauth/storage"
 )
 
-// GetRevocationClient resolves client metadata to determine whether revocation
-// requires client authentication (RFC 7009 section 2.1).
+// GetRevocationClient resolves the client of a revocation request.
+//
+// Deprecated: use GetClient, which this calls.
 func (s *Server) GetRevocationClient(ctx context.Context, clientID string) (*storage.Client, error) {
 	return s.GetClient(ctx, clientID)
 }
