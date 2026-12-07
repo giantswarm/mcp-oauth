@@ -16,7 +16,7 @@ func TestProtectedResponsesKeepTheirBodyAndGainMissingChallenges(t *testing.T) {
 	environment := newOutageEnv(t)
 	pair := environment.login(t)
 	environment.handler.server.Config.ResourceMetadataByPath = map[string]server.ProtectedResourceConfig{"/api": {ResourceIdentifier: "https://api.example.com/api"}}
-	const body = `{"type":"about:blank","status":401,"error":{"code":"auth_required","message":"authorization required"}}`
+	const body = `{"type":"about:blank","status":401,"error":{"code":"invalid_token","message":"the Kubernetes API rejected the token"}}`
 	for _, test := range []struct {
 		name      string
 		status    int
@@ -61,8 +61,7 @@ func TestProtectedResponsesKeepTheirBodyAndGainMissingChallenges(t *testing.T) {
 				require.Equal(t, `Bearer realm="oauth"`, challenge)
 			default:
 				require.Contains(t, challenge, `resource_metadata="https://api.example.com/.well-known/oauth-protected-resource/api"`)
-				require.NotContains(t, challenge, "invalid_token")
-				require.NotContains(t, challenge, "error=")
+				require.Contains(t, challenge, `error="invalid_token", error_description="The access token was rejected by the protected resource"`)
 			}
 		})
 	}
