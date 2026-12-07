@@ -55,13 +55,17 @@ available. A request without credentials receives a Bearer challenge without
 an OAuth error code; a rejected credential receives `invalid_token`.
 
 `ValidateToken` also adds the resource-specific Bearer challenge when a protected
-handler returns 401 without one. It preserves the handler's response body, media
-type and existing challenge. A validated inbound token does not acquire an
-`invalid_token` error merely because the downstream resource rejects it.
+handler returns 401 without one, as RFC 9110 requires of every 401. It preserves
+the handler's response body, media type and existing challenge. The request
+carried a validated access token, so the challenge names `invalid_token`
+(RFC 6750 Section 3): the client may get a new access token and retry.
 
-A rejected credential at a separate downstream API does not establish that the
-inbound MCP access token is invalid. Downstream APIs use credentials issued for
-their own audiences; the inbound MCP access token must not be passed through.
+A 401 from a protected handler therefore declines the inbound access token.
+When a downstream API rejects a credential the client cannot replace with a new
+access token, such as a missing third-party authorization, answer 403 or 502
+instead. Downstream APIs should use credentials issued for their own audiences:
+the MCP authorization specification forbids passing the inbound access token
+through.
 
 ### Configuration
 
