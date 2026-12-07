@@ -20,8 +20,8 @@ func TestForwardedIDToken(t *testing.T) {
 }
 ```
 
-- `IDToken` mints typ `JWT`, `AccessToken` mints typ `at+jwt` (RFC 9068) and
-  `IDJAG` mints an Identity Assertion JWT Authorization Grant (typ
+- `IDToken` issues typ `JWT`, `AccessToken` issues typ `at+jwt` (RFC 9068) and
+  `IDJAG` issues an Identity Assertion JWT Authorization Grant (typ
   `oauth-id-jag+jwt`) for a Resource Authorization Server's issuer and a
   client ID, with a fresh `jti`. All carry `oauthtest.Subject` and the
   `Email`, `Name` and `Group` profile; the claims argument replaces any of
