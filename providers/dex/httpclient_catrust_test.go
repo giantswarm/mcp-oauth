@@ -3,9 +3,10 @@ package dex
 import (
 	"crypto/tls"
 	"crypto/x509"
-	"net/http"
 	"testing"
 	"time"
+
+	"github.com/giantswarm/mcp-oauth/internal/traced"
 
 	"github.com/stretchr/testify/require"
 )
@@ -18,8 +19,9 @@ func TestResolveHTTPClient_RootCAs(t *testing.T) {
 
 	t.Run("pool is pinned", func(t *testing.T) {
 		client := resolveHTTPClient(nil, pool, 5*time.Second)
-		transport, ok := client.Transport.(*http.Transport)
-		require.True(t, ok, "expected *http.Transport, got %T", client.Transport)
+		tracedTransport, ok := client.Transport.(*traced.Transport)
+		require.True(t, ok, "expected *traced.Transport, got %T", client.Transport)
+		transport := tracedTransport.Base
 		require.NotNil(t, transport.TLSClientConfig)
 		require.Same(t, pool, transport.TLSClientConfig.RootCAs)
 		require.GreaterOrEqual(t, transport.TLSClientConfig.MinVersion, uint16(tls.VersionTLS12))
@@ -28,8 +30,9 @@ func TestResolveHTTPClient_RootCAs(t *testing.T) {
 
 	t.Run("nil pool keeps system-pool verification", func(t *testing.T) {
 		client := resolveHTTPClient(nil, nil, 5*time.Second)
-		transport, ok := client.Transport.(*http.Transport)
-		require.True(t, ok, "expected *http.Transport, got %T", client.Transport)
+		tracedTransport, ok := client.Transport.(*traced.Transport)
+		require.True(t, ok, "expected *traced.Transport, got %T", client.Transport)
+		transport := tracedTransport.Base
 		require.Nil(t, transport.TLSClientConfig, "a nil pool must not pin a CA")
 	})
 }

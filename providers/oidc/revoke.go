@@ -6,7 +6,13 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/giantswarm/mcp-oauth/internal/traced"
 )
+
+// defaultRevokeClient is the client of a revocation without one: the
+// process transport, sent as client spans.
+var defaultRevokeClient = &http.Client{Transport: traced.Default()}
 
 // RevokeAtEndpoint posts an RFC 7009 token revocation to endpoint. When
 // clientID is non-empty the request authenticates via HTTP Basic
@@ -21,7 +27,7 @@ func RevokeAtEndpoint(ctx context.Context, httpClient *http.Client, endpoint, to
 		return fmt.Errorf("revocation endpoint is empty")
 	}
 	if httpClient == nil {
-		httpClient = http.DefaultClient
+		httpClient = defaultRevokeClient
 	}
 
 	form := url.Values{}

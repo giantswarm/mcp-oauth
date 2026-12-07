@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/giantswarm/mcp-oauth/internal/traced"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/mcp-oauth/internal/egress"
@@ -979,6 +981,8 @@ func httpTransport(t *testing.T, rt http.RoundTripper) *http.Transport {
 	switch transport := rt.(type) {
 	case *http.Transport:
 		return transport
+	case *traced.Transport:
+		return transport.Base
 	case *egress.Transport:
 		return transport.Base
 	default:

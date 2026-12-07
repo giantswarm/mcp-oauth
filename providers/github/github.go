@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/giantswarm/mcp-oauth/internal/traced"
+
 	"golang.org/x/oauth2"
 	oauthgithub "golang.org/x/oauth2/github"
 
@@ -102,7 +104,7 @@ func NewProvider(cfg *Config) (*Provider, error) {
 
 	httpClient := cfg.HTTPClient
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: requestTimeout}
+		httpClient = &http.Client{Transport: traced.Default(), Timeout: requestTimeout}
 	}
 
 	requireVerifiedEmail := cfg.RequireVerifiedEmail == nil || *cfg.RequireVerifiedEmail

@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/giantswarm/mcp-oauth/internal/traced"
+
 	"golang.org/x/sync/singleflight"
 
 	"github.com/giantswarm/mcp-oauth/internal/egress"
@@ -96,7 +98,8 @@ func NewDiscoveryClient(httpClient *http.Client, cacheTTL time.Duration, logger 
 		// SECURITY: Configure HTTP client with redirect validation to prevent
 		// SSRF via redirect chains (e.g., redirect to private IP after initial validation)
 		httpClient = &http.Client{
-			Timeout: DefaultHTTPTimeout,
+			Transport: traced.Default(),
+			Timeout:   DefaultHTTPTimeout,
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
 				// Limit number of redirects to prevent loops
 				if len(via) >= maxRedirects {
