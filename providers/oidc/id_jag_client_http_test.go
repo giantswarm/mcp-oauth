@@ -37,7 +37,7 @@ func TestIDJAGClientHTTPFlow(t *testing.T) {
 			assertion, err := jwt.ParseSigned(request.Form.Get("client_assertion"), []jose.SignatureAlgorithm{jose.ES256})
 			require.NoError(t, err)
 			var claims jwt.Claims
-			require.NoError(t, assertion.Claims(&configuration.ClientAssertionSigningKey.PublicKey, &claims))
+			require.NoError(t, assertion.Claims(configuration.ClientAssertionSigner.Public(), &claims))
 			require.NoError(t, claims.Validate(jwt.Expected{Issuer: configuration.ClientID, Subject: configuration.ClientID, AnyAudience: jwt.Audience{configuration.Issuer}}))
 			require.Equal(t, jwt.Audience{configuration.Issuer}, claims.Audience)
 			_, _ = io.WriteString(writer, `{"access_token":"backend-access","token_type":"Bearer","expires_in":90,"scope":"read"}`)

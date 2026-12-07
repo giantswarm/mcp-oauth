@@ -104,9 +104,10 @@ this server issues.
 
 ## Outbound client
 
-`providers/oidc.IDJAGClient` composes the RFC 8693 Token Exchange that obtains the ID-JAG and the RFC 7523 Access Token Request that exchanges it for an access token (`Exchange` runs both, `RequestAccessToken` the second alone; a failure names its leg in `IDJAGError.Stage`). The caller supplies the discovered backend issuer and token endpoint, the RFC 8707 resource, its IdP exchange credentials and an ES256 P-256 private key with its registered `kid`:
+`providers/oidc.IDJAGClient` composes the RFC 8693 Token Exchange that obtains the ID-JAG and the RFC 7523 Access Token Request that exchanges it for an access token (`Exchange` runs both, `RequestAccessToken` the second alone; a failure names its leg in `IDJAGError.Stage`). The caller supplies the discovered backend issuer and token endpoint, the RFC 8707 resource, its IdP exchange credentials and an ES256 P-256 `crypto.Signer` for client authentication. `security.Encryptor.ClientAssertionSigningKey(version)` derives one from the token encryption key, so no private key is provisioned:
 
 ```go
+signer, err := encryptor.ClientAssertionSigningKey(1)
 client := oidc.NewIDJAGClient(oidc.TokenExchangeClientOptions{HTTPClient: httpClient})
 token, err := client.Exchange(ctx, oidc.IDJAGRequest{
     TokenExchange: oidc.TokenExchangeRequest{
@@ -120,10 +121,11 @@ token, err := client.Exchange(ctx, oidc.IDJAGRequest{
     TokenEndpoint: "https://authorization.example.com/token",
     Resource: "https://api.example.com/mcp",
     ClientID: "application",
-    ClientAssertionSigningKey: privateKey,
-    ClientAssertionKeyID: "installation-key",
+    ClientAssertionSigner: signer,
 })
 ```
+
+The assertion's `kid` is the key's RFC 7638 thumbprint unless `ClientAssertionKeyID` names another. `oidc.ClientAssertionPublicJWK(signer)` returns the public key with that `kid`, for the client's registered `jwks` or its Client ID Metadata Document. Each version of the derived key is an independent key: publish version N+1 beside version N before signing with N+1 ([OpenID Connect Core 1.0 §10.1.1](https://openid.net/specs/openid-connect-core-1_0.html#RotateSigKeys)), so relying servers holding a cached JWKS keep accepting the client during rotation.
 
 The issuance request always sends `resource` and the backend issuer as `audience`. The Access Token Request uses the scopes in the ID-JAG, including any restriction applied by the IdP; it does not resend the original requested scope. Client authentication uses a fresh `client-authentication+jwt` assertion whose `aud` is that exact issuer, including its trailing slash, as required by [RFC 10070](https://www.rfc-editor.org/rfc/rfc10070.html). The client assertion is distinct from the ID-JAG: the client signs the former and the IdP signs the latter. The IdP grant's `client_id` must identify the client registered at the backend, including any audience-specific client mapping configured at the IdP.
 

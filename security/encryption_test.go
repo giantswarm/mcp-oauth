@@ -2,6 +2,7 @@ package security
 
 import (
 	"bytes"
+	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/base64"
@@ -891,4 +892,53 @@ func TestAccessTokenSigningKey(t *testing.T) {
 	var none *Encryptor
 	_, ok = none.AccessTokenSigningKey()
 	require.False(t, ok, "no key from a nil encryptor")
+}
+
+// The scalars are pinned: changing the HKDF info replaces the client's key and
+// every backend refuses its assertions until it refetches the client's JWKS.
+// The expected values come from an independent HKDF-SHA256 implementation with
+// the same inputs, reduced per FIPS 186-5 A.2.1.
+func TestClientAssertionSigningKeyIsPinned(t *testing.T) {
+	encryptor, err := NewEncryptor([]byte("0123456789abcdef0123456789ABCDEF")) // #nosec G101 gitleaks:allow -- a test value
+	require.NoError(t, err)
+
+	for version, expected := range map[uint]string{
+		1: "46eee1c810b5a576ae7a0365cbcbdbdc6d9c5cde1f68ab39653a020f12475d39", // gitleaks:allow -- a test value
+		2: "768c5a20a8faaf1759d7b8eac8283b6d9c520ac76822ea42f22e83732be296fa", // gitleaks:allow -- a test value
+	} {
+		signer, err := encryptor.ClientAssertionSigningKey(version)
+		require.NoError(t, err)
+		key, ok := signer.(*ecdsa.PrivateKey)
+		require.True(t, ok)
+		require.Equal(t, elliptic.P256(), key.Curve)
+		raw, err := key.Bytes()
+		require.NoError(t, err)
+		require.Equal(t, expected, hex.EncodeToString(raw), "version %d", version)
+	}
+}
+
+func TestClientAssertionSigningKey(t *testing.T) {
+	encryptionKey, err := GenerateKey()
+	require.NoError(t, err)
+	encryptor := newTestEncryptor(t, encryptionKey)
+
+	first, err := encryptor.ClientAssertionSigningKey(1)
+	require.NoError(t, err)
+	same, err := newTestEncryptor(t, encryptionKey).ClientAssertionSigningKey(1)
+	require.NoError(t, err)
+	next, err := encryptor.ClientAssertionSigningKey(2)
+	require.NoError(t, err)
+	accessTokenSigningKey, _ := encryptor.AccessTokenSigningKey()
+
+	require.True(t, first.(*ecdsa.PrivateKey).Equal(same), "replicas sharing the encryption key derive the same key")
+	require.False(t, first.(*ecdsa.PrivateKey).Equal(next), "each version is a different key")
+	require.False(t, first.(*ecdsa.PrivateKey).Equal(accessTokenSigningKey), "client authentication never shares the access token signing key")
+
+	_, err = encryptor.ClientAssertionSigningKey(0)
+	require.Error(t, err)
+	_, err = newTestEncryptor(t, nil).ClientAssertionSigningKey(1)
+	require.Error(t, err, "no key without encryption")
+	var none *Encryptor
+	_, err = none.ClientAssertionSigningKey(1)
+	require.Error(t, err)
 }

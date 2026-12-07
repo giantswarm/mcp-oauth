@@ -1,6 +1,7 @@
 package security
 
 import (
+	"crypto"
 	"crypto/cipher"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -14,6 +15,7 @@ import (
 	"io"
 	"math/big"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -103,25 +105,30 @@ type KeyRing interface {
 // Encryptor handles token encryption at rest using AES-256-GCM. Emits v1
 // envelopes; decrypts v0 (legacy) and v1. It derives separate keys for
 // consent cookies ([Encryptor.ConsentCookieKey]), MCP requestState
-// ([Encryptor.RequestStateKey]) and the JWT access token signing key
-// ([Encryptor.AccessTokenSigningKey]) from the same encryption key.
+// ([Encryptor.RequestStateKey]), the JWT access token signing key
+// ([Encryptor.AccessTokenSigningKey]) and the client assertion signing keys
+// ([Encryptor.ClientAssertionSigningKey]) from the same encryption key.
 type Encryptor struct {
-	ring                  KeyRing
-	enabled               bool
-	consentCookieRootKey  []byte
-	requestStateKey       Key
-	accessTokenSigningKey *ecdsa.PrivateKey
+	ring                   KeyRing
+	enabled                bool
+	consentCookieRootKey   []byte
+	requestStateKey        Key
+	accessTokenSigningKey  *ecdsa.PrivateKey
+	clientAssertionRootKey []byte
 }
 
 // The HKDF info (RFC 5869) of every key this package derives. Each names its
 // purpose, so no two purposes share a key; changing one invalidates what its
 // key sealed.
 const (
-	infoConsentCookieRoot  = "mcp-oauth consent root v1"
-	infoConsentCookie      = "mcp-oauth consent cookies v1"
-	infoRequestState       = "mcp-oauth requestState v1"
-	infoAccessTokenSigning = "mcp-oauth access token signing key P-256 v1" //nolint:gosec // G101: an HKDF info label, not a credential
-	infoClientSecretPrefix = "mcp-oauth client secret v1:"                 //nolint:gosec // G101: an HKDF info label, not a credential
+	infoConsentCookieRoot   = "mcp-oauth consent root v1"
+	infoConsentCookie       = "mcp-oauth consent cookies v1"
+	infoRequestState        = "mcp-oauth requestState v1"
+	infoAccessTokenSigning  = "mcp-oauth access token signing key P-256 v1" //nolint:gosec // G101: an HKDF info label, not a credential
+	infoClientSecretPrefix  = "mcp-oauth client secret v1:"                 //nolint:gosec // G101: an HKDF info label, not a credential
+	infoClientAssertionRoot = "mcp-oauth client assertion root v1"
+	// infoClientAssertionSigningPrefix is followed by the key version.
+	infoClientAssertionSigningPrefix = "mcp-oauth client assertion signing key P-256 v1:" //nolint:gosec // G101: an HKDF info label, not a credential
 )
 
 func deriveKey(secret, salt []byte, info string) ([]byte, error) {
@@ -177,12 +184,17 @@ func NewEncryptor(key []byte) (*Encryptor, error) {
 	if err != nil {
 		return nil, fmt.Errorf("derive access token signing key: %w", err)
 	}
+	clientAssertionRootKey, err := deriveKey(key, nil, infoClientAssertionRoot)
+	if err != nil {
+		return nil, fmt.Errorf("derive client assertion root key: %w", err)
+	}
 	return &Encryptor{
-		ring:                  ring,
-		enabled:               true,
-		consentCookieRootKey:  consentCookieRootKey,
-		requestStateKey:       Key{ID: KeyID(requestStateSecret), Secret: requestStateSecret},
-		accessTokenSigningKey: accessTokenSigningKey,
+		ring:                   ring,
+		enabled:                true,
+		consentCookieRootKey:   consentCookieRootKey,
+		requestStateKey:        Key{ID: KeyID(requestStateSecret), Secret: requestStateSecret},
+		accessTokenSigningKey:  accessTokenSigningKey,
+		clientAssertionRootKey: clientAssertionRootKey,
 	}, nil
 }
 
@@ -220,6 +232,27 @@ func (e *Encryptor) AccessTokenSigningKey() (key *ecdsa.PrivateKey, ok bool) {
 		return nil, false
 	}
 	return e.accessTokenSigningKey, true
+}
+
+// ClientAssertionSigningKey returns the P-256 key of the given version that
+// signs this server's client assertions when it authenticates to another
+// authorization server with private_key_jwt (RFC 7523 section 2.2). It is
+// derived from the token encryption key with HKDF-SHA256, so every replica
+// sharing that key signs with the same key and no private key is provisioned.
+// Each version is an independent key; a client publishes the next version
+// before it signs with it (OpenID Connect Core 1.0 section 10.1.1).
+func (e *Encryptor) ClientAssertionSigningKey(version uint) (crypto.Signer, error) {
+	if e == nil || !e.enabled {
+		return nil, errors.New("client assertion signing key requires an encryption key")
+	}
+	if version == 0 {
+		return nil, errors.New("client assertion signing key version starts at 1")
+	}
+	key, err := deriveP256Key(e.clientAssertionRootKey, infoClientAssertionSigningPrefix+strconv.FormatUint(uint64(version), 10))
+	if err != nil {
+		return nil, fmt.Errorf("derive client assertion signing key: %w", err)
+	}
+	return key, nil
 }
 
 // ClientSecretEncryptionKey returns the key that encrypts a client's stored
