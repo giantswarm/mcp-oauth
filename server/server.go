@@ -202,7 +202,8 @@ func New(
 		return nil, fmt.Errorf("invalid server config: %w", err)
 	}
 
-	if err := srv.validateIntrospectionAllowlistRegistered(cleanupCtx); err != nil {
+	srv.preRegisteredClients = buildPreRegisteredClients(slices.Concat(config.preRegisteredClientIDMetadataDocuments(), config.PreRegisteredClients))
+	if err := srv.validateConfiguredClientIDs(cleanupCtx); err != nil {
 		return nil, fmt.Errorf("invalid server config: %w", err)
 	}
 
@@ -210,10 +211,6 @@ func New(
 		return nil, err
 	}
 
-	srv.preRegisteredClients = buildPreRegisteredClients(slices.Concat(config.preRegisteredClientIDMetadataDocuments(), config.PreRegisteredClients))
-	if err := srv.validateClientIdentifiersUnique(cleanupCtx); err != nil {
-		return nil, fmt.Errorf("invalid server config: %w", err)
-	}
 	srv.clientMetadataHosts = privateaddr.NewHostSet(config.ClientMetadataHosts)
 	srv.attachRevokedTokenStore(tokenStore)
 
@@ -312,6 +309,15 @@ func (s *Server) attachRevokedTokenStore(tokenStore storage.TokenStore) {
 
 // validateServerDependencies checks that all required dependencies are provided.
 // A nil provider is accepted only with the authorization server off.
+// validateConfiguredClientIDs checks the client IDs the configuration names
+// against the client store.
+func (s *Server) validateConfiguredClientIDs(ctx context.Context) error {
+	if err := s.validateIntrospectionAllowlistRegistered(ctx); err != nil {
+		return err
+	}
+	return s.validateClientIdentifiersUnique(ctx)
+}
+
 func validateServerDependencies(provider providers.Provider, tokenStore storage.TokenStore, clientStore storage.ClientStore, flowStore storage.FlowStore, authorizationServerDisabled bool) error {
 	if provider == nil && !authorizationServerDisabled {
 		return fmt.Errorf("provider is required")

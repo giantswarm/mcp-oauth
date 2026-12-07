@@ -46,6 +46,7 @@ func TestFamilyRevocationRejectsConcurrentRefreshSuccessor(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, oauthServer.Shutdown(context.WithoutCancel(t.Context()))) })
 	expiresAt := time.Now().Add(time.Hour)
 	providerToken := &oauth2.Token{AccessToken: "upstream-access", RefreshToken: "upstream-refresh", Expiry: expiresAt}
+	require.NoError(t, store.SaveClient(t.Context(), &storage.Client{ClientID: "client"}))
 	require.NoError(t, store.SaveUserProviderToken(t.Context(), "person", providerToken))
 	for generation, refreshToken := range []string{"historical-refresh", "active-refresh"} {
 		require.NoError(t, store.SaveRefreshTokenWithFamily(t.Context(), refreshToken, "person", "client", "family", generation, expiresAt))

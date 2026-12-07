@@ -41,6 +41,7 @@ func TestOpaqueDPoPBindingRejectsBearerAfterValkeyRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, oauthServer.Shutdown(context.WithoutCancel(t.Context()))) })
 	expiresAt := time.Now().Add(time.Hour)
+	require.NoError(t, store.SaveClient(t.Context(), &storage.Client{ClientID: "client"}))
 	require.NoError(t, store.SaveUserProviderToken(t.Context(), "person", &oauth2.Token{
 		AccessToken: "upstream-access", RefreshToken: "upstream-refresh", Expiry: expiresAt,
 	}))
