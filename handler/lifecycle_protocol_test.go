@@ -175,7 +175,7 @@ func TestPublicClientRevocation(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestLifecycleAuthenticationDoesNotFetchMetadata(t *testing.T) {
+func TestCIMDLifecycleAuthenticationResolvesMetadata(t *testing.T) {
 	var fetches atomic.Int32
 	var clientID string
 	metadataServer := httptest.NewTLSServer(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
@@ -205,7 +205,7 @@ func TestLifecycleAuthenticationDoesNotFetchMetadata(t *testing.T) {
 	response := httptest.NewRecorder()
 	handler.ServeClientManagement(response, request)
 	require.Equal(t, http.StatusUnauthorized, response.Code)
-	require.Zero(t, fetches.Load())
+	require.EqualValues(t, 1, fetches.Load())
 	client, err := handler.server.GetClient(t.Context(), clientID)
 	require.NoError(t, err)
 	require.Equal(t, clientID, client.ClientID)

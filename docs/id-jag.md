@@ -33,7 +33,7 @@ at its token endpoint and advertises it in `grant_types_supported`, with
 
 ## The client
 
-The client must be a confidential client whose `grant_types` include
+This library requires a confidential client whose `grant_types` include
 `urn:ietf:params:oauth:grant-type:jwt-bearer`. Dynamic registration does not
 grant it. Configure a `private_key_jwt` client in `PreRegisteredClients` or
 `OAUTH_PRE_REGISTERED_CLIENTS` with that grant in `grant_types` (see
@@ -42,6 +42,10 @@ with `Server.SaveClient`, or, with Client ID Metadata Documents enabled, let the
 client publish a [`private_key_jwt` metadata document](cimd.md#private_key_jwt-clients),
 fetched or pinned in `PreRegisteredClientIDMetadataDocuments`. Its client ID is the `client_id` the IdP
 Authorization Server writes into the ID-JAGs for this server (§5.1).
+
+Confidential-client-only support is this library's policy. MCP Enterprise-Managed
+Authorization §5 also describes CIMD clients without client authentication;
+this implementation does not accept public clients for ID-JAG redemption.
 
 The Access Token Request carries the ID-JAG as `assertion` and authenticates the
 client (§4.4):

@@ -9,6 +9,8 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/stretchr/testify/require"
+
+	storagemock "github.com/giantswarm/mcp-oauth/storage/mock"
 )
 
 func TestClientMetadataPrivateKeyJWT(t *testing.T) {
@@ -16,9 +18,9 @@ func TestClientMetadataPrivateKeyJWT(t *testing.T) {
 	require.NoError(t, err)
 	keys, err := json.Marshal(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "client", Algorithm: "ES256", Use: "sig"}}})
 	require.NoError(t, err)
-	assertionClient := func() ClientMetadata {
+	privateKeyJWTClient := func() ClientMetadata {
 		return ClientMetadata{
-			ClientID:                    "https://client.example.com/oauth-client-id-jag.json",
+			ClientID:                    "https://client.example.com/oauth-client.json",
 			ClientName:                  "Example client",
 			GrantTypes:                  []string{GrantTypeJWTBearer},
 			TokenEndpointAuthMethod:     TokenEndpointAuthMethodPrivateKeyJWT,
@@ -32,6 +34,28 @@ func TestClientMetadataPrivateKeyJWT(t *testing.T) {
 		expected string
 	}{
 		{name: "jwt-bearer client without redirect URIs"},
+		{name: "advertised authentication method", mutate: func(metadata *ClientMetadata) {
+			metadata.TokenEndpointAuthMethod = ""
+			metadata.TokenEndpointAuthMethodsSupported = []string{TokenEndpointAuthMethodPrivateKeyJWT}
+		}},
+		{name: "prefer asymmetric authentication over none", mutate: func(metadata *ClientMetadata) {
+			metadata.TokenEndpointAuthMethod = TokenEndpointAuthMethodNone
+			metadata.TokenEndpointAuthMethodsSupported = []string{TokenEndpointAuthMethodNone, "unsupported", TokenEndpointAuthMethodPrivateKeyJWT}
+		}},
+		{name: "inconsistent authentication methods", mutate: func(metadata *ClientMetadata) {
+			metadata.TokenEndpointAuthMethodsSupported = []string{TokenEndpointAuthMethodNone}
+		}, expected: "must be included"},
+		{name: "shared-secret authentication choice", mutate: func(metadata *ClientMetadata) {
+			metadata.TokenEndpointAuthMethodsSupported = []string{TokenEndpointAuthMethodPrivateKeyJWT, TokenEndpointAuthMethodBasic, TokenEndpointAuthMethodPost, "client_secret_jwt"}
+		}, expected: "shared-secret methods"},
+		{name: "empty authentication methods", mutate: func(metadata *ClientMetadata) {
+			metadata.TokenEndpointAuthMethod = ""
+			metadata.TokenEndpointAuthMethodsSupported = []string{}
+		}, expected: "no supported authentication method"},
+		{name: "unsupported authentication methods", mutate: func(metadata *ClientMetadata) {
+			metadata.TokenEndpointAuthMethod = ""
+			metadata.TokenEndpointAuthMethodsSupported = []string{"unsupported"}
+		}, expected: "no supported authentication method"},
 		{name: "jwt-bearer client with redirect URIs", mutate: func(metadata *ClientMetadata) {
 			metadata.RedirectURIs = []string{"https://client.example.com/callback"}
 		}},
@@ -45,10 +69,14 @@ func TestClientMetadataPrivateKeyJWT(t *testing.T) {
 		}, expected: GrantTypeJWTBearer},
 		{name: "additional token exchange grant", mutate: func(metadata *ClientMetadata) {
 			metadata.GrantTypes = append(metadata.GrantTypes, GrantTypeTokenExchange)
-		}, expected: GrantTypeJWTBearer},
+		}},
+		{name: "additional authorization code grant", mutate: func(metadata *ClientMetadata) {
+			metadata.GrantTypes = append(metadata.GrantTypes, grantTypeAuthorizationCode, "refresh_token", "unsupported")
+			metadata.ResponseTypes = []string{responseTypeCode, "token"}
+		}},
 		{name: "response types", mutate: func(metadata *ClientMetadata) {
 			metadata.ResponseTypes = []string{responseTypeCode}
-		}, expected: GrantTypeJWTBearer},
+		}},
 		{name: "missing keys", mutate: func(metadata *ClientMetadata) { metadata.JWKS = nil }, expected: "jwks"},
 		{name: "keys by reference", mutate: func(metadata *ClientMetadata) {
 			metadata.JWKS = nil
@@ -63,7 +91,7 @@ func TestClientMetadataPrivateKeyJWT(t *testing.T) {
 		}, expected: "token_endpoint_auth_method"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			metadata := assertionClient()
+			metadata := privateKeyJWTClient()
 			if testCase.mutate != nil {
 				testCase.mutate(&metadata)
 			}
@@ -76,6 +104,8 @@ func TestClientMetadataPrivateKeyJWT(t *testing.T) {
 			client := metadataToClient(&metadata)
 			require.True(t, client.IsConfidential())
 			require.NotEmpty(t, client.JWKS)
+			require.Equal(t, []string{GrantTypeJWTBearer}, client.GrantTypes)
+			require.Empty(t, client.ResponseTypes)
 		})
 	}
 }
@@ -87,4 +117,16 @@ func TestPublicClientMetadataStillRequiresRedirectURIs(t *testing.T) {
 		TokenEndpointAuthMethod: TokenEndpointAuthMethodNone,
 	})
 	require.ErrorContains(t, err, "redirect_uri")
+}
+
+func TestURLClientLookupStorageUnavailable(t *testing.T) {
+	for _, fault := range storageFaults {
+		t.Run(fault.name, func(t *testing.T) {
+			fixture := newFaultyGrantFixture(t)
+			fixture.srv.Config.EnableClientIDMetadataDocuments = true
+			fixture.faulty.Fail(storagemock.OnOperation("get_client", fault.fault))
+			_, err := fixture.srv.GetClient(t.Context(), "https://client.example.test/oauth-client.json")
+			require.ErrorIs(t, err, ErrStorageUnavailable)
+		})
+	}
 }

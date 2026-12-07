@@ -65,6 +65,7 @@ func newJWTBearerHarnessWithConfig(t *testing.T, idPAuthorizationServer bool, co
 		Issuer:                      jwtBearerTestIssuer,
 		ResourceIdentifier:          jwtBearerTestResource,
 		SupportedScopes:             []string{"mcp", "read"},
+		DisableDNSValidation:        true,
 		AccessTokenFormat:           server.AccessTokenFormatJWT,
 		AccessTokenSigningKey:       signingKey,
 		AccessTokenSigningKeyID:     "as",

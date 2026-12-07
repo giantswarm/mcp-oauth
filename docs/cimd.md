@@ -90,7 +90,7 @@ server, err := oauth.NewServer(
 | `ClientMetadataFetchTimeout` | `time.Duration` | `10s` | Timeout for fetching metadata from URLs |
 | `ClientMetadataCacheTTL` | `time.Duration` | `5m` | How long to cache fetched metadata |
 | `PreRegisteredClientIDMetadataDocuments` | `[]ClientMetadata` | empty | Pre-registered documents, used without any fetch (see [Pre-registered metadata](#pre-registered-metadata)) |
-| `RestrictClientMetadata` | `bool` | `false` | Accept only pinned client IDs and client IDs on `ClientMetadataHosts`; refuse every other URL client_id with `invalid_client` before any DNS lookup |
+| `RestrictClientMetadata` | `bool` | `false` | After resolving existing registrations, limit document discovery to pinned client IDs and `ClientMetadataHosts`; refuse other URLs with `invalid_client` before DNS |
 | `ClientMetadataHosts` | `[]string` | empty | Exact hostnames whose documents `RestrictClientMetadata` lets the server fetch; no private-address allowance |
 
 ### Authorization Server Metadata
@@ -155,9 +155,10 @@ The metadata document is a JSON file hosted at the client's URL. The `client_id`
 | `client_name` | Yes | Non-empty human-readable client name (displayed on consent screen) |
 | `client_uri` | No | URL of the client's homepage |
 | `logo_uri` | No | URL to the client's logo |
-| `grant_types` | No | Defaults to `["authorization_code"]`; a `private_key_jwt` client sets exactly `["urn:ietf:params:oauth:grant-type:jwt-bearer"]` |
-| `response_types` | No | Defaults to `["code"]` |
-| `token_endpoint_auth_method` | No | `"none"` (the default, a public client) or `"private_key_jwt"`; the `client_secret` methods are refused |
+| `grant_types` | No | Defaults to `["authorization_code"]`; a `private_key_jwt` client must advertise `urn:ietf:params:oauth:grant-type:jwt-bearer`, and this server filters out its other grants |
+| `response_types` | No | Defaults to `["code"]` for public authorization code clients; unused in the confidential JWT-bearer-only profile |
+| `token_endpoint_auth_methods_supported` | Recommended | Client authentication choices; this server selects `"private_key_jwt"` ahead of `"none"` and rejects documents offering neither |
+| `token_endpoint_auth_method` | No | Legacy singular method; if both forms are present, this value must occur in the supported list. With neither form, defaults to `"none"` |
 | `jwks` | For `private_key_jwt` | The client's public signing keys, inline; `jwks_uri` is refused |
 | `token_endpoint_auth_signing_alg` | For `private_key_jwt` | `ES256`, `RS256` or `PS256` |
 | `scope` | No | Space-delimited scopes the client may request |
@@ -168,32 +169,52 @@ Documents containing `client_secret` or `client_secret_expires_at` are rejected,
 ### private_key_jwt clients
 
 A document may authenticate its client with `private_key_jwt`
-([CIMD draft 03 §4.1](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03#section-4.1),
+([CIMD draft 03 §5](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03#section-5),
 [RFC 7523 §2.2](https://www.rfc-editor.org/rfc/rfc7523.html#section-2.2)) to redeem
 Identity Assertion JWT Authorization Grants with the JWT bearer grant, as the MCP
-Enterprise-Managed Authorization extension describes for a client that is not
-pre-registered. See [ID-JAG](id-jag.md).
+[Enterprise-Managed Authorization extension §5](https://github.com/modelcontextprotocol/ext-auth/blob/main/specification/stable/enterprise-managed-authorization/2026-07-28/enterprise-managed-authorization.mdx#5-access-token-request)
+describes for a client that is not pre-registered. See [ID-JAG](id-jag.md).
 
 ```json
 {
-  "client_id": "https://gateway.example.com/oauth-client-id-jag.json",
+  "client_id": "https://gateway.example.com/oauth-client.json",
   "client_name": "Example gateway",
   "grant_types": ["urn:ietf:params:oauth:grant-type:jwt-bearer"],
-  "token_endpoint_auth_method": "private_key_jwt",
+  "token_endpoint_auth_methods_supported": ["private_key_jwt"],
   "token_endpoint_auth_signing_alg": "ES256",
   "jwks": {"keys": [{"kty": "EC", "crv": "P-256", "x": "...", "y": "...", "kid": "...", "use": "sig", "alg": "ES256"}]}
 }
 ```
 
-Whoever controls the URL publishes the document, so such a client may register only
-the JWT bearer grant and no `response_types`: not token exchange, and not the
-authorization code flow. Whether it receives a token is decided by the IdP
-Authorization Server, which writes this `client_id` into the ID-JAGs it issues for
-this server. The keys must be inline; a `jwks_uri` is never fetched. The client
-authenticates with a `client_assertion` whose `iss` is the document URL; the server
-resolves the document, from its cache, a fetch or a pinned copy, before verifying the
-assertion. A key rotation reaches the server when the cached document expires, so
-publish the new key next to the old one for at least that long.
+This library limits confidential CIMD clients to the JWT bearer grant. It filters
+additional advertised grants out of the effective client metadata (CIMD draft 03
+§6). The resulting non-redirect profile has no `response_types` (§4.2).
+The JWT-bearer-only restriction is local policy, not a CIMD or MCP requirement.
+The trusted IdP Authorization Server authorizes this exact `client_id` in the
+ID-JAG; publishing keys alone grants no resource access. Authorization code,
+refresh token and token exchange requests from these clients are rejected with
+`unauthorized_client`. This library accepts inline public `jwks` only and refuses
+`jwks_uri`; CIMD also permits keys by reference.
+
+The client sends two distinct JWTs: the IdP-signed ID-JAG as `assertion`, and its
+own signed authentication JWT as `client_assertion`. The latter uses the document
+URL as both `iss` and `sub`, the authorization server's exact issuer as its sole
+`aud`, and the RFC 7523 `client_assertion_type`. See [client assertion
+validation](private-key-jwt.md#assertions).
+
+Existing stored registrations take precedence over document discovery. Otherwise,
+the server verifies the client assertion with keys from a pinned document, its
+metadata cache or an HTTPS fetch. For fetched documents, publish new and old keys
+together before switching the signing key, allowing at least the maximum metadata
+cache lifetime (one hour) for every server to learn the new key. Keep the old key
+until outstanding assertions have expired. Pinned documents never refresh; update
+their configured keys and restart every server replica before switching signers.
+
+Revocation and introspection resolve the same metadata and enforce the selected
+authentication method. An uncached public client also requires metadata discovery
+before revocation; a client ID URL alone cannot establish that the client is public.
+For offline installations, pin the document in
+`PreRegisteredClientIDMetadataDocuments`.
 
 ### Redirect URI Rules
 
@@ -293,7 +314,7 @@ The deprecated `AllowPrivateIPClientMetadata` has none of these limits on who ch
 
 #### Restricting which client IDs are accepted
 
-`RestrictClientMetadata` turns the open CIMD model into an allow-list (§9.2: "no obligation to support dynamic client onboarding"; §10.8: allow-lists of trusted domains). Only a client ID pinned in `PreRegisteredClientIDMetadataDocuments`, or one whose host is in `ClientMetadataHosts`, is accepted. Every other URL client_id gets `invalid_client` (§6.1, a terminal failure on policy grounds) before any DNS lookup or request, and is counted as `blocked` on `oauth_cimd_fetch_total` with a `client_metadata_fetch_blocked` audit event. A server that only one gateway calls can pin that gateway's document and accept nothing else.
+`RestrictClientMetadata` limits document discovery to an allow-list (§9.2: "no obligation to support dynamic client onboarding"; §10.8: allow-lists of trusted domains). Existing configured or stored registrations resolve first. Otherwise, only a client ID pinned in `PreRegisteredClientIDMetadataDocuments`, or one whose host is in `ClientMetadataHosts`, is accepted. Other URL client IDs get `invalid_client` (§6.1, a terminal failure on policy grounds) before DNS or HTTP, and are counted as `blocked` on `oauth_cimd_fetch_total` with a `client_metadata_fetch_blocked` audit event. A server that only one gateway calls can pin that gateway's document and disable other discovery.
 
 #### Behind an egress proxy
 

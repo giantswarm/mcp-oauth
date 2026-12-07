@@ -15,7 +15,6 @@ import (
 	"github.com/giantswarm/mcp-oauth/internal/constants"
 	"github.com/giantswarm/mcp-oauth/security"
 	"github.com/giantswarm/mcp-oauth/server"
-	"github.com/giantswarm/mcp-oauth/storage"
 )
 
 // authenticateRevocationClient resolves the client for /revoke. It enforces
@@ -41,9 +40,7 @@ func (h *Handler) authenticateRevocationClient(w http.ResponseWriter, r *http.Re
 		h.writeEndpointClientAuthenticationError(w, r, endpointRevoke, "", span, startTime, oauth.ErrInvalidClient("Client identification required"))
 		return "", false, false
 	}
-	client, err := h.authenticateClientWithLookup(r, formClientID, clientIP, func(ctx context.Context, clientID string) (*storage.Client, error) {
-		return h.server.GetRevocationClient(ctx, clientID)
-	})
+	client, err := h.authenticateClient(r, formClientID, clientIP)
 	if err != nil {
 		h.writeEndpointClientAuthenticationError(w, r, endpointRevoke, "", span, startTime, err)
 		return "", false, false
@@ -247,7 +244,7 @@ func (h *Handler) authenticateIntrospectionClient(r *http.Request, clientIP stri
 		h.logAuthFailure(r.Context(), "", clientIP, "introspection_missing_auth", "Introspection client authentication missing")
 		return "", oauth.ErrInvalidClient("Client authentication required for token introspection")
 	}
-	client, err := h.authenticateRegisteredClient(r, r.Form.Get("client_id"), clientIP)
+	client, err := h.authenticateClient(r, r.Form.Get("client_id"), clientIP)
 	if err != nil {
 		return "", err
 	}

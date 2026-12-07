@@ -52,7 +52,7 @@ func (h *Handler) authenticateConfidentialClient(w http.ResponseWriter, r *http.
 			oauth.NewError(constants.ErrorCodeInvalidClient, "client authentication is required for "+grantName(grant), http.StatusBadRequest))
 		return "", false
 	}
-	client, err := h.authenticateRegisteredClient(r, r.Form.Get("client_id"), clientIP)
+	client, err := h.authenticateClient(r, r.Form.Get("client_id"), clientIP)
 	if err != nil {
 		h.writeClientAuthenticationError(w, r, grant, span, startTime, err)
 		return "", false

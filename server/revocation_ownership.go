@@ -2,19 +2,14 @@ package server
 
 import (
 	"context"
-	"errors"
 
 	"github.com/giantswarm/mcp-oauth/storage"
 )
 
-// GetRevocationClient resolves registered clients and public CIMD identifiers without fetching metadata.
+// GetRevocationClient resolves client metadata to determine whether revocation
+// requires client authentication (RFC 7009 section 2.1).
 func (s *Server) GetRevocationClient(ctx context.Context, clientID string) (*storage.Client, error) {
-	client, err := s.GetRegisteredClient(ctx, clientID)
-	if !errors.Is(err, storage.ErrClientNotFound) || !s.Config.EnableClientIDMetadataDocuments || !isClientIDMetadataDocumentURL(clientID) {
-		return client, err
-	}
-	// CIMD clients use "none"; revocation authorization comes from the issued token's client binding.
-	return &storage.Client{ClientID: clientID, ClientType: ClientTypePublic, TokenEndpointAuthMethod: TokenEndpointAuthMethodNone}, nil
+	return s.GetClient(ctx, clientID)
 }
 
 func (s *Server) revocationTokenOwner(ctx context.Context, token string) (string, *storage.RefreshTokenFamilyMetadata, error) {

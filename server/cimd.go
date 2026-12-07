@@ -399,23 +399,24 @@ func (s *Server) validateFetchedClientMetadata(ctx context.Context, metadata *Cl
 
 // validateClientMetadata checks both fetched and operator-pinned documents.
 //
-// A document is a public client (token_endpoint_auth_method none) or a
-// private_key_jwt client with its public keys inline
-// (draft-ietf-oauth-client-id-metadata-document §4.1, MCP Enterprise-Managed
-// Authorization §4.4). A document holds no secret, so the client_secret
-// methods are refused.
+// CIMD draft 03 section 5 defines client authentication method selection.
+// This server supports public clients and private_key_jwt clients using
+// the JWT bearer grant with inline public keys.
 func validateClientMetadata(metadata *ClientMetadata) error {
-	switch metadata.TokenEndpointAuthMethod {
-	case "", TokenEndpointAuthMethodNone:
+	authenticationMethod, err := selectClientMetadataAuthMethod(metadata)
+	if err != nil {
+		return err
+	}
+	metadata.TokenEndpointAuthMethod = authenticationMethod
+	switch authenticationMethod {
+	case TokenEndpointAuthMethodNone:
 		if err := validateClientMetadataRedirectURIs(metadata.RedirectURIs); err != nil {
 			return err
 		}
 	case TokenEndpointAuthMethodPrivateKeyJWT:
-		if err := validateAssertionClientMetadata(metadata); err != nil {
+		if err := validatePrivateKeyJWTClientMetadata(metadata); err != nil {
 			return err
 		}
-	default:
-		return fmt.Errorf("client metadata token_endpoint_auth_method must be none or %s; client secrets are not supported", TokenEndpointAuthMethodPrivateKeyJWT)
 	}
 	if strings.TrimSpace(metadata.ClientName) == "" {
 		return fmt.Errorf("client_name is required in client metadata")
@@ -426,15 +427,40 @@ func validateClientMetadata(metadata *ClientMetadata) error {
 	return nil
 }
 
-// validateAssertionClientMetadata checks a private_key_jwt document. Whoever
-// controls the URL publishes it, so it may register only the RFC 7523
-// jwt-bearer grant, whose ID-JAG an IdP issues for this client_id by its own
-// policy: not token exchange, and not the authorization code flow, whose
-// consent and redirect binding this server applies to public documents.
-func validateAssertionClientMetadata(metadata *ClientMetadata) error {
-	if !slices.Equal(metadata.GrantTypes, []string{GrantTypeJWTBearer}) || len(metadata.ResponseTypes) > 0 {
-		return fmt.Errorf("%s client metadata must register only the %s grant and no response_types", TokenEndpointAuthMethodPrivateKeyJWT, GrantTypeJWTBearer)
+func selectClientMetadataAuthMethod(metadata *ClientMetadata) (string, error) {
+	methods := metadata.TokenEndpointAuthMethodsSupported
+	if methods == nil {
+		if metadata.TokenEndpointAuthMethod == "" {
+			return TokenEndpointAuthMethodNone, nil
+		}
+		methods = []string{metadata.TokenEndpointAuthMethod}
+	} else if metadata.TokenEndpointAuthMethod != "" && !slices.Contains(methods, metadata.TokenEndpointAuthMethod) {
+		return "", fmt.Errorf("token_endpoint_auth_method must be included in token_endpoint_auth_methods_supported")
 	}
+	for _, method := range methods {
+		if method == TokenEndpointAuthMethodBasic || method == TokenEndpointAuthMethodPost || method == "client_secret_jwt" {
+			return "", fmt.Errorf("client metadata token_endpoint_auth_methods_supported must not include shared-secret methods")
+		}
+	}
+	for _, method := range []string{TokenEndpointAuthMethodPrivateKeyJWT, TokenEndpointAuthMethodNone} {
+		if slices.Contains(methods, method) {
+			return method, nil
+		}
+	}
+	return "", fmt.Errorf("client metadata token_endpoint_auth_method must be none or %s; no supported authentication method", TokenEndpointAuthMethodPrivateKeyJWT)
+}
+
+// validatePrivateKeyJWTClientMetadata limits discovered confidential clients to
+// ID-JAG redemption: the trusted IdP authorizes the client independently of its
+// self-published metadata (MCP Enterprise-Managed Authorization section 5).
+func validatePrivateKeyJWTClientMetadata(metadata *ClientMetadata) error {
+	if !slices.Contains(metadata.GrantTypes, GrantTypeJWTBearer) {
+		return fmt.Errorf("%s client metadata must support the %s grant", TokenEndpointAuthMethodPrivateKeyJWT, GrantTypeJWTBearer)
+	}
+	// Retain only the supported grant; a non-redirect grant has no response types
+	// (CIMD draft 03 sections 4.2 and 6).
+	metadata.GrantTypes = []string{GrantTypeJWTBearer}
+	metadata.ResponseTypes = nil
 	if len(metadata.RedirectURIs) > 0 {
 		if err := validateClientMetadataRedirectURIs(metadata.RedirectURIs); err != nil {
 			return err

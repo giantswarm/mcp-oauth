@@ -368,7 +368,7 @@ func (s *Server) prepareAuthorization(ctx context.Context, client *storage.Clien
 		s.logAuthFailure(ctx, "", clientID, "invalid_state_parameter")
 		return nil, newAuthorizationRequestError(ErrorCodeInvalidRequest, err.Error(), fmt.Errorf("oauth security bcp violation: %w", err))
 	}
-	if err := s.checkConfiguredClientGrant(ctx, clientID, grantTypeAuthorizationCode); err != nil {
+	if err := s.checkClientGrant(ctx, clientID, grantTypeAuthorizationCode); err != nil {
 		return nil, newAuthorizationRequestError(constants.ErrorCodeUnauthorizedClient, "client is not registered for the authorization code grant", err)
 	}
 
@@ -426,7 +426,7 @@ func (s *Server) BeginAuthorization(ctx context.Context, authorizationRequest *A
 		if err != nil {
 			return "", err
 		}
-		if err := s.checkConfiguredClientGrant(ctx, authorizationRequest.ClientID, grantTypeAuthorizationCode); err != nil {
+		if err := s.checkClientGrant(ctx, authorizationRequest.ClientID, grantTypeAuthorizationCode); err != nil {
 			return "", err
 		}
 		if err := s.validateScopesForAuthFlow(ctx, authorizationRequest.ClientID, authorizationRequest.Scope, client.Scopes); err != nil {
@@ -719,7 +719,7 @@ func (s *Server) IssueAuthorizationCode(ctx context.Context, result *Authorizati
 	if err != nil {
 		return nil, "", err
 	}
-	if err := s.checkConfiguredClientGrant(ctx, authState.ClientID, grantTypeAuthorizationCode); err != nil {
+	if err := s.checkClientGrant(ctx, authState.ClientID, grantTypeAuthorizationCode); err != nil {
 		return nil, "", err
 	}
 	if err := s.validateScopesForAuthFlow(ctx, authState.ClientID, authState.Scope, client.Scopes); err != nil {
@@ -1252,7 +1252,7 @@ func (s *Server) ExchangeAuthorizationCode(ctx context.Context, code, clientID, 
 	if err := s.requireAuthorizationServer(); err != nil {
 		return nil, "", err
 	}
-	if err := s.checkConfiguredClientGrant(ctx, clientID, grantTypeAuthorizationCode); err != nil {
+	if err := s.checkClientGrant(ctx, clientID, grantTypeAuthorizationCode); err != nil {
 		return nil, "", err
 	}
 	ctx, span := s.startExchangeSpan(ctx, clientID)

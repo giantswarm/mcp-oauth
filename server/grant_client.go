@@ -20,6 +20,31 @@ const (
 	clientRefusalRevoked       clientRefusal = "client_revoked"
 )
 
+// checkClientGrant enforces declared grants for configured clients and
+// confidential clients identified by a Client ID Metadata Document URL.
+func (s *Server) checkClientGrant(ctx context.Context, clientID, grantType string) error {
+	client, configured := s.preRegisteredClients[clientID]
+	reason := "pre_registered_client_grant_not_registered"
+	if isClientIDMetadataDocumentURL(clientID) {
+		var err error
+		client, err = s.GetClient(ctx, clientID)
+		if err != nil {
+			return err
+		}
+		if !client.IsConfidential() {
+			return nil
+		}
+		reason = "client_metadata_grant_not_registered"
+	} else if !configured {
+		return nil
+	}
+	if slices.Contains(client.GrantTypes, grantType) {
+		return nil
+	}
+	s.logAuthFailure(ctx, "", clientID, reason)
+	return ErrClientGrantNotRegistered
+}
+
 // grantClientError refuses a client a grant. errors.Is matches it against
 // the exported errors of its grant: ErrExchangeGrantNotRegistered or
 // ErrJWTBearerGrantNotRegistered for a client not registered for the grant,
@@ -59,11 +84,10 @@ func (e *grantClientError) auditReason() string {
 	}
 }
 
-// checkGrantClient requires a registered or Client ID Metadata Document,
-// non-retired confidential client whose registered grant_types (RFC 7591 §2)
-// include grantType. The caller
-// authenticates the client. A refusal is audited and returned as a
-// grantClientError.
+// checkGrantClient requires a non-retired confidential client whose grant_types
+// (RFC 7591 section 2) include grantType. Metadata comes from registration or a
+// Client ID Metadata Document. The caller authenticates the client.
+// A refusal is audited and returned as a grantClientError.
 func (s *Server) checkGrantClient(ctx context.Context, clientID, grantType string) (*storage.Client, error) {
 	refuse := func(reason clientRefusal) (*storage.Client, error) {
 		refused := &grantClientError{grantType: grantType, refusal: reason}

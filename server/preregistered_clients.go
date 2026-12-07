@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -13,17 +12,8 @@ import (
 )
 
 // ErrClientGrantNotRegistered identifies an unauthorized_client refusal when
-// configuration does not permit the requested grant (RFC 6749 §5.2).
+// client metadata does not permit the requested grant (RFC 6749 section 5.2).
 var ErrClientGrantNotRegistered = errors.New("client is not registered for the requested grant")
-
-func (s *Server) checkConfiguredClientGrant(ctx context.Context, clientID, grantType string) error {
-	client, configured := s.preRegisteredClients[clientID]
-	if !configured || isClientIDMetadataDocumentURL(clientID) || slices.Contains(client.GrantTypes, grantType) {
-		return nil
-	}
-	s.logAuthFailure(ctx, "", clientID, "pre_registered_client_grant_not_registered")
-	return ErrClientGrantNotRegistered
-}
 
 // preRegisteredClientGrantTypes are the grant_types a pre-registered
 // confidential client may register.

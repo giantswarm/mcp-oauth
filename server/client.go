@@ -294,13 +294,17 @@ func (s *Server) ValidateClientCredentials(ctx context.Context, clientID, client
 	return err
 }
 
-// GetClient retrieves a client by ID (for use by handler)
-// Supports both pre-registered clients and URL-based Client ID Metadata Documents (MCP 2025-11-25)
-// A registered client whose record could not be read because the store did
-// not answer is ErrStorageUnavailable; a URL-based client ID that
-// RestrictClientMetadata refuses is ErrClientMetadataNotAllowed, and the other
-// errors of a URL-based client ID come from the metadata fetch unchanged.
+// GetClient resolves configured or stored registrations before discovering a
+// Client ID Metadata Document (CIMD draft 03 section 9.1). A storage failure
+// returns ErrStorageUnavailable without discovery. Discovery restrictions return
+// ErrClientMetadataNotAllowed; other metadata fetch errors pass through unchanged.
 func (s *Server) GetClient(ctx context.Context, clientID string) (*storage.Client, error) {
+	if isClientIDMetadataDocumentURL(clientID) {
+		client, err := s.GetRegisteredClient(ctx, clientID)
+		if !errors.Is(err, storage.ErrClientNotFound) {
+			return client, err
+		}
+	}
 	client, err := s.getOrFetchClient(ctx, clientID)
 	if err != nil && !isClientIDMetadataDocumentURL(clientID) && storage.IsTransientError(err) {
 		return nil, s.storageUnavailable(ctx, "load client", clientID, "", err)
