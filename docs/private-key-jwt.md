@@ -84,7 +84,8 @@ store. Configuration changes take effect at the next start of each replica.
 A `client_id` is unique to the authorization server (RFC 6749 §2.2): the server
 does not start when the client store registers or has retired a configured
 `client_id`, and `Server.SaveClient` and `Server.EnsureConfidentialClient`
-refuse one. Removing a client from the configuration deprovisions it (RFC 7592
+refuse one. Deleting a stored registration retires its `client_id`, so a client
+moved from the store to the configuration needs a new `client_id`. Removing a client from the configuration deprovisions it (RFC 7592
 §2.3): from the next start, its access tokens fail validation, introspection
 reports them inactive and its refresh tokens are refused. Resource servers that
 verify self-issued JWTs offline accept them until they expire. Configured

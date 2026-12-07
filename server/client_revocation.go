@@ -8,12 +8,12 @@ import (
 	"github.com/giantswarm/mcp-oauth/storage"
 )
 
-// checkClientRegistration requires the client an issued token names to be
+// checkClientRegistered requires the client an issued token names to be
 // registered: pre-registered in the configuration, stored, or identified by a
-// Client ID Metadata Document URL that is not retired. A deprovisioned
-// client's tokens are invalid (RFC 7592 section 2.3). A token that names no
-// client passes.
-func (s *Server) checkClientRegistration(ctx context.Context, clientID string) error {
+// Client ID Metadata Document URL that the configuration still accepts and
+// that is not retired. A deprovisioned client's tokens are invalid (RFC 7592
+// section 2.3). A token that names no client passes.
+func (s *Server) checkClientRegistered(ctx context.Context, clientID string) error {
 	if clientID == "" {
 		return nil
 	}
@@ -21,6 +21,10 @@ func (s *Server) checkClientRegistration(ctx context.Context, clientID string) e
 		return nil
 	}
 	if isClientIDMetadataDocumentURL(clientID) {
+		if !s.Config.EnableClientIDMetadataDocuments || s.checkClientMetadataAllowed(clientID) != nil {
+			s.auditClientTokenRefused(ctx, clientID, clientRefusalUnknown)
+			return errInvalidAccessToken
+		}
 		return s.checkClientRevocation(ctx, clientID)
 	}
 	// A store never returns a retired client (storage.ClientRevocationStore),
@@ -30,7 +34,7 @@ func (s *Server) checkClientRegistration(ctx context.Context, clientID string) e
 		if err := s.checkClientRevocation(ctx, clientID); err != nil {
 			return err
 		}
-		s.auditClientTokenRefused(ctx, clientID, "client_unknown")
+		s.auditClientTokenRefused(ctx, clientID, clientRefusalUnknown)
 		return errInvalidAccessToken
 	}
 	if err != nil {
@@ -49,15 +53,15 @@ func (s *Server) checkClientRevocation(ctx context.Context, clientID string) err
 		return s.storageUnavailable(ctx, "read client revocation", clientID, "", err)
 	}
 	if revoked {
-		s.auditClientTokenRefused(ctx, clientID, "client_revoked")
+		s.auditClientTokenRefused(ctx, clientID, clientRefusalRevoked)
 		return errInvalidAccessToken
 	}
 	return nil
 }
 
-func (s *Server) auditClientTokenRefused(ctx context.Context, clientID, reason string) {
+func (s *Server) auditClientTokenRefused(ctx context.Context, clientID string, reason clientRefusal) {
 	s.Auditor.LogEvent(ctx, security.Event{
 		Type: security.EventAuthFailure, ClientID: clientID,
-		Details: exchangeFailureAuditDetails(ctx, map[string]any{logKeyReason: reason, logKeySeverity: severityWarning}),
+		Details: exchangeFailureAuditDetails(ctx, map[string]any{logKeyReason: string(reason), logKeySeverity: severityWarning}),
 	})
 }

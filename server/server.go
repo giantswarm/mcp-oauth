@@ -307,17 +307,17 @@ func (s *Server) attachRevokedTokenStore(tokenStore storage.TokenStore) {
 	s.revokedTokenStore = rts
 }
 
-// validateServerDependencies checks that all required dependencies are provided.
-// A nil provider is accepted only with the authorization server off.
 // validateConfiguredClientIDs checks the client IDs the configuration names
 // against the client store.
 func (s *Server) validateConfiguredClientIDs(ctx context.Context) error {
 	if err := s.validateIntrospectionAllowlistRegistered(ctx); err != nil {
 		return err
 	}
-	return s.validateClientIdentifiersUnique(ctx)
+	return s.validatePreRegisteredClientIDsUnique(ctx)
 }
 
+// validateServerDependencies checks that all required dependencies are provided.
+// A nil provider is accepted only with the authorization server off.
 func validateServerDependencies(provider providers.Provider, tokenStore storage.TokenStore, clientStore storage.ClientStore, flowStore storage.FlowStore, authorizationServerDisabled bool) error {
 	if provider == nil && !authorizationServerDisabled {
 		return fmt.Errorf("provider is required")

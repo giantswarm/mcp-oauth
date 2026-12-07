@@ -34,7 +34,7 @@ func TestClientDeletionInvalidatesIssuedAccess(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestClientRegistrationCheck(t *testing.T) {
+func TestClientRegisteredCheck(t *testing.T) {
 	metadata := preRegisteredClientFixture(t, assertionKey(t, jose.ES256))
 	const (
 		metadataDocument        = "https://client.example.com/metadata.json"
@@ -45,6 +45,7 @@ func TestClientRegistrationCheck(t *testing.T) {
 	logger, logs := captureLogger()
 	service, err := NewWithCombined(mock.NewProvider(), store, &Config{
 		Issuer: "https://auth.example.com", PreRegisteredClients: []ClientMetadata{metadata},
+		EnableClientIDMetadataDocuments: true,
 	}, logger, WithAuditor(security.NewAuditor(logger, true)))
 	require.NoError(t, err)
 	for _, clientID := range []string{"stored", "retired", retiredMetadataDocument} {
@@ -56,6 +57,7 @@ func TestClientRegistrationCheck(t *testing.T) {
 	for _, testCase := range []struct {
 		name        string
 		clientID    string
+		configure   func(*Config)
 		wantErr     error
 		auditReason string
 	}{
@@ -66,10 +68,25 @@ func TestClientRegistrationCheck(t *testing.T) {
 		{name: "unknown", clientID: "unknown", wantErr: errInvalidAccessToken, auditReason: "client_unknown"},
 		{name: "retired", clientID: "retired", wantErr: errInvalidAccessToken, auditReason: "client_revoked"},
 		{name: "retired client ID metadata document", clientID: retiredMetadataDocument, wantErr: errInvalidAccessToken, auditReason: "client_revoked"},
+		{
+			name: "client ID metadata documents disabled", clientID: metadataDocument,
+			configure: func(config *Config) { config.EnableClientIDMetadataDocuments = false },
+			wantErr:   errInvalidAccessToken, auditReason: "client_unknown",
+		},
+		{
+			name: "client ID metadata document no longer allowed", clientID: metadataDocument,
+			configure: func(config *Config) { config.RestrictClientMetadata = true },
+			wantErr:   errInvalidAccessToken, auditReason: "client_unknown",
+		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			logs.Reset()
-			err := service.checkClientRegistration(t.Context(), testCase.clientID)
+			if testCase.configure != nil {
+				original := *service.Config
+				testCase.configure(service.Config)
+				t.Cleanup(func() { *service.Config = original })
+			}
+			err := service.checkClientRegistered(t.Context(), testCase.clientID)
 			if testCase.wantErr == nil {
 				require.NoError(t, err)
 				return
@@ -80,7 +97,7 @@ func TestClientRegistrationCheck(t *testing.T) {
 	}
 
 	service.clientStore = unavailableClientStore{store}
-	require.ErrorIs(t, service.checkClientRegistration(t.Context(), "stored"), ErrStorageUnavailable)
+	require.ErrorIs(t, service.checkClientRegistered(t.Context(), "stored"), ErrStorageUnavailable)
 }
 
 type unavailableRevocationStore struct {

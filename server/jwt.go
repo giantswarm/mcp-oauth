@@ -98,7 +98,7 @@ func (s *Server) validateSelfIssuedJWT(ctx context.Context, tokenString string) 
 		return nil, nil, err
 	}
 	clientID, _ := claims[paramClientID].(string)
-	if err := s.checkClientRegistration(ctx, clientID); err != nil {
+	if err := s.checkClientRegistered(ctx, clientID); err != nil {
 		return nil, nil, err
 	}
 

@@ -118,12 +118,12 @@ func (s *Server) refusePreRegisteredClientID(clientID string) error {
 	return nil
 }
 
-// validateClientIdentifiersUnique refuses a pre-registered client_id that the
+// validatePreRegisteredClientIDsUnique refuses a pre-registered client_id that the
 // client store registers or has retired. A client identifier is unique to the
 // authorization server (RFC 6749 section 2.2), and a deleted client's
 // identifier stays invalid (RFC 7592 section 2.3). Removing a client from the
 // configuration therefore deprovisions its client_id.
-func (s *Server) validateClientIdentifiersUnique(ctx context.Context) error {
+func (s *Server) validatePreRegisteredClientIDsUnique(ctx context.Context) error {
 	revocations, tracksRevocation := s.clientStore.(storage.ClientRevocationStore)
 	for _, clientID := range slices.Sorted(maps.Keys(s.preRegisteredClients)) {
 		_, err := s.clientStore.GetClient(ctx, clientID)

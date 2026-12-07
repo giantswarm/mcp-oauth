@@ -954,6 +954,9 @@ type Config struct {
 	// documents you reviewed against their live URL; updates require a server
 	// restart. Authorization code clients still require consent. private_key_jwt
 	// documents support only ID-JAG Access Token Requests (the JWT bearer grant).
+	// A removed document falls back to the normal fetch policy; when that policy
+	// refuses its client_id, the client is deprovisioned like a removed
+	// PreRegisteredClients entry.
 	PreRegisteredClientIDMetadataDocuments []ClientMetadata
 
 	// PreRegisteredClientMetadata pre-registers Client ID Metadata Documents.
