@@ -44,7 +44,7 @@ func TestSetUnauthorizedChallengeLeavesStatusAndBodyToTheCaller(t *testing.T) {
 		{name: "metadata disabled without credentials", minimal: true, challenge: `Bearer realm="oauth"`},
 		{name: "metadata disabled rejected token", code: "invalid_token", description: "Token expired", minimal: true, challenge: `Bearer realm="oauth", error="invalid_token", error_description="Token expired"`},
 		{name: "metadata disabled invalid description", code: "invalid_token", description: "jeton expiré", minimal: true, challenge: `Bearer realm="oauth", error="invalid_token"`},
-		{name: "metadata disabled invalid code", code: "invalid\ttoken", description: "Token expired", minimal: true, challenge: `Bearer realm="oauth"`},
+		{name: "metadata disabled invalid code", code: "invalid\ttoken", description: "Token expired", minimal: true, challenge: `Bearer realm="oauth", error_description="Token expired"`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			handler, store := setupTestHandler(t)
@@ -219,7 +219,7 @@ func TestMinimalChallengeNamesTheErrorOnlyForRejectedTokens(t *testing.T) {
 	}{
 		{name: "no credentials", challenge: `Bearer realm="oauth"`},
 		{name: "other scheme", authorization: "Basic dXNlcjpwYXNz", challenge: `Bearer realm="oauth"`},
-		{name: "rejected token", authorization: "Bearer not-a-valid-token", challenge: `Bearer realm="oauth", error="invalid_token", error_description="`},
+		{name: "rejected token", authorization: "Bearer not-a-valid-token", challenge: `Bearer realm="oauth", error="invalid_token", error_description="Token validation failed"`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, protected.URL+"/mcp", nil)
@@ -231,13 +231,7 @@ func TestMinimalChallengeNamesTheErrorOnlyForRejectedTokens(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, response.Body.Close()) })
 			require.Equal(t, http.StatusUnauthorized, response.StatusCode)
-			challenge := response.Header.Get("WWW-Authenticate")
-			if test.authorization == "" || !strings.HasPrefix(test.authorization, "Bearer ") {
-				require.Equal(t, test.challenge, challenge)
-				return
-			}
-			require.True(t, strings.HasPrefix(challenge, test.challenge), challenge)
-			require.NotContains(t, challenge, "resource_metadata")
+			require.Equal(t, test.challenge, response.Header.Get("WWW-Authenticate"))
 		})
 	}
 }

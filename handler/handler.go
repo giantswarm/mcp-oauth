@@ -288,19 +288,9 @@ func (h *Handler) logAuthFailure(ctx context.Context, clientID, clientIP, reason
 func (h *Handler) writeError(w http.ResponseWriter, code, description string, status int) {
 	security.SetSecurityHeaders(w, h.server.Config.Issuer)
 
-	// MCP 2025-11-25: Include WWW-Authenticate header for 401 responses
-	// This helps clients discover the authorization server and required scopes
+	// RFC 9110 Section 15.5.2: every 401 carries a challenge.
 	if status == http.StatusUnauthorized && w.Header().Get("WWW-Authenticate") == "" {
-		if !h.server.Config.DisableWWWAuthenticateMetadata {
-			// Full MCP 2025-11-25 compliant header with discovery metadata (default)
-			scope := ""
-			if len(h.server.Config.DefaultChallengeScopes) > 0 {
-				scope = strings.Join(h.server.Config.DefaultChallengeScopes, " ")
-			}
-			w.Header().Set("WWW-Authenticate", h.formatWWWAuthenticate(scope, code, description))
-		} else {
-			w.Header().Set("WWW-Authenticate", formatMinimalWWWAuthenticate(code, description))
-		}
+		w.Header().Set("WWW-Authenticate", h.unauthorizedChallenge(strings.Join(h.server.Config.DefaultChallengeScopes, " "), code, description))
 	}
 
 	w.Header().Set("Content-Type", "application/json")
