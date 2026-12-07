@@ -38,7 +38,7 @@ func privateKeyJWTClientMetadata(t *testing.T, clientID string, key *ecdsa.Priva
 	}
 }
 
-func requireCIMDClientRedeemsIDJAG(t *testing.T, harness *jwtBearerHarness, key *ecdsa.PrivateKey) {
+func requireCIMDClientExchangesIDJAGForAccessToken(t *testing.T, harness *jwtBearerHarness, key *ecdsa.PrivateKey) {
 	t.Helper()
 	clientID := harness.client.client.ClientID
 	var audit bytes.Buffer
@@ -107,7 +107,7 @@ func requireCIMDClientRedeemsIDJAG(t *testing.T, harness *jwtBearerHarness, key 
 	require.Error(t, err)
 }
 
-func TestPinnedClientIDMetadataDocumentRedeemsIDJAG(t *testing.T) {
+func TestPinnedClientIDMetadataDocumentExchangesIDJAGForAccessToken(t *testing.T) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 	clientID := "https://client.example.test/oauth-client.json"
@@ -119,7 +119,7 @@ func TestPinnedClientIDMetadataDocumentRedeemsIDJAG(t *testing.T) {
 		config.PreRegisteredClientIDMetadataDocuments = []server.ClientMetadata{document}
 	})
 	harness.client = matrixClient{client: &storage.Client{ClientID: clientID}, key: key}
-	requireCIMDClientRedeemsIDJAG(t, harness, key)
+	requireCIMDClientExchangesIDJAGForAccessToken(t, harness, key)
 	response := matrixTokenRequest(t, harness.handler, harness.client, "private_key_jwt", url.Values{
 		"grant_type": {server.GrantTypeTokenExchange}, "subject_token": {"unused-token"}, "subject_token_type": {server.SubjectTokenTypeIDToken},
 	})
@@ -127,7 +127,7 @@ func TestPinnedClientIDMetadataDocumentRedeemsIDJAG(t *testing.T) {
 	require.Equal(t, "unauthorized_client", decodeErrorResponse(t, response).Error)
 }
 
-func TestFetchedClientIDMetadataDocumentRedeemsIDJAG(t *testing.T) {
+func TestFetchedClientIDMetadataDocumentExchangesIDJAGForAccessToken(t *testing.T) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 	var document server.ClientMetadata
@@ -151,7 +151,7 @@ func TestFetchedClientIDMetadataDocumentRedeemsIDJAG(t *testing.T) {
 		config.AllowPrivateIPClientMetadata = true //nolint:staticcheck // the document server is on loopback, which a host list does not lift
 	})
 	harness.client = matrixClient{client: &storage.Client{ClientID: clientID}, key: key}
-	requireCIMDClientRedeemsIDJAG(t, harness, key)
+	requireCIMDClientExchangesIDJAGForAccessToken(t, harness, key)
 	response := matrixTokenRequest(t, harness.handler, harness.client, "private_key_jwt", url.Values{
 		"grant_type": {server.GrantTypeTokenExchange}, "subject_token": {"unused-token"}, "subject_token_type": {server.SubjectTokenTypeIDToken},
 	})
@@ -199,7 +199,7 @@ func TestFetchedCIMDClientKeyRotation(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, response.Code, response.Body.String())
 }
 
-func TestRegisteredURLClientRedeemsIDJAG(t *testing.T) {
+func TestRegisteredURLClientExchangesIDJAGForAccessToken(t *testing.T) {
 	for _, enableCIMD := range []bool{false, true} {
 		t.Run(map[bool]string{false: "CIMD disabled", true: "CIMD enabled"}[enableCIMD], func(t *testing.T) {
 			var fetches atomic.Int32

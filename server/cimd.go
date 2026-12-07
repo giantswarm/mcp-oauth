@@ -449,7 +449,7 @@ func selectClientMetadataAuthMethod(metadata *ClientMetadata) (string, error) {
 }
 
 // validatePrivateKeyJWTClientMetadata limits discovered confidential clients to
-// ID-JAG redemption: the trusted IdP authorizes the client independently of its
+// ID-JAG Access Token Requests: the trusted IdP authorizes the client independently of its
 // self-published metadata (MCP Enterprise-Managed Authorization section 5).
 func validatePrivateKeyJWTClientMetadata(metadata *ClientMetadata) error {
 	if !slices.Contains(metadata.GrantTypes, GrantTypeJWTBearer) {

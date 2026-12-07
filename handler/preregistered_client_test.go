@@ -56,7 +56,7 @@ func TestPreRegisteredClientAuthenticatesAtTheTokenEndpoint(t *testing.T) {
 	require.Equal(t, "gateway", exchanger.gotReq.ClientID)
 }
 
-func TestPreRegisteredClientRedeemsIDJAG(t *testing.T) {
+func TestPreRegisteredClientExchangesIDJAGForAccessToken(t *testing.T) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 	jwks, err := json.Marshal(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "matrix", Algorithm: "ES256", Use: "sig"}}})

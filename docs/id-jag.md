@@ -46,7 +46,7 @@ Authorization Server writes into the ID-JAGs for this server (§5.1).
 MCP Enterprise-Managed Authorization §5 lets a client that is not pre-registered
 use its Client ID Metadata Document as its client ID "and optionally authenticate
 using private_key_jwt". This library makes that authentication mandatory: it
-does not accept public clients for ID-JAG redemption. `Server.GetGrantClient`
+does not accept public clients in ID-JAG Access Token Requests. `Server.GetGrantClient`
 is the single place that decides which registrations a grant may resolve.
 
 The Access Token Request carries the ID-JAG as `assertion` and authenticates the
@@ -104,7 +104,7 @@ this server issues.
 
 ## Outbound client
 
-`providers/oidc.IDJAGClient` composes RFC 8693 issuance and RFC 7523 redemption. The caller supplies the discovered backend issuer and token endpoint, the RFC 8707 resource, its IdP exchange credentials and an ES256 P-256 private key with its registered `kid`:
+`providers/oidc.IDJAGClient` composes the RFC 8693 Token Exchange that obtains the ID-JAG and the RFC 7523 Access Token Request that exchanges it for an access token (`Exchange` runs both, `RequestAccessToken` the second alone; a failure names its leg in `IDJAGError.Stage`). The caller supplies the discovered backend issuer and token endpoint, the RFC 8707 resource, its IdP exchange credentials and an ES256 P-256 private key with its registered `kid`:
 
 ```go
 client := oidc.NewIDJAGClient(oidc.TokenExchangeClientOptions{HTTPClient: httpClient})
@@ -125,7 +125,7 @@ token, err := client.Exchange(ctx, oidc.IDJAGRequest{
 })
 ```
 
-The issuance request always sends `resource` and the backend issuer as `audience`. Redemption uses the scopes in the ID-JAG, including any restriction applied by the IdP; it does not resend the original requested scope. Client authentication uses a fresh `client-authentication+jwt` assertion whose `aud` is that exact issuer, including its trailing slash, as required by [RFC 10070](https://www.rfc-editor.org/rfc/rfc10070.html). The client assertion is distinct from the ID-JAG: the client signs the former and the IdP signs the latter. The IdP grant's `client_id` must identify the client registered at the backend, including any audience-specific client mapping configured at the IdP.
+The issuance request always sends `resource` and the backend issuer as `audience`. The Access Token Request uses the scopes in the ID-JAG, including any restriction applied by the IdP; it does not resend the original requested scope. Client authentication uses a fresh `client-authentication+jwt` assertion whose `aud` is that exact issuer, including its trailing slash, as required by [RFC 10070](https://www.rfc-editor.org/rfc/rfc10070.html). The client assertion is distinct from the ID-JAG: the client signs the former and the IdP signs the latter. The IdP grant's `client_id` must identify the client registered at the backend, including any audience-specific client mapping configured at the IdP.
 
 The client follows no token-endpoint redirects, bounds response sizes and exposes `IDJAGError` without response bodies or tokens in its error text. It returns an expiring bearer without a refresh token. The caller owns discovery, source-token refresh, key loading, cache isolation and renewal; another attempt obtains a fresh grant rather than replaying an ID-JAG.
 
@@ -146,5 +146,5 @@ These are local policy restrictions, not requirements imposed by MCP or OAuth.
 Requiring JWT access tokens is an implementation restriction; neither protocol
 requires that format. Signing-key derivation is local key management, not an
 ID-JAG or MCP mechanism.
-ID-JAG redemption does not implement an A2A binding or Agent Card discovery;
+The ID-JAG flow does not implement an A2A binding or Agent Card discovery;
 an A2A service must advertise its own authentication scheme separately.

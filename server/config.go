@@ -304,7 +304,7 @@ type Config struct {
 	ProviderRevocationFailureThreshold float64 // default: 0.5
 
 	// SupportedScopes supplies discovery metadata and limits authorization
-	// requests, ID-JAG redemption, and local token exchange for PreRegisteredClients.
+	// requests, ID-JAG Access Token Requests, and local token exchange for PreRegisteredClients.
 	// Stored-client local exchanges use issuer and subject scope bounds instead;
 	// brokered exchanges use their audience and downstream scope policies.
 	// If empty, no server-level scope restriction applies.
@@ -952,7 +952,7 @@ type Config struct {
 	// them. All other clients retain the normal CIMD fetch policy. Configure only
 	// documents you reviewed against their live URL; updates require a server
 	// restart. Authorization code clients still require consent. private_key_jwt
-	// documents support only ID-JAG redemption through the JWT bearer grant.
+	// documents support only ID-JAG Access Token Requests (the JWT bearer grant).
 	PreRegisteredClientIDMetadataDocuments []ClientMetadata
 
 	// PreRegisteredClientMetadata pre-registers Client ID Metadata Documents.

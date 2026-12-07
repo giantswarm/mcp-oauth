@@ -7,7 +7,7 @@ A JWT that authenticates a registered client to the authorization server. It is 
 _Avoid_: Authorization grant, access token.
 
 **ID-JAG**:
-An Identity Assertion JWT Authorization Grant issued by a trusted IdP Authorization Server and redeemed at a Resource Authorization Server. It is carried in `assertion`.
+An Identity Assertion JWT Authorization Grant issued by a trusted IdP Authorization Server, which a client exchanges for an access token at a Resource Authorization Server in an Access Token Request (draft-ietf-oauth-identity-assertion-authz-grant section 4.4). It is carried in `assertion`.
 _Avoid_: Client authentication assertion, access token.
 
 **Client ID Metadata Document**:
