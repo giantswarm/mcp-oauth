@@ -64,7 +64,7 @@ metadata defined by OpenID Connect Dynamic Client Registration §2:
   `token_endpoint_auth_signing_alg` follow the rules above.
 - `grant_types` is required: `authorization_code` (with `redirect_uris`),
   `refresh_token`, `urn:ietf:params:oauth:grant-type:token-exchange` or
-  `urn:ietf:params:oauth:grant-type:jwt-bearer` for [ID-JAG redemption](id-jag.md).
+  `urn:ietf:params:oauth:grant-type:jwt-bearer` for [ID-JAG Access Token Requests](id-jag.md).
   This implementation requires `authorization_code` and `refresh_token` together
   because its authorization-code flow issues refresh tokens. This is local
   policy, not an OAuth requirement. Configured clients cannot use grants absent
@@ -72,7 +72,7 @@ metadata defined by OpenID Connect Dynamic Client Registration §2:
 - `response_types`, when present, may contain only `code` and requires the
   `authorization_code` grant. Other grants have no authorization-endpoint
   response type. `scope`, when present, limits scopes for interactive authorization,
-  ID-JAG redemption and local token exchange. Brokered exchanges use their own
+  ID-JAG Access Token Requests and local token exchange. Brokered exchanges use their own
   audience and downstream scope policies (see [token exchange](token-exchange.md)).
 
 Redirect URIs must name a host and must not contain userinfo or a fragment,
@@ -96,7 +96,7 @@ Send `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bear
 and `client_assertion=<signed compact JWT>` as form fields to the token endpoint
 for both code exchange and refresh. The same authentication works for revocation,
 introspection and token exchange, subject to their existing authorization rules.
-For ID-JAG redemption, `assertion` carries the IdP-issued authorization grant
+In an ID-JAG Access Token Request, `assertion` carries the IdP-issued authorization grant
 and `client_assertion` carries the client's own authentication JWT. They are
 different tokens with different issuers, subjects and validation rules (RFC 7523
 §2.1 and §2.2).

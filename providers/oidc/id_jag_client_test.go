@@ -24,7 +24,7 @@ func (transport idJAGTransport) RoundTrip(request *http.Request) (*http.Response
 func TestIDJAGClientWireContract(t *testing.T) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	redemptions := 0
+	accessTokenRequests := 0
 	assertions := map[string]bool{}
 	transport := idJAGTransport(func(request *http.Request) (*http.Response, error) {
 		require.NoError(t, request.ParseForm())
@@ -37,7 +37,7 @@ func TestIDJAGClientWireContract(t *testing.T) {
 			require.Equal(t, "read write", request.Form.Get("scope"))
 			require.Empty(t, request.Form.Get("actor_token"))
 		} else {
-			redemptions++
+			accessTokenRequests++
 			require.Equal(t, "urn:ietf:params:oauth:grant-type:jwt-bearer", request.Form.Get("grant_type"))
 			require.Equal(t, "grant", request.Form.Get("assertion"))
 			require.Equal(t, "urn:ietf:params:oauth:client-assertion-type:jwt-bearer", request.Form.Get("client_assertion_type"))
@@ -71,5 +71,5 @@ func TestIDJAGClientWireContract(t *testing.T) {
 		require.Equal(t, 90, response.ExpiresIn)
 		require.Empty(t, response.RefreshToken)
 	}
-	require.Equal(t, 2, redemptions)
+	require.Equal(t, 2, accessTokenRequests)
 }
