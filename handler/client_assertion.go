@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -13,7 +14,7 @@ func hasClientAssertion(r *http.Request) bool {
 	return r.Form.Has("client_assertion") || r.Form.Has("client_assertion_type")
 }
 
-func (h *Handler) authenticateAssertion(r *http.Request, clientID, clientIP string) (*storage.Client, error) {
+func (h *Handler) authenticateAssertion(r *http.Request, clientID, clientIP string, lookup func(context.Context, string) (*storage.Client, error)) (*storage.Client, error) {
 	auditClientID := ""
 	reject := func(reason string) (*storage.Client, error) {
 		h.logAuthFailure(r.Context(), auditClientID, clientIP, reason, "Client authentication failed")
@@ -34,7 +35,7 @@ func (h *Handler) authenticateAssertion(r *http.Request, clientID, clientIP stri
 		return reject("assertion_identity")
 	}
 	clientID = issuer
-	client, err := h.server.GetClient(r.Context(), clientID)
+	client, err := lookup(r.Context(), clientID)
 	if err != nil {
 		if errors.Is(err, server.ErrStorageUnavailable) {
 			return nil, err

@@ -85,8 +85,9 @@ func (e *grantClientError) auditReason() string {
 }
 
 // checkGrantClient requires a non-retired confidential client whose grant_types
-// (RFC 7591 section 2) include grantType. Metadata comes from registration or a
-// Client ID Metadata Document. The caller authenticates the client.
+// (RFC 7591 section 2) include grantType. JWT bearer clients may use discovered
+// metadata; token exchange requires a configured or stored client.
+// The caller authenticates the client.
 // A refusal is audited and returned as a grantClientError.
 func (s *Server) checkGrantClient(ctx context.Context, clientID, grantType string) (*storage.Client, error) {
 	refuse := func(reason clientRefusal) (*storage.Client, error) {
@@ -97,7 +98,11 @@ func (s *Server) checkGrantClient(ctx context.Context, clientID, grantType strin
 	if clientID == "" {
 		return refuse(clientRefusalMissing)
 	}
-	client, err := s.GetClient(ctx, clientID)
+	lookup := s.GetRegisteredClient
+	if grantType == GrantTypeJWTBearer {
+		lookup = s.GetClient
+	}
+	client, err := lookup(ctx, clientID)
 	if errors.Is(err, ErrStorageUnavailable) {
 		return nil, err
 	}

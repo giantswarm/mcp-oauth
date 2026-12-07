@@ -36,9 +36,9 @@ func grantName(grant string) string {
 	return "token exchange"
 }
 
-// authenticateConfidentialClient authenticates the client of a grant this
-// server serves only to confidential clients, using the client's registered
-// authentication method, and returns its ID.
+// authenticateConfidentialClient authenticates a client for a grant that requires
+// a confidential client and returns its ID. Only the JWT bearer grant permits
+// client metadata discovery.
 func (h *Handler) authenticateConfidentialClient(w http.ResponseWriter, r *http.Request, grant, clientIP string, startTime time.Time, span trace.Span) (string, bool) {
 	reasonPrefix := grantAuditReasonPrefix(grant)
 	if !hasClientIdentificationOrCredentials(r) {
@@ -52,7 +52,11 @@ func (h *Handler) authenticateConfidentialClient(w http.ResponseWriter, r *http.
 			oauth.NewError(constants.ErrorCodeInvalidClient, "client authentication is required for "+grantName(grant), http.StatusBadRequest))
 		return "", false
 	}
-	client, err := h.authenticateClient(r, r.Form.Get("client_id"), clientIP)
+	lookup := h.server.GetRegisteredClient
+	if grant == server.GrantTypeJWTBearer {
+		lookup = h.server.GetClient
+	}
+	client, err := h.authenticateClientWithLookup(r, r.Form.Get("client_id"), clientIP, lookup)
 	if err != nil {
 		h.writeClientAuthenticationError(w, r, grant, span, startTime, err)
 		return "", false

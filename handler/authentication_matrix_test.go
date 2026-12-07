@@ -74,7 +74,7 @@ func matrixClientRequest(t *testing.T, handler *Handler, endpoint string, client
 	request := httptest.NewRequest(http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if method == "client_secret_basic" {
-		request.SetBasicAuth(client.client.ClientID, secret)
+		request.SetBasicAuth(url.QueryEscape(client.client.ClientID), url.QueryEscape(secret))
 	}
 	for _, mutate := range mutations {
 		mutate(request)

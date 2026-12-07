@@ -84,7 +84,6 @@ func requireCIMDClientRedeemsIDJAG(t *testing.T, harness *jwtBearerHarness, key 
 	for _, form := range []url.Values{
 		{"grant_type": {"authorization_code"}, "code": {"unused-code"}, "redirect_uri": {"https://client.example.test/callback"}},
 		{"grant_type": {"refresh_token"}, "refresh_token": {"unused-refresh"}},
-		{"grant_type": {server.GrantTypeTokenExchange}, "subject_token": {"unused-token"}, "subject_token_type": {server.SubjectTokenTypeIDToken}},
 	} {
 		response := matrixTokenRequest(t, harness.handler, harness.client, "private_key_jwt", form)
 		require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
@@ -121,6 +120,11 @@ func TestPinnedClientIDMetadataDocumentRedeemsIDJAG(t *testing.T) {
 	})
 	harness.client = matrixClient{client: &storage.Client{ClientID: clientID}, key: key}
 	requireCIMDClientRedeemsIDJAG(t, harness, key)
+	response := matrixTokenRequest(t, harness.handler, harness.client, "private_key_jwt", url.Values{
+		"grant_type": {server.GrantTypeTokenExchange}, "subject_token": {"unused-token"}, "subject_token_type": {server.SubjectTokenTypeIDToken},
+	})
+	require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+	require.Equal(t, "unauthorized_client", decodeErrorResponse(t, response).Error)
 }
 
 func TestFetchedClientIDMetadataDocumentRedeemsIDJAG(t *testing.T) {
@@ -148,6 +152,11 @@ func TestFetchedClientIDMetadataDocumentRedeemsIDJAG(t *testing.T) {
 	})
 	harness.client = matrixClient{client: &storage.Client{ClientID: clientID}, key: key}
 	requireCIMDClientRedeemsIDJAG(t, harness, key)
+	response := matrixTokenRequest(t, harness.handler, harness.client, "private_key_jwt", url.Values{
+		"grant_type": {server.GrantTypeTokenExchange}, "subject_token": {"unused-token"}, "subject_token_type": {server.SubjectTokenTypeIDToken},
+	})
+	require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+	require.Equal(t, "invalid_client", decodeErrorResponse(t, response).Error)
 }
 
 func TestFetchedCIMDClientKeyRotation(t *testing.T) {

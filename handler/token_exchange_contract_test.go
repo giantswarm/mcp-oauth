@@ -79,16 +79,26 @@ func TestSelfIssuedExchangeRejectsClientIDOverride(t *testing.T) {
 	require.Equal(t, "warning", events[0]["details"].(map[string]any)["severity"])
 }
 
-func TestTokenExchangeDoesNotResolveClientMetadata(t *testing.T) {
-	handler, logs := setupTokenExchangeHandler(t, withSubjectValidator(selfIssuedSubjectValidator()))
-	handler.server.Config.EnableClientIDMetadataDocuments = true
-	handler.server.Config.RestrictClientMetadata = true
-	form := happyExchangeForm()
-	form.Set("client_id", "https://unregistered.example.com/client.json")
-	response := serveToken(handler, newTokenExchangeRequest(form))
-	requireOAuthError(t, response, http.StatusBadRequest, constants.ErrorCodeInvalidClient)
-	require.False(t, auditEventLogged(t, logs, "client_metadata_fetch_blocked"))
-	require.False(t, auditEventLogged(t, logs, security.EventTokenIssued))
+func TestTokenExchangeDoesNotDiscoverClients(t *testing.T) {
+	for _, method := range []string{"none", "private_key_jwt", "client_secret_basic", "client_secret_post"} {
+		t.Run(method, func(t *testing.T) {
+			handler, logs := setupTokenExchangeHandler(t, withSubjectValidator(selfIssuedSubjectValidator()))
+			client := newMatrixClient(t, handler, "private_key_jwt")
+			client.client.ClientID = "https://unregistered.example.com/client.json"
+			client.secret = "unregistered-secret"
+			handler.server.Config.EnableClientIDMetadataDocuments = true
+			handler.server.Config.RestrictClientMetadata = true
+			response := matrixTokenRequest(t, handler, client, method, happyExchangeForm())
+			status := http.StatusBadRequest
+			if method == "client_secret_basic" {
+				status = http.StatusUnauthorized
+				require.Contains(t, response.Header().Get("WWW-Authenticate"), "Basic")
+			}
+			requireOAuthError(t, response, status, constants.ErrorCodeInvalidClient)
+			require.False(t, auditEventLogged(t, logs, "client_metadata_fetch_blocked"))
+			require.False(t, auditEventLogged(t, logs, security.EventTokenIssued))
+		})
+	}
 }
 
 func TestTokenExchangeClientStorageUnavailable(t *testing.T) {

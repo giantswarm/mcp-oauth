@@ -191,9 +191,11 @@ additional advertised grants out of the effective client metadata (CIMD draft 03
 §6). The resulting non-redirect profile has no `response_types` (§4.2).
 The JWT-bearer-only restriction is local policy, not a CIMD or MCP requirement.
 The trusted IdP Authorization Server authorizes this exact `client_id` in the
-ID-JAG; publishing keys alone grants no resource access. Authorization code,
-refresh token and token exchange requests from these clients are rejected with
-`unauthorized_client`. This library accepts inline public `jwks` only and refuses
+ID-JAG; publishing keys alone grants no resource access. Authorization code and
+refresh token requests from these clients are rejected with `unauthorized_client`.
+Token exchange never discovers clients: fetched-only CIMD clients get
+`invalid_client`, while pinned JWT-bearer-only clients get `unauthorized_client`.
+This library accepts inline public `jwks` only and refuses
 `jwks_uri`; CIMD also permits keys by reference.
 
 The client sends two distinct JWTs: the IdP-signed ID-JAG as `assertion`, and its

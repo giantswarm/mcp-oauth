@@ -141,7 +141,7 @@ func validateAndSanitizeMetadataURL(clientID string, allowPrivateIP bool, allowe
 		}
 	}
 
-	// Reconstruct URL from validated components to break taint flow
+	// Preserve the escaped path and only the permitted URL components.
 	sanitized := &url.URL{
 		Scheme:  u.Scheme,
 		Host:    u.Host,

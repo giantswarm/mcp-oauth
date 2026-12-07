@@ -108,6 +108,8 @@ authentication resolves stored registrations before Client ID Metadata Documents
 including at revocation and introspection. Public CIMD revocation uses the issued
 token's client binding. Confidential CIMD clients use inline public keys from
 a pinned or fetched [metadata document](cimd.md#private_key_jwt-clients).
+Token exchange resolves configured or stored registrations only; it never
+discovers CIMD clients.
 Revocation verifies token ownership before invalidating a token or its family.
 
 Claims must contain `iss = sub = client_id`, `exp`, `iat` and a unique
