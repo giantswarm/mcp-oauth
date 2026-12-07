@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"testing"
 	"time"
@@ -13,8 +14,21 @@ import (
 	"github.com/giantswarm/mcp-oauth/storage/memory"
 )
 
+// registerTestClient stores clientID unless the store already registers it,
+// so the tokens a test issues to clientID name a registered client.
+func registerTestClient(ctx context.Context, store storage.ClientStore, clientID string) error {
+	_, err := store.GetClient(ctx, clientID)
+	if !errors.Is(err, storage.ErrClientNotFound) {
+		return err
+	}
+	return store.SaveClient(ctx, &storage.Client{ClientID: clientID})
+}
+
 func saveTestAccessToken(ctx context.Context, store *memory.Store, accessToken string, providerToken *oauth2.Token, audiences ...string) error {
 	const userID = "mock-user-123"
+	if err := registerTestClient(ctx, store, "test-client"); err != nil {
+		return err
+	}
 	if err := store.SaveUserProviderToken(ctx, userID, providerToken); err != nil {
 		return err
 	}

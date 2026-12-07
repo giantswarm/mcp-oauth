@@ -479,7 +479,7 @@ func (s *Server) refreshAccessTokenForResource(ctx context.Context, refreshToken
 	if err := s.checkDeclaredGrant(ctx, clientID, "refresh_token"); err != nil {
 		return nil, nil, err
 	}
-	if err := refreshGrantError(s.checkClientRevocation(ctx, clientID)); err != nil {
+	if err := refreshGrantError(s.checkClientRegistered(ctx, clientID)); err != nil {
 		return nil, nil, err
 	}
 	// Check if storage supports token family tracking (OAuth 2.1 reuse detection)

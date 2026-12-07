@@ -45,7 +45,8 @@ func TestSelfIssuedJWTIdentityPreservesOptionalActorIssuer(t *testing.T) {
 }
 
 func TestValidatedSelfIssuedJWTExposesActor(t *testing.T) {
-	authorizationServer, _, _ := setupJWTFlowTestServer(t)
+	authorizationServer, store, _ := setupJWTFlowTestServer(t)
+	registerTestClient(t, store, "client")
 	now := time.Now()
 	for _, actor := range []*Actor{nil, {Iss: "https://agents.example.test", Sub: "agent"}} {
 		bearer, err := authorizationServer.accessTokenIssuer.Issue(t.Context(), AccessTokenClaims{

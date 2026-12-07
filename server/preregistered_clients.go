@@ -1,8 +1,10 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -14,6 +16,11 @@ import (
 // ErrClientGrantNotRegistered identifies an unauthorized_client refusal when
 // client metadata does not permit the requested grant (RFC 6749 section 5.2).
 var ErrClientGrantNotRegistered = errors.New("client is not registered for the requested grant")
+
+// errClientIDPreRegistered refuses to store a client under a pre-registered
+// client_id: a client identifier is unique to the authorization server
+// (RFC 6749 section 2.2).
+var errClientIDPreRegistered = errors.New("client_id is pre-registered in the configuration")
 
 // preRegisteredClientGrantTypes are the grant_types a pre-registered
 // confidential client may register.
@@ -102,4 +109,40 @@ func clonePreRegisteredClient(client *storage.Client) *storage.Client {
 	copy.Scopes = slices.Clone(client.Scopes)
 	copy.JWKS = slices.Clone(client.JWKS)
 	return &copy
+}
+
+func (s *Server) refusePreRegisteredClientID(clientID string) error {
+	if _, configured := s.preRegisteredClients[clientID]; configured {
+		return fmt.Errorf("%w: %q", errClientIDPreRegistered, clientID)
+	}
+	return nil
+}
+
+// validatePreRegisteredClientIDsUnique refuses a pre-registered client_id that the
+// client store registers or has retired. A client identifier is unique to the
+// authorization server (RFC 6749 section 2.2), and a deleted client's
+// identifier stays invalid (RFC 7592 section 2.3). Removing a client from the
+// configuration therefore deprovisions its client_id.
+func (s *Server) validatePreRegisteredClientIDsUnique(ctx context.Context) error {
+	revocations, tracksRevocation := s.clientStore.(storage.ClientRevocationStore)
+	for _, clientID := range slices.Sorted(maps.Keys(s.preRegisteredClients)) {
+		_, err := s.clientStore.GetClient(ctx, clientID)
+		if err == nil {
+			return fmt.Errorf("pre-registered client_id %q is also registered in the client store", clientID)
+		}
+		if !errors.Is(err, storage.ErrClientNotFound) {
+			return fmt.Errorf("pre-registered client_id %q lookup failed: %w", clientID, err)
+		}
+		if !tracksRevocation {
+			continue
+		}
+		revoked, err := revocations.IsClientRevoked(ctx, clientID)
+		if err != nil {
+			return fmt.Errorf("pre-registered client_id %q revocation lookup failed: %w", clientID, err)
+		}
+		if revoked {
+			return fmt.Errorf("pre-registered client_id %q is retired in the client store", clientID)
+		}
+	}
+	return nil
 }

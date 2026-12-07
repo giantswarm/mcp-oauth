@@ -933,6 +933,7 @@ func TestServer_RefreshAccessToken_ClientBinding_Integration(t *testing.T) {
 
 		// Create initial tokens with client binding
 		clientID := "test-client-123"
+		registerTestClient(t, store, clientID)
 		userID := "user-456"
 		refreshToken := "refresh-token-with-binding"
 
@@ -1110,6 +1111,7 @@ func TestServer_RefreshAccessToken_IDTokenForwarding(t *testing.T) {
 		}
 
 		clientID := "test-client-123"
+		registerTestClient(t, store, clientID)
 		userID := "user-456"
 		refreshToken := "refresh-token-with-id-token-test"
 
@@ -1177,6 +1179,7 @@ func TestServer_RefreshAccessToken_IDTokenForwarding(t *testing.T) {
 		}
 
 		clientID := "test-client-456"
+		registerTestClient(t, store, clientID)
 		userID := "user-789"
 		refreshToken := "refresh-token-no-id-token-test"
 
@@ -1246,6 +1249,7 @@ func TestServer_RefreshAccessToken_ExpiryCap(t *testing.T) {
 		}
 
 		clientID := "test-client-cap"
+		registerTestClient(t, store, clientID)
 		userID := "user-cap"
 		refreshToken := "refresh-token-cap-test"
 
@@ -1295,6 +1299,7 @@ func TestServer_RefreshAccessToken_ExpiryCap(t *testing.T) {
 		}
 
 		clientID := "test-client-nopcap"
+		registerTestClient(t, store, clientID)
 		userID := "user-nocap"
 		refreshToken := "refresh-token-nocap-test"
 
@@ -1336,6 +1341,7 @@ func TestServer_RefreshAccessToken_CleansUpOldTokenPair(t *testing.T) {
 	srv, store, provider := setupFlowTestServer(t)
 
 	clientID := "test-client-cleanup"
+	registerTestClient(t, store, clientID)
 	userID := "test-user-cleanup"
 	oldAccessToken := "old-client-access"   // nolint:gosec // G101: test token identifier, not credentials
 	oldRefreshToken := "old-client-refresh" // nolint:gosec // G101: test token identifier, not credentials

@@ -1432,6 +1432,7 @@ func TestHandler_ValidateToken_SessionIDFromContext_WithFamilyID(t *testing.T) {
 		t.Fatalf("SaveToken() error = %v", err)
 	}
 
+	require.NoError(t, registerTestClient(t.Context(), store, "client-1"))
 	if err := store.SaveTokenMetadata(context.Background(), accessToken, storage.TokenMetadata{UserID: "mock-user-123", ClientID: "client-1", TokenType: "access", Audience: testIssuer, FamilyID: familyID, Scopes: nil}); err != nil {
 		t.Fatalf("SaveTokenMetadata() error = %v", err)
 	}
@@ -1537,6 +1538,7 @@ func TestHandler_ValidateToken_SessionRequiresIssuedTokenMapping(t *testing.T) {
 	require.NoError(t, store.SaveProviderTokenRef(ctx, accessToken, "mock-user-123", providerToken.Expiry))
 	require.NoError(t, store.SaveRefreshTokenWithFamily(ctx, "session-test-refresh", "mock-user-123", "client-1", familyID, 0, providerToken.Expiry))
 	for bearer, tokenType := range map[string]string{accessToken: "access", idToken: "id"} {
+		require.NoError(t, registerTestClient(t.Context(), store, "client-1"))
 		require.NoError(t, store.SaveTokenMetadata(ctx, bearer, storage.TokenMetadata{
 			UserID:    "mock-user-123",
 			ClientID:  "client-1",
@@ -1621,10 +1623,12 @@ func TestHandler_ValidateToken_PrincipalSessionIdentity(t *testing.T) {
 	require.NoError(t, store.SaveUserProviderToken(ctx, "mock-user-123", providerToken))
 	for _, bearer := range []string{first, refreshed, otherActor, family} {
 		require.NoError(t, store.SaveProviderTokenRef(ctx, bearer, "mock-user-123", providerToken.Expiry))
+		require.NoError(t, registerTestClient(t.Context(), store, "client-1"))
 		require.NoError(t, store.SaveTokenMetadata(ctx, bearer, storage.TokenMetadata{
 			UserID: "mock-user-123", ClientID: "client-1", TokenType: "access", ExpiresAt: providerToken.Expiry, Audience: testIssuer,
 		}))
 	}
+	require.NoError(t, registerTestClient(t.Context(), store, "client-1"))
 	require.NoError(t, store.SaveTokenMetadata(ctx, family, storage.TokenMetadata{
 		UserID:    "mock-user-123",
 		ClientID:  "client-1",
@@ -1667,6 +1671,7 @@ func TestHandler_ValidateToken_IDTokenMetadata_DoesNotGrantAuth(t *testing.T) {
 
 	idToken := "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtb2NrLXVzZXItMTIzIn0.sig" //nolint:gosec // test value
 	require.NoError(t, store.SaveRefreshTokenWithFamily(t.Context(), "metadata-only-refresh", "mock-user-123", "client-1", "family-abc", 0, time.Now().Add(time.Hour)))
+	require.NoError(t, registerTestClient(t.Context(), store, "client-1"))
 	require.NoError(t, store.SaveTokenMetadata(t.Context(), idToken, storage.TokenMetadata{
 		UserID:    "mock-user-123",
 		ClientID:  "client-1",
@@ -1713,6 +1718,7 @@ func TestHandler_ValidateToken_UserInfoAndSessionIDCoexist(t *testing.T) {
 		t.Fatalf("SaveToken() error = %v", err)
 	}
 
+	require.NoError(t, registerTestClient(t.Context(), store, "client-1"))
 	if err := store.SaveTokenMetadata(context.Background(), accessToken, storage.TokenMetadata{UserID: "mock-user-123", ClientID: "client-1", TokenType: "access", Audience: testIssuer, FamilyID: familyID, Scopes: nil}); err != nil {
 		t.Fatalf("SaveTokenMetadata() error = %v", err)
 	}
@@ -1796,6 +1802,7 @@ func setupDPoPTestHandler(t *testing.T, accessToken, jkt string) (*Handler, *mem
 	}); err != nil {
 		t.Fatalf("SaveToken: %v", err)
 	}
+	require.NoError(t, registerTestClient(t.Context(), store, "client-1"))
 	if err := store.SaveTokenMetadata(ctx, accessToken, storage.TokenMetadata{
 		UserID:    "user-1",
 		ClientID:  "client-1",

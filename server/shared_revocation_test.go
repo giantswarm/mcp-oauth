@@ -28,6 +28,7 @@ func TestRevocationPreservesOtherClientRefreshAfterProviderExpiry(t *testing.T) 
 	}
 	require.NoError(t, store.SaveUserProviderToken(t.Context(), "person", &oauth2.Token{AccessToken: "shared-upstream-access", RefreshToken: "shared-upstream-refresh", Expiry: time.Now().Add(time.Hour)}))
 	for _, clientID := range []string{"first-client", "other-client"} {
+		registerTestClient(t, store, clientID)
 		require.NoError(t, store.SaveProviderTokenRef(t.Context(), clientID+"-refresh", "person", time.Now().Add(time.Hour)))
 		require.NoError(t, store.SaveRefreshTokenWithFamily(t.Context(), clientID+"-refresh", "person", clientID, clientID+"-family", 0, time.Now().Add(time.Hour)))
 	}

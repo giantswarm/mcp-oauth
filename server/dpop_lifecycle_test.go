@@ -14,6 +14,7 @@ func TestDPoPTokenTypeAndIntrospectionSurviveRefresh(t *testing.T) {
 	server, store, _ := setupFlowTestServer(t)
 	providerToken := &oauth2.Token{AccessToken: "upstream-access", RefreshToken: "upstream-refresh", Expiry: time.Now().Add(time.Hour)}
 	require.NoError(t, store.SaveUserProviderToken(t.Context(), "person", providerToken))
+	registerTestClient(t, store, "client")
 	token, err := server.generateAndStoreTokens(t.Context(), &storage.AuthorizationCode{
 		UserID: "person", ProviderToken: providerToken, Scope: "openid", Audience: server.Config.GetResourceIdentifier(),
 	}, "client", "family", "public-key-thumbprint")

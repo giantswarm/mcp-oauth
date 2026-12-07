@@ -68,6 +68,7 @@ func TestValidateToken_StoredBearerRequiresAccessTokenMetadata(t *testing.T) {
 						require.NoError(t, store.SaveProviderTokenRef(t.Context(), bearer, testUserID, time.Now().Add(time.Hour)))
 					}
 					if test.metadata {
+						registerTestClient(t, store, "client")
 						require.NoError(t, store.SaveTokenMetadata(t.Context(), bearer, storage.TokenMetadata{
 							UserID: testUserID, ClientID: "client", TokenType: test.tokenType, ExpiresAt: time.Now().Add(time.Hour), Audience: test.audience,
 						}))

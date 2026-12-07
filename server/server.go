@@ -202,7 +202,8 @@ func New(
 		return nil, fmt.Errorf("invalid server config: %w", err)
 	}
 
-	if err := srv.validateIntrospectionAllowlistRegistered(cleanupCtx); err != nil {
+	srv.preRegisteredClients = buildPreRegisteredClients(slices.Concat(config.preRegisteredClientIDMetadataDocuments(), config.PreRegisteredClients))
+	if err := srv.validateConfiguredClientIDs(cleanupCtx); err != nil {
 		return nil, fmt.Errorf("invalid server config: %w", err)
 	}
 
@@ -210,7 +211,6 @@ func New(
 		return nil, err
 	}
 
-	srv.preRegisteredClients = buildPreRegisteredClients(slices.Concat(config.preRegisteredClientIDMetadataDocuments(), config.PreRegisteredClients))
 	srv.clientMetadataHosts = privateaddr.NewHostSet(config.ClientMetadataHosts)
 	srv.attachRevokedTokenStore(tokenStore)
 
@@ -305,6 +305,15 @@ func (s *Server) attachRevokedTokenStore(tokenStore storage.TokenStore) {
 		return
 	}
 	s.revokedTokenStore = rts
+}
+
+// validateConfiguredClientIDs checks the client IDs the configuration names
+// against the client store.
+func (s *Server) validateConfiguredClientIDs(ctx context.Context) error {
+	if err := s.validateIntrospectionAllowlistRegistered(ctx); err != nil {
+		return err
+	}
+	return s.validatePreRegisteredClientIDsUnique(ctx)
 }
 
 // validateServerDependencies checks that all required dependencies are provided.

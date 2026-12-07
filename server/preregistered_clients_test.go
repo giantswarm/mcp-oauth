@@ -1,10 +1,13 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/stretchr/testify/require"
@@ -121,9 +124,6 @@ func TestPreRegisteredClientAuthenticatesWithPrivateKeyJWT(t *testing.T) {
 	metadata := preRegisteredClientFixture(t, key)
 	store := memory.New()
 	t.Cleanup(store.Stop)
-	stale := assertionClient(t, assertionKey(t, jose.ES256))
-	stale.GrantTypes = []string{"authorization_code"}
-	require.NoError(t, store.SaveClient(t.Context(), stale))
 	service := newPreRegisteredClientsServer(t, store, metadata)
 
 	for _, lookup := range []func() (*storage.Client, error){
@@ -134,7 +134,7 @@ func TestPreRegisteredClientAuthenticatesWithPrivateKeyJWT(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, client.IsConfidential())
 		require.Equal(t, TokenEndpointAuthMethodPrivateKeyJWT, client.TokenEndpointAuthMethod)
-		require.Equal(t, []string{GrantTypeTokenExchange}, client.GrantTypes, "the configuration wins over the store")
+		require.Equal(t, []string{GrantTypeTokenExchange}, client.GrantTypes)
 		require.Empty(t, client.RegistrationAccessTokenHash, "no RFC 7592 management")
 	}
 
@@ -339,24 +339,111 @@ func TestPreRegisteredClientsAreImmutableAndNotStored(t *testing.T) {
 	require.Error(t, err, "a client removed from the configuration is gone at the next start")
 }
 
-func TestPreRegisteredClientRemovalRevealsStoredRegistration(t *testing.T) {
+type unavailableClientStore struct{ *memory.Store }
+
+func (unavailableClientStore) GetClient(context.Context, string) (*storage.Client, error) {
+	return nil, errors.New("store unavailable")
+}
+
+func TestPreRegisteredClientIDMustBeUniqueAtStartup(t *testing.T) {
+	metadata := preRegisteredClientFixture(t, assertionKey(t, jose.ES256))
+	for _, testCase := range []struct {
+		name    string
+		prepare func(*testing.T, *memory.Store)
+		wantErr string
+	}{
+		{"stored", func(t *testing.T, store *memory.Store) {
+			require.NoError(t, store.SaveClient(t.Context(), assertionClient(t, assertionKey(t, jose.ES256))))
+		}, `pre-registered client_id "key-client" is also registered in the client store`},
+		{"retired", func(t *testing.T, store *memory.Store) {
+			require.NoError(t, store.SaveClient(t.Context(), assertionClient(t, assertionKey(t, jose.ES256))))
+			require.NoError(t, store.DeleteClient(t.Context(), metadata.ClientID))
+		}, `pre-registered client_id "key-client" is retired in the client store`},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			store := memory.New()
+			t.Cleanup(store.Stop)
+			testCase.prepare(t, store)
+			_, err := NewWithCombined(mock.NewProvider(), store, &Config{Issuer: "https://auth.example.com", PreRegisteredClients: []ClientMetadata{metadata}}, nil)
+			require.ErrorContains(t, err, testCase.wantErr)
+		})
+	}
+
+	t.Run("store unavailable", func(t *testing.T) {
+		store := memory.New()
+		t.Cleanup(store.Stop)
+		_, err := New(mock.NewProvider(), store, unavailableClientStore{store}, store, &Config{Issuer: "https://auth.example.com", PreRegisteredClients: []ClientMetadata{metadata}}, nil)
+		require.ErrorContains(t, err, `pre-registered client_id "key-client" lookup failed: store unavailable`)
+	})
+}
+
+func TestPreRegisteredClientIDIsNotStored(t *testing.T) {
+	metadata := preRegisteredClientFixture(t, assertionKey(t, jose.ES256))
 	store := memory.New()
 	t.Cleanup(store.Stop)
-	storedClient := assertionClient(t, assertionKey(t, jose.ES256))
-	require.NoError(t, store.SaveClient(t.Context(), storedClient))
-	metadata := preRegisteredClientFixture(t, assertionKey(t, jose.ES256))
 	service := newPreRegisteredClientsServer(t, store, metadata)
-	client, err := service.GetRegisteredClient(t.Context(), metadata.ClientID)
-	require.NoError(t, err)
-	require.JSONEq(t, string(metadata.JWKS), string(client.JWKS))
 
-	restarted := newPreRegisteredClientsServer(t, store)
-	for _, lookup := range []func() (*storage.Client, error){
-		func() (*storage.Client, error) { return restarted.GetRegisteredClient(t.Context(), metadata.ClientID) },
-		func() (*storage.Client, error) { return restarted.GetClient(t.Context(), metadata.ClientID) },
-	} {
-		client, err = lookup()
-		require.NoError(t, err)
-		require.JSONEq(t, string(storedClient.JWKS), string(client.JWKS))
+	require.ErrorIs(t, service.SaveClient(t.Context(), &storage.Client{ClientID: metadata.ClientID}), errClientIDPreRegistered)
+	seeded, err := service.EnsureConfidentialClient(t.Context(), metadata.ClientID, "secret", nil)
+	require.ErrorIs(t, err, errClientIDPreRegistered)
+	require.False(t, seeded)
+	_, err = store.GetClient(t.Context(), metadata.ClientID)
+	require.ErrorIs(t, err, storage.ErrClientNotFound)
+}
+
+func TestPreRegisteredClientRemovalDeprovisionsIt(t *testing.T) {
+	metadata := preRegisteredClientFixture(t, assertionKey(t, jose.ES256))
+	metadata.GrantTypes = []string{grantTypeAuthorizationCode, "refresh_token"}
+	metadata.RedirectURIs = []string{"https://gateway.example.com/oauth/callback"}
+	signingKey := generateRSAKey(t)
+	for _, format := range []AccessTokenFormat{AccessTokenFormatOpaque, AccessTokenFormatJWT} {
+		t.Run(string(format), func(t *testing.T) {
+			store := memory.New()
+			t.Cleanup(store.Stop)
+			logger, logs := captureLogger()
+			start := func(clients ...ClientMetadata) *Server {
+				t.Helper()
+				service, err := NewWithCombined(mock.NewProvider(), store, &Config{
+					Issuer:                      "https://auth.example.com",
+					AccessTokenFormat:           format,
+					AccessTokenSigningKey:       signingKey,
+					AccessTokenSigningKeyID:     "removal",
+					AccessTokenSigningAlgorithm: SigningAlgorithmRS256,
+					PreRegisteredClients:        clients,
+				}, logger, WithAuditor(security.NewAuditor(logger, true)))
+				require.NoError(t, err)
+				return service
+			}
+
+			configured := start(metadata)
+			access := "opaque-access"
+			if format == AccessTokenFormatJWT {
+				var err error
+				access, err = configured.issueAccessToken(t.Context(), accessTokenIssueParams{
+					UserID: "person", ClientID: metadata.ClientID, ExpiresAt: time.Now().Add(time.Hour),
+				})
+				require.NoError(t, err)
+			} else {
+				require.NoError(t, store.SaveUserProviderToken(t.Context(), "person", testProviderToken()))
+				require.NoError(t, store.SaveProviderTokenRef(t.Context(), access, "person", time.Now().Add(time.Hour)))
+				require.NoError(t, store.SaveTokenMetadata(t.Context(), access, storage.TokenMetadata{
+					UserID: "person", ClientID: metadata.ClientID, TokenType: "access",
+					Audience: configured.Config.GetResourceIdentifier(), ExpiresAt: time.Now().Add(time.Hour),
+				}))
+			}
+			require.NoError(t, store.SaveRefreshTokenWithFamily(t.Context(), "refresh", "person", metadata.ClientID, "family", 0, time.Now().Add(time.Hour)))
+			_, err := configured.ValidateToken(t.Context(), access)
+			require.NoError(t, err)
+
+			removed := start()
+			_, err = removed.ValidateToken(t.Context(), access)
+			require.ErrorIs(t, err, errInvalidAccessToken)
+			introspection, err := removed.IntrospectToken(t.Context(), access, metadata.ClientID)
+			require.NoError(t, err)
+			require.Equal(t, false, introspection["active"])
+			_, err = removed.RefreshAccessToken(t.Context(), "refresh", metadata.ClientID)
+			require.ErrorIs(t, err, errInvalidGrant)
+			require.True(t, containsAuthFailure(logs.String(), "client_unknown"))
+		})
 	}
 }

@@ -380,6 +380,9 @@ func TestValidateTokenWithScopeValidation(t *testing.T) {
 			}
 
 			// Store token metadata with scopes
+			if err := registerTestClient(t.Context(), store, "test_client"); err != nil {
+				t.Fatalf("registerTestClient() error = %v", err)
+			}
 			if err := store.SaveTokenMetadata(context.Background(), accessToken, storage.TokenMetadata{UserID: userID, ClientID: "test_client", TokenType: "access", Audience: "https://example.com", Scopes: tt.tokenScopes}); err != nil {
 				t.Fatalf("Failed to save token metadata: %v", err)
 			}
@@ -784,6 +787,9 @@ func TestValidateTokenScopesLongPathSanitization(t *testing.T) {
 	}
 
 	// Store token metadata with insufficient scopes
+	if err := registerTestClient(t.Context(), store, "test_client"); err != nil {
+		t.Fatalf("registerTestClient() error = %v", err)
+	}
 	if err := store.SaveTokenMetadata(context.Background(), accessToken, storage.TokenMetadata{UserID: userID, ClientID: "test_client", TokenType: "access", Audience: "https://example.com", Scopes: []string{"files:write"}}); err != nil {
 		t.Fatalf("Failed to save token metadata: %v", err)
 	}
@@ -1038,6 +1044,9 @@ func TestHideEndpointPathInErrors(t *testing.T) {
 				t.Fatalf("Failed to save token: %v", err)
 			}
 
+			if err := registerTestClient(t.Context(), store, "test_client"); err != nil {
+				t.Fatalf("registerTestClient() error = %v", err)
+			}
 			if err := store.SaveTokenMetadata(context.Background(), accessToken, storage.TokenMetadata{UserID: userID, ClientID: "test_client", TokenType: "access", Audience: "https://example.com", Scopes: []string{}}); err != nil {
 				t.Fatalf("Failed to save token metadata: %v", err)
 			}

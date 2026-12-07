@@ -95,6 +95,7 @@ func newForwardedTokenHarness(t *testing.T, opts ...func(*Config)) *forwardedTok
 		Logger:          slog.Default(),
 		provider:        mockProvider,
 		tokenStore:      store,
+		clientStore:     store,
 		Instrumentation: testInstrumentation(t),
 		Auditor:         testAuditor(),
 	}

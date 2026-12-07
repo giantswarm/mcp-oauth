@@ -23,6 +23,16 @@ func (s *Server) validateForwardedIDToken(ctx context.Context, token string) (*p
 	return acceptance.UserInfo, nil
 }
 
+// registerTestClient stores clientID unless the store already registers it,
+// so the tokens a test issues to clientID name a registered client.
+func registerTestClient(t testing.TB, store storage.ClientStore, clientID string) {
+	t.Helper()
+	if _, err := store.GetClient(t.Context(), clientID); err == nil {
+		return
+	}
+	require.NoError(t, store.SaveClient(t.Context(), &storage.Client{ClientID: clientID}))
+}
+
 // seedProviderToken stores a provider token for an issued token the way the
 // unified layout does (storage.UserProviderTokenStore): the token is written
 // once as userID's shared entry and tokenID holds a reference to it. Tests
@@ -36,6 +46,9 @@ func seedProviderToken(t testing.TB, store storage.UserProviderTokenStore, token
 		audience := "https://auth.example.com"
 		if len(audiences) > 0 {
 			audience = audiences[0]
+		}
+		if clients, ok := store.(storage.ClientStore); ok {
+			registerTestClient(t, clients, "test-client")
 		}
 		require.NoError(t, metadataStore.SaveTokenMetadata(ctx, tokenID, storage.TokenMetadata{
 			UserID: userID, ClientID: "test-client", TokenType: "access", ExpiresAt: time.Now().Add(time.Hour), Audience: audience,

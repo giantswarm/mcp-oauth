@@ -79,7 +79,8 @@ func setupJWTFlowTestServer(t *testing.T) (*Server, *memory.Store, *mock.Provide
 }
 
 func TestValidateToken_SelfIssuedJWT_HappyPath(t *testing.T) {
-	srv, _, _ := setupJWTFlowTestServer(t)
+	srv, store, _ := setupJWTFlowTestServer(t)
+	registerTestClient(t, store, "client-x")
 
 	now := time.Now().UTC()
 	tok, err := srv.accessTokenIssuer.Issue(context.Background(), AccessTokenClaims{
@@ -206,7 +207,8 @@ func TestRevokeToken_OwnerlessJWTKeepsItsLifetime(t *testing.T) {
 }
 
 func TestRevokeToken_SelfIssuedJWT(t *testing.T) {
-	srv, _, _ := setupJWTFlowTestServer(t)
+	srv, store, _ := setupJWTFlowTestServer(t)
+	registerTestClient(t, store, "client-x")
 	now := time.Now().UTC()
 	tok, err := srv.accessTokenIssuer.Issue(context.Background(), AccessTokenClaims{
 		ClientID:  "client-x",
@@ -443,7 +445,8 @@ func TestValidateToken_SelfIssuedJWT_WrongKidRejected(t *testing.T) {
 }
 
 func TestValidateToken_SelfIssuedJWT_MultiAudienceRequiresResource(t *testing.T) {
-	srv, _, _ := setupJWTFlowTestServer(t)
+	srv, store, _ := setupJWTFlowTestServer(t)
+	registerTestClient(t, store, "c")
 	srv.Config.TrustedAudiences = []string{"trusted-aggregator"}
 
 	now := time.Now().UTC()

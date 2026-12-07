@@ -153,9 +153,13 @@ func (s *Server) RegisterClientWithKeys(ctx context.Context, clientName, clientT
 // secret hash matches the supplied secret, it is left untouched. Otherwise the
 // client record is (re)written with a fresh bcrypt hash of the supplied secret.
 // Returns whether the store was written (true) or already up to date (false).
+// A pre-registered client_id is refused.
 func (s *Server) EnsureConfidentialClient(ctx context.Context, clientID, clientSecret string, scopes []string) (seeded bool, err error) {
 	if clientID == "" || clientSecret == "" {
 		return false, fmt.Errorf("client id and secret are required")
+	}
+	if err := s.refusePreRegisteredClientID(clientID); err != nil {
+		return false, err
 	}
 
 	existing, err := s.clientStore.GetClient(ctx, clientID)
@@ -316,8 +320,14 @@ func (s *Server) GetClient(ctx context.Context, clientID string) (*storage.Clien
 	return client, err
 }
 
-// SaveClient persists an updated client record.
+// SaveClient persists an updated client record. A pre-registered client_id
+// is refused.
 func (s *Server) SaveClient(ctx context.Context, client *storage.Client) error {
+	if client != nil {
+		if err := s.refusePreRegisteredClientID(client.ClientID); err != nil {
+			return err
+		}
+	}
 	return s.clientStore.SaveClient(ctx, client)
 }
 
