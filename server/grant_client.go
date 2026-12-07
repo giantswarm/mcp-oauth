@@ -59,8 +59,9 @@ func (e *grantClientError) auditReason() string {
 	}
 }
 
-// checkGrantClient requires a registered, non-retired confidential client
-// whose registered grant_types (RFC 7591 §2) include grantType. The caller
+// checkGrantClient requires a registered or Client ID Metadata Document,
+// non-retired confidential client whose registered grant_types (RFC 7591 §2)
+// include grantType. The caller
 // authenticates the client. A refusal is audited and returned as a
 // grantClientError.
 func (s *Server) checkGrantClient(ctx context.Context, clientID, grantType string) (*storage.Client, error) {
@@ -72,7 +73,7 @@ func (s *Server) checkGrantClient(ctx context.Context, clientID, grantType strin
 	if clientID == "" {
 		return refuse(clientRefusalMissing)
 	}
-	client, err := s.GetRegisteredClient(ctx, clientID)
+	client, err := s.GetClient(ctx, clientID)
 	if errors.Is(err, ErrStorageUnavailable) {
 		return nil, err
 	}

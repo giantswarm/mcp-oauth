@@ -37,7 +37,7 @@ func TestFetchClientMetadataRequiredFieldsHTTP(t *testing.T) {
 		{name: "symmetric basic authentication", field: "token_endpoint_auth_method", value: "client_secret_basic", expected: "token_endpoint_auth_method"},
 		{name: "symmetric post authentication", field: "token_endpoint_auth_method", value: "client_secret_post", expected: "token_endpoint_auth_method"},
 		{name: "symmetric JWT authentication", field: "token_endpoint_auth_method", value: "client_secret_jwt", expected: "token_endpoint_auth_method"},
-		{name: "unsupported asymmetric authentication", field: "token_endpoint_auth_method", value: "private_key_jwt", expected: "token_endpoint_auth_method"},
+		{name: "asymmetric authentication without the jwt-bearer grant", field: "token_endpoint_auth_method", value: "private_key_jwt", expected: "jwt-bearer"},
 		{name: "forbidden secret property", field: "client_secret", value: nil, expected: "client_secret"},
 		{name: "forbidden secret expiry", field: "client_secret_expires_at", value: 0, expected: "client_secret"},
 	} {

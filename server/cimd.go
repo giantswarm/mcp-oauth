@@ -398,18 +398,50 @@ func (s *Server) validateFetchedClientMetadata(ctx context.Context, metadata *Cl
 }
 
 // validateClientMetadata checks both fetched and operator-pinned documents.
+//
+// A document is a public client (token_endpoint_auth_method none) or a
+// private_key_jwt client with its public keys inline
+// (draft-ietf-oauth-client-id-metadata-document §4.1, MCP Enterprise-Managed
+// Authorization §4.4). A document holds no secret, so the client_secret
+// methods are refused.
 func validateClientMetadata(metadata *ClientMetadata) error {
-	if err := validateClientMetadataRedirectURIs(metadata.RedirectURIs); err != nil {
-		return err
+	switch metadata.TokenEndpointAuthMethod {
+	case "", TokenEndpointAuthMethodNone:
+		if err := validateClientMetadataRedirectURIs(metadata.RedirectURIs); err != nil {
+			return err
+		}
+	case TokenEndpointAuthMethodPrivateKeyJWT:
+		if err := validateAssertionClientMetadata(metadata); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("client metadata token_endpoint_auth_method must be none or %s; client secrets are not supported", TokenEndpointAuthMethodPrivateKeyJWT)
 	}
 	if strings.TrimSpace(metadata.ClientName) == "" {
 		return fmt.Errorf("client_name is required in client metadata")
 	}
-	if metadata.TokenEndpointAuthMethod != "" && metadata.TokenEndpointAuthMethod != TokenEndpointAuthMethodNone {
-		return fmt.Errorf("client metadata token_endpoint_auth_method must be none; other authentication methods are not supported")
-	}
 	if err := helpers.ValidateClientName(metadata.ClientName); err != nil {
 		return fmt.Errorf("invalid client metadata: %w", err)
+	}
+	return nil
+}
+
+// validateAssertionClientMetadata checks a private_key_jwt document. Whoever
+// controls the URL publishes it, so it may register only the RFC 7523
+// jwt-bearer grant, whose ID-JAG an IdP issues for this client_id by its own
+// policy: not token exchange, and not the authorization code flow, whose
+// consent and redirect binding this server applies to public documents.
+func validateAssertionClientMetadata(metadata *ClientMetadata) error {
+	if !slices.Equal(metadata.GrantTypes, []string{GrantTypeJWTBearer}) || len(metadata.ResponseTypes) > 0 {
+		return fmt.Errorf("%s client metadata must register only the %s grant and no response_types", TokenEndpointAuthMethodPrivateKeyJWT, GrantTypeJWTBearer)
+	}
+	if len(metadata.RedirectURIs) > 0 {
+		if err := validateClientMetadataRedirectURIs(metadata.RedirectURIs); err != nil {
+			return err
+		}
+	}
+	if err := ValidateClientKeyMetadata(metadata.TokenEndpointAuthMethod, metadata.JWKS, metadata.TokenEndpointAuthSigningAlg, metadata.JWKSURI); err != nil {
+		return fmt.Errorf("invalid client metadata keys: %w", err)
 	}
 	return nil
 }

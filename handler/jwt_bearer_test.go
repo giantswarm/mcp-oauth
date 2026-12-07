@@ -39,6 +39,13 @@ type jwtBearerHarness struct {
 
 func newJWTBearerHarness(t *testing.T, idPAuthorizationServer bool, preRegisteredClients ...server.ClientMetadata) *jwtBearerHarness {
 	t.Helper()
+	return newJWTBearerHarnessWithConfig(t, idPAuthorizationServer, func(config *server.Config) {
+		config.PreRegisteredClients = preRegisteredClients
+	})
+}
+
+func newJWTBearerHarnessWithConfig(t *testing.T, idPAuthorizationServer bool, configure func(*server.Config)) *jwtBearerHarness {
+	t.Helper()
 	idPKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 	jwks := jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &idPKey.PublicKey, KeyID: "idp", Algorithm: "ES256", Use: "sig"}}}
@@ -54,7 +61,7 @@ func newJWTBearerHarness(t *testing.T, idPAuthorizationServer bool, preRegistere
 	require.NoError(t, err)
 	store := memory.New()
 	t.Cleanup(store.Stop)
-	srv, err := server.New(mock.NewProvider(), store, store, store, &server.Config{
+	config := &server.Config{
 		Issuer:                      jwtBearerTestIssuer,
 		ResourceIdentifier:          jwtBearerTestResource,
 		SupportedScopes:             []string{"mcp", "read"},
@@ -62,8 +69,9 @@ func newJWTBearerHarness(t *testing.T, idPAuthorizationServer bool, preRegistere
 		AccessTokenSigningKey:       signingKey,
 		AccessTokenSigningKeyID:     "as",
 		AccessTokenSigningAlgorithm: server.SigningAlgorithmES256,
-		PreRegisteredClients:        preRegisteredClients,
-	}, nil, server.WithTrustedIssuers([]server.TrustedIssuer{{
+	}
+	configure(config)
+	srv, err := server.New(mock.NewProvider(), store, store, store, config, nil, server.WithTrustedIssuers([]server.TrustedIssuer{{
 		Issuer: jwtBearerTestIdP, JwksURL: jwksServer.URL, RootCAs: rootCAs,
 		AllowPrivateIPJWKS:     true, //nolint:staticcheck // the JWKS server is on loopback, which a host list does not lift
 		AllowedAudiences:       []string{jwtBearerTestResource},
