@@ -362,8 +362,9 @@ type Config struct {
 	DefaultChallengeScopes []string
 
 	// DisableWWWAuthenticateMetadata selects a minimal Bearer challenge on 401 responses
-	// for legacy clients. When true, the challenge is Bearer realm="oauth" and omits
-	// resource_metadata, scope, error, and error_description. MCP discovery then requires
+	// for legacy clients. When true, the challenge is Bearer realm="oauth", followed by
+	// error and error_description when the request carried a token that failed
+	// authentication, and omits resource_metadata and scope. MCP discovery then requires
 	// the RFC 9728 well-known metadata routes. Scope challenges on 403 responses still
 	// include resource_metadata, scope, and error details.
 	// Default: false (discovery, scope guidance, and error details enabled).

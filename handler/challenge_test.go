@@ -41,7 +41,10 @@ func TestSetUnauthorizedChallengeLeavesStatusAndBodyToTheCaller(t *testing.T) {
 	}{
 		{name: "discovery", challenge: metadataChallenge},
 		{name: "rejected inbound token", code: "invalid_token", description: "Token expired", challenge: metadataChallenge + `, error="invalid_token", error_description="Token expired"`},
-		{name: "metadata disabled", code: "invalid_token", description: "Token expired", minimal: true, challenge: `Bearer realm="oauth"`},
+		{name: "metadata disabled without credentials", minimal: true, challenge: `Bearer realm="oauth"`},
+		{name: "metadata disabled rejected token", code: "invalid_token", description: "Token expired", minimal: true, challenge: `Bearer realm="oauth", error="invalid_token", error_description="Token expired"`},
+		{name: "metadata disabled invalid description", code: "invalid_token", description: "jeton expiré", minimal: true, challenge: `Bearer realm="oauth", error="invalid_token"`},
+		{name: "metadata disabled invalid code", code: "invalid\ttoken", description: "Token expired", minimal: true, challenge: `Bearer realm="oauth"`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			handler, store := setupTestHandler(t)
@@ -175,7 +178,7 @@ func TestMinimalUnauthorizedChallengesPreserveDiscoveryAndScopeErrors(t *testing
 		status    int
 		challenge string
 	}{
-		{name: "minimal 401", method: http.MethodGet, path: "/mcp", status: http.StatusUnauthorized, challenge: `Bearer realm="oauth"`},
+		{name: "minimal 401", method: http.MethodGet, path: "/mcp", status: http.StatusUnauthorized, challenge: `Bearer realm="oauth", error="invalid_token", error_description="Token expired"`},
 		{name: "well-known discovery", method: http.MethodGet, path: "/.well-known/oauth-protected-resource/mcp", status: http.StatusOK},
 		{name: "scope challenge", method: http.MethodPost, path: "/mcp", status: http.StatusForbidden, challenge: `Bearer resource_metadata="https://api.example.com/.well-known/oauth-protected-resource/mcp", scope="jobs:write", error="insufficient_scope", error_description="Write permission required"`},
 	} {
@@ -196,6 +199,45 @@ func TestMinimalUnauthorizedChallengesPreserveDiscoveryAndScopeErrors(t *testing
 				require.NotEmpty(t, payload["error"])
 				require.NotEmpty(t, payload["error_description"])
 			}
+		})
+	}
+}
+
+func TestMinimalChallengeNamesTheErrorOnlyForRejectedTokens(t *testing.T) {
+	handler, store := setupTestHandler(t)
+	t.Cleanup(store.Stop)
+	handler.server.Config.DisableWWWAuthenticateMetadata = true
+	protected := httptest.NewServer(handler.ValidateToken(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusOK)
+	})))
+	t.Cleanup(protected.Close)
+
+	for _, test := range []struct {
+		name          string
+		authorization string
+		challenge     string
+	}{
+		{name: "no credentials", challenge: `Bearer realm="oauth"`},
+		{name: "other scheme", authorization: "Basic dXNlcjpwYXNz", challenge: `Bearer realm="oauth"`},
+		{name: "rejected token", authorization: "Bearer not-a-valid-token", challenge: `Bearer realm="oauth", error="invalid_token", error_description="`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, protected.URL+"/mcp", nil)
+			require.NoError(t, err)
+			if test.authorization != "" {
+				request.Header.Set("Authorization", test.authorization)
+			}
+			response, err := protected.Client().Do(request)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, response.Body.Close()) })
+			require.Equal(t, http.StatusUnauthorized, response.StatusCode)
+			challenge := response.Header.Get("WWW-Authenticate")
+			if test.authorization == "" || !strings.HasPrefix(test.authorization, "Bearer ") {
+				require.Equal(t, test.challenge, challenge)
+				return
+			}
+			require.True(t, strings.HasPrefix(challenge, test.challenge), challenge)
+			require.NotContains(t, challenge, "resource_metadata")
 		})
 	}
 }

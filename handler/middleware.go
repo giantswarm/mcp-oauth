@@ -300,9 +300,23 @@ func (h *Handler) setUnauthorizedChallenge(w http.ResponseWriter, r *http.Reques
 		scope := h.getChallengeScopes(r)
 		w.Header().Set("WWW-Authenticate", h.formatWWWAuthenticate(scope, code, description, r.URL.EscapedPath()))
 	} else {
-		// Minimal header for backward compatibility with legacy clients (opt-in)
-		w.Header().Set("WWW-Authenticate", `Bearer realm="oauth"`)
+		w.Header().Set("WWW-Authenticate", formatMinimalWWWAuthenticate(code, description))
 	}
+}
+
+// formatMinimalWWWAuthenticate builds the DisableWWWAuthenticateMetadata
+// challenge: realm plus the error attributes RFC 6750 Section 3 asks of a
+// request whose access token failed authentication, without
+// resource_metadata or scope.
+func formatMinimalWWWAuthenticate(errorCode, errorDescription string) string {
+	params := []string{`realm="oauth"`}
+	if errorCode != "" && validBearerErrorCharacters(errorCode) {
+		params = append(params, fmt.Sprintf(`error="%s"`, errorCode))
+		if errorDescription != "" && validBearerErrorCharacters(errorDescription) {
+			params = append(params, fmt.Sprintf(`error_description="%s"`, errorDescription))
+		}
+	}
+	return "Bearer " + strings.Join(params, ", ")
 }
 
 // writeInsufficientScopeError writes a 403 Forbidden response with insufficient_scope error.

@@ -393,8 +393,11 @@ Scopes are not rewritten into different permission names. The JSON error body
 retains its description independently of the optional header description.
 
 `DisableWWWAuthenticateMetadata` selects a minimal challenge for legacy clients:
-401 responses send `Bearer realm="oauth"` and omit `resource_metadata`, `scope`,
-`error`, and `error_description`. MCP discovery then uses the registered RFC 9728
+401 responses send `Bearer realm="oauth"` and omit `resource_metadata` and
+`scope`. A request without credentials gets only the realm (RFC 6750 Section
+3.1); a rejected or expired token adds `error` and `error_description`, as in
+`Bearer realm="oauth", error="invalid_token", error_description="Token expired"`.
+MCP discovery then uses the registered RFC 9728
 well-known metadata routes. Insufficient-scope 403 responses still include their
 discovery, scope, and error parameters.
 
