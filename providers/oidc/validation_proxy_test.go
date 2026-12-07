@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/giantswarm/mcp-oauth/internal/traced"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/mcp-oauth/internal/privateaddr/privateaddrtest"
@@ -119,7 +121,7 @@ func TestGuardedDialTriesEachValidatedAddress(t *testing.T) {
 func TestDefaultDialClientNamesAProxyRefusal(t *testing.T) {
 	proxy := proxytunneltest.New(t, http.StatusForbidden)
 	client := NewDefaultDialHTTPClient(5*time.Second, nil)
-	client.Transport.(*http.Transport).Proxy = http.ProxyURL(proxy.URL())
+	client.Transport.(*traced.Transport).Base.Proxy = http.ProxyURL(proxy.URL())
 
 	_, err := client.Get("https://dex.example.test/dex/.well-known/openid-configuration")
 	var refused *proxytunnel.ConnectRefusedError

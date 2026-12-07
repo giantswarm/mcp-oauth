@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/giantswarm/mcp-oauth/internal/traced"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/mcp-oauth/internal/testutil"
@@ -982,8 +984,9 @@ func TestResolveHTTPClient(t *testing.T) {
 	t.Run("default client honors the proxy environment and pins redirects", func(t *testing.T) {
 		client := resolveHTTPClient(nil, nil, timeout)
 		require.Equal(t, timeout, client.Timeout)
-		transport, ok := client.Transport.(*http.Transport)
-		require.True(t, ok, "expected *http.Transport, got %T", client.Transport)
+		tracedTransport, ok := client.Transport.(*traced.Transport)
+		require.True(t, ok, "expected *traced.Transport, got %T", client.Transport)
+		transport := tracedTransport.Base
 		require.NotNil(t, transport.Proxy, "the Dex client must honor HTTP_PROXY, HTTPS_PROXY and NO_PROXY")
 		require.NotNil(t, client.CheckRedirect, "the Dex client must pin redirects to the issuer host")
 	})

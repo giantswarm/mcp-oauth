@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/giantswarm/mcp-oauth/internal/traced"
+
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 
@@ -70,7 +72,8 @@ func NewProvider(cfg *Config) (*Provider, error) {
 	httpClient := cfg.HTTPClient
 	if httpClient == nil {
 		httpClient = &http.Client{
-			Timeout: requestTimeout,
+			Transport: traced.Default(),
+			Timeout:   requestTimeout,
 		}
 	}
 

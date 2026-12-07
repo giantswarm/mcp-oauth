@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/giantswarm/mcp-oauth/internal/traced"
+
 	"github.com/giantswarm/mcp-oauth/internal/egress"
 	"github.com/giantswarm/mcp-oauth/internal/privateaddr"
 	"github.com/giantswarm/mcp-oauth/internal/proxytunnel"
@@ -342,7 +344,7 @@ func newHTTPClient(timeout time.Duration, dialFor func(*net.Dialer) dialContextF
 	}
 
 	client := &http.Client{
-		Transport: transport,
+		Transport: traced.New(transport),
 		Timeout:   timeout,
 	}
 	if pinHost {

@@ -208,6 +208,25 @@ set is:
 `oauth.token.rotated=true` is added as a span attribute on whichever span
 covers a refresh-token rotation in `flows.go`.
 
+### Outbound requests
+
+Every HTTP client the library builds sends its requests as OpenTelemetry
+client spans (otelhttp), children of the span in the request's context, and
+counts them in `http.client.request.duration` (`server.address`,
+`http.request.method`, `http.response.status_code`). That covers the
+provider calls (Dex, OIDC discovery, JWKS, token refresh and revocation, the
+Google and GitHub APIs), token exchange, ID-JAG, client metadata documents
+and the `outbound` package's guarded transport.
+
+These spans and metrics go to the global OpenTelemetry providers (or the
+provider of the caller's span), not to the `instrumentation` pipeline: a
+service that installs an SDK globally gets them with no configuration, and
+one that does not pays only the no-op cost. A client the caller passes in
+(for example `dex.Config.HTTPClient`) is the caller's and is not wrapped; wrap
+it yourself if you want the same spans.
+
+`traceparent` is sent on these requests, as for any instrumented client.
+
 ### Trace Context
 
 Traces include relevant context:

@@ -23,6 +23,8 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/giantswarm/mcp-oauth/internal/traced"
+
 	"code.dny.dev/ssrf"
 
 	"github.com/giantswarm/mcp-oauth/internal/privateaddr"
@@ -191,6 +193,9 @@ type Transport struct {
 	// Base is the underlying transport, whose DialContext applies the policy.
 	Base *http.Transport
 
+	// traced sends through Base as client spans (internal/traced).
+	traced *traced.Transport
+
 	plainHTTP         privateaddr.HostSet
 	plainHTTPAnywhere bool
 }
@@ -220,6 +225,7 @@ func NewTransport(opts Options) *Transport {
 	}
 	return &Transport{
 		Base:              base,
+		traced:            traced.New(base),
 		plainHTTP:         privateaddr.NewHostSet(opts.PrivateHosts),
 		plainHTTPAnywhere: opts.AllowPrivateAddresses,
 	}
@@ -245,7 +251,7 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	ctx := context.WithValue(req.Context(), schemeKey{}, req.URL.Scheme)
 	if !leftFirstOrigin(req) {
-		return t.Base.RoundTrip(req.WithContext(ctx))
+		return t.traced.RoundTrip(req.WithContext(ctx))
 	}
 	if hasBody(req) {
 		closeBody(req)
@@ -253,7 +259,7 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	stripped := req.Clone(ctx)
 	stripCredentials(stripped.Header)
-	return t.Base.RoundTrip(stripped)
+	return t.traced.RoundTrip(stripped)
 }
 
 // leftFirstOrigin reports whether req is a redirect and the chain that led to
