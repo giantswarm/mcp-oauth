@@ -294,15 +294,17 @@ func (h *Handler) writeUnauthorizedError(w http.ResponseWriter, r *http.Request,
 func (h *Handler) setUnauthorizedChallenge(w http.ResponseWriter, r *http.Request, code, description string) {
 	security.SetSecurityHeaders(w, h.server.Config.Issuer)
 
-	// MCP 2025-11-25: Include WWW-Authenticate header with endpoint-specific scope guidance
-	if !h.server.Config.DisableWWWAuthenticateMetadata {
-		// Get endpoint-specific scopes (or fallback to defaults)
-		scope := h.getChallengeScopes(r)
-		w.Header().Set("WWW-Authenticate", h.formatWWWAuthenticate(scope, code, description, r.URL.EscapedPath()))
-	} else {
-		// Minimal header for backward compatibility with legacy clients (opt-in)
-		w.Header().Set("WWW-Authenticate", `Bearer realm="oauth"`)
+	w.Header().Set("WWW-Authenticate", h.unauthorizedChallenge(h.getChallengeScopes(r), code, description, r.URL.EscapedPath()))
+}
+
+// unauthorizedChallenge builds the Bearer challenge of a 401. With
+// DisableWWWAuthenticateMetadata it is the minimal challenge: realm and the
+// RFC 6750 Section 3 error attributes, without resource_metadata or scope.
+func (h *Handler) unauthorizedChallenge(scope, code, description string, resourcePaths ...string) string {
+	if h.server.Config.DisableWWWAuthenticateMetadata {
+		return "Bearer " + strings.Join(append([]string{`realm="oauth"`}, bearerErrorParams(code, description)...), ", ")
 	}
+	return h.formatWWWAuthenticate(scope, code, description, resourcePaths...)
 }
 
 // writeInsufficientScopeError writes a 403 Forbidden response with insufficient_scope error.
@@ -378,17 +380,24 @@ func (h *Handler) formatWWWAuthenticate(scope, errorCode, errorDescription strin
 		params = append(params, fmt.Sprintf(`scope="%s"`, scope))
 	}
 
-	if errorCode != "" && validBearerErrorCharacters(errorCode) {
-		params = append(params, fmt.Sprintf(`error="%s"`, errorCode))
-	}
-
-	if errorDescription != "" && validBearerErrorCharacters(errorDescription) {
-		params = append(params, fmt.Sprintf(`error_description="%s"`, errorDescription))
-	}
+	params = append(params, bearerErrorParams(errorCode, errorDescription)...)
 
 	// Format: "Bearer param1="value1", param2="value2"" per RFC 6750 Section 3
 	// Note: Space after "Bearer", then comma-space between parameters
 	return "Bearer " + strings.Join(params, ", ")
+}
+
+// bearerErrorParams returns the error and error_description attributes,
+// omitting a value outside the RFC 6750 Section 3 character set.
+func bearerErrorParams(errorCode, errorDescription string) []string {
+	var params []string
+	if errorCode != "" && validBearerErrorCharacters(errorCode) {
+		params = append(params, fmt.Sprintf(`error="%s"`, errorCode))
+	}
+	if errorDescription != "" && validBearerErrorCharacters(errorDescription) {
+		params = append(params, fmt.Sprintf(`error_description="%s"`, errorDescription))
+	}
+	return params
 }
 
 func validBearerErrorCharacters(value string) bool {

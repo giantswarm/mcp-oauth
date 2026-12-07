@@ -58,7 +58,7 @@ func TestProtectedResponsesKeepTheirBodyAndGainMissingChallenges(t *testing.T) {
 			case test.status != http.StatusUnauthorized:
 				require.Empty(t, challenge)
 			case test.minimal:
-				require.Equal(t, `Bearer realm="oauth"`, challenge)
+				require.Equal(t, `Bearer realm="oauth", error="invalid_token", error_description="The access token was rejected by the protected resource"`, challenge)
 			default:
 				require.Contains(t, challenge, `resource_metadata="https://api.example.com/.well-known/oauth-protected-resource/api"`)
 				require.Contains(t, challenge, `error="invalid_token", error_description="The access token was rejected by the protected resource"`)

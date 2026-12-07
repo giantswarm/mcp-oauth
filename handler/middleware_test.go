@@ -1034,8 +1034,8 @@ func TestHandler_WriteError401BackwardCompatibilityMode(t *testing.T) {
 			}
 
 			if tt.wantMinimalHeader {
-				if wwwAuth != `Bearer realm="oauth"` {
-					t.Errorf("Expected Bearer challenge with realm, got: %q", wwwAuth)
+				if wwwAuth != `Bearer realm="oauth", error="invalid_token", error_description="Token validation failed"` {
+					t.Errorf("Expected Bearer challenge with realm and error, got: %q", wwwAuth)
 				}
 				// Should NOT contain resource_metadata
 				if strings.Contains(wwwAuth, "resource_metadata") {
