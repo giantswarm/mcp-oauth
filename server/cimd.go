@@ -214,11 +214,7 @@ func (s *Server) fetchClientMetadata(ctx context.Context, clientID string) (*Cli
 		return nil, 0, fmt.Errorf("metadata URL validation failed: %w", err)
 	}
 
-	// Defense-in-depth: verify the sanitized URL is HTTPS before making the request.
-	// This check is redundant with validateAndSanitizeMetadataURL but serves two purposes:
-	//  1. Guards against regressions in the validation function
-	//  2. Satisfies CodeQL's SSRF barrier guard analysis (CWE-918), which requires
-	//     a url.Parse + scheme check in the same scope as the HTTP request
+	// HTTPS is required independently of the transport's destination-address checks.
 	if verifyURL, parseErr := url.Parse(sanitizedURL); parseErr != nil || verifyURL.Scheme != SchemeHTTPS {
 		s.recordCIMDFetchMetric(ctx, "blocked", fetchStart)
 		return nil, 0, fmt.Errorf("post-validation URL verification failed for %s", clientID)
