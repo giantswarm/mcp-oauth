@@ -170,8 +170,8 @@ Documents containing `client_secret` or `client_secret_expires_at` are rejected,
 
 A document may authenticate its client with `private_key_jwt`
 ([CIMD draft 03 §5](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03#section-5),
-[RFC 7523 §2.2](https://www.rfc-editor.org/rfc/rfc7523.html#section-2.2)) to redeem
-Identity Assertion JWT Authorization Grants with the JWT bearer grant, as the MCP
+[RFC 7523 §2.2](https://www.rfc-editor.org/rfc/rfc7523.html#section-2.2)) when it exchanges
+Identity Assertion JWT Authorization Grants for access tokens with the JWT bearer grant, as the MCP
 [Enterprise-Managed Authorization extension §5](https://github.com/modelcontextprotocol/ext-auth/blob/main/specification/stable/enterprise-managed-authorization/2026-07-28/enterprise-managed-authorization.mdx#5-access-token-request)
 describes for a client that is not pre-registered. See [ID-JAG](id-jag.md).
 

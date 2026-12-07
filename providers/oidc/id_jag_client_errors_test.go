@@ -78,12 +78,12 @@ func TestIDJAGClientRefusesUnsafeResponses(t *testing.T) {
 }
 
 func TestIDJAGClientPreservesAccessDenied(t *testing.T) {
-	for _, stage := range []string{"issuance", "redemption"} {
+	for _, stage := range []string{IDJAGStageIssuance, IDJAGStageAccessTokenRequest} {
 		t.Run(stage, func(t *testing.T) {
 			client := NewIDJAGClient(TokenExchangeClientOptions{AllowPrivateIP: true, HTTPClient: &http.Client{Transport: idJAGTransport(func(request *http.Request) (*http.Response, error) {
 				body := `{"error":"access_denied","error_description":"secret-grant"}`
 				status := http.StatusBadRequest
-				if stage == "redemption" && request.URL.Host == "dex.test" {
+				if stage == IDJAGStageAccessTokenRequest && request.URL.Host == "dex.test" {
 					status = http.StatusOK
 					body = `{"access_token":"grant","issued_token_type":"urn:ietf:params:oauth:token-type:id-jag","token_type":"N_A"}`
 				}

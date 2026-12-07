@@ -87,7 +87,7 @@ func (e *grantClientError) auditReason() string {
 
 // GetGrantClient resolves the client of a grant that requires a confidential
 // client. Only the JWT bearer grant resolves Client ID Metadata Documents: the
-// ID-JAG it redeems names its client_id, so the trusted IdP authorized that
+// ID-JAG it carries names its client_id, so the trusted IdP authorized that
 // client. Token exchange accepts configured or stored clients only.
 func (s *Server) GetGrantClient(ctx context.Context, clientID, grantType string) (*storage.Client, error) {
 	if grantType == GrantTypeJWTBearer {

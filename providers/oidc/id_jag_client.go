@@ -16,10 +16,22 @@ import (
 // TokenTypeIDJAG is the Identity Assertion JWT Authorization Grant token type.
 const TokenTypeIDJAG = "urn:ietf:params:oauth:token-type:id-jag" //nolint:gosec // G101: IETF token-type identifier.
 
+// The values of [IDJAGError.Stage]: the protocol leg that failed, named as in
+// draft-ietf-oauth-identity-assertion-authz-grant.
 const (
-	idJAGStageRedemption     = "redemption"
-	idJAGCodeInvalidResponse = "invalid_response"
+	// IDJAGStageIssuance is the Token Exchange (section 4.3) in which the IdP
+	// Authorization Server issues the ID-JAG.
+	IDJAGStageIssuance = "issuance"
+	// IDJAGStageClientAuthentication is signing the private_key_jwt client
+	// assertion for the Access Token Request.
+	IDJAGStageClientAuthentication = "client_authentication"
+	// IDJAGStageAccessTokenRequest is the Access Token Request (section 4.4)
+	// in which the Resource Authorization Server exchanges the ID-JAG for an
+	// access token.
+	IDJAGStageAccessTokenRequest = "access_token_request"
 )
+
+const idJAGCodeInvalidResponse = "invalid_response"
 
 // IDJAGRequest obtains a resource token from an IdP-issued identity assertion grant.
 type IDJAGRequest struct {
@@ -39,7 +51,9 @@ type IDJAGRequest struct {
 	ClientAssertionKeyID string
 }
 
-// IDJAGClient implements ID-JAG issuance (RFC 8693) and redemption (RFC 7523).
+// IDJAGClient implements the two legs of the ID-JAG flow: the Token Exchange
+// (RFC 8693) that obtains the ID-JAG from the IdP and the Access Token Request
+// (RFC 7523 JWT bearer grant) that exchanges it for an access token.
 // The caller owns discovery, subject-token refresh, key loading and resource-token caching.
 // Token requests never follow redirects, including when a custom HTTP client is supplied.
 type IDJAGClient struct {
@@ -57,6 +71,8 @@ func NewIDJAGClient(options TokenExchangeClientOptions) *IDJAGClient {
 
 // IDJAGError names the failing protocol leg without exposing response bodies or tokens.
 type IDJAGError struct {
+	// Stage is one of IDJAGStageIssuance, IDJAGStageClientAuthentication
+	// and IDJAGStageAccessTokenRequest.
 	Stage      string
 	StatusCode int
 	Code       string
@@ -70,7 +86,8 @@ func (failure *IDJAGError) Error() string {
 // Unwrap preserves cancellation and transport causes without including them in Error.
 func (failure *IDJAGError) Unwrap() error { return failure.cause }
 
-// Exchange requests a fresh ID-JAG and redeems it once with a fresh client assertion.
+// Exchange requests a fresh ID-JAG and exchanges it once for an access token
+// with a fresh client assertion.
 // It returns an expiring resource bearer token and never a refresh token.
 func (client *IDJAGClient) Exchange(ctx context.Context, request IDJAGRequest) (*TokenExchangeResponse, error) {
 	if err := client.validate(request); err != nil {
@@ -81,7 +98,7 @@ func (client *IDJAGClient) Exchange(ctx context.Context, request IDJAGRequest) (
 	exchange.Audience, exchange.Resource = request.Issuer, request.Resource
 	grant, err := client.exchange.Exchange(ctx, exchange)
 	if err != nil {
-		failure := &IDJAGError{Stage: "issuance", cause: err}
+		failure := &IDJAGError{Stage: IDJAGStageIssuance, cause: err}
 		var refused *TokenExchangeError
 		if errors.As(err, &refused) {
 			failure.StatusCode, failure.Code = refused.StatusCode, idJAGErrorCode(refused.Code)
@@ -89,13 +106,16 @@ func (client *IDJAGClient) Exchange(ctx context.Context, request IDJAGRequest) (
 		return nil, failure
 	}
 	if grant.IssuedTokenType != TokenTypeIDJAG {
-		return nil, &IDJAGError{Stage: "issuance", Code: "unexpected_token_type"}
+		return nil, &IDJAGError{Stage: IDJAGStageIssuance, Code: "unexpected_token_type"}
 	}
-	return client.Redeem(ctx, request, grant.AccessToken)
+	return client.RequestAccessToken(ctx, request, grant.AccessToken)
 }
 
-// Redeem exchanges an existing ID-JAG once, authenticating with a fresh client assertion.
-func (client *IDJAGClient) Redeem(ctx context.Context, request IDJAGRequest, grant string) (*TokenExchangeResponse, error) {
+// RequestAccessToken sends the Access Token Request
+// (draft-ietf-oauth-identity-assertion-authz-grant section 4.4): it exchanges
+// an existing ID-JAG once for an access token, authenticating with a fresh
+// client assertion.
+func (client *IDJAGClient) RequestAccessToken(ctx context.Context, request IDJAGRequest, grant string) (*TokenExchangeResponse, error) {
 	if err := client.validate(request); err != nil {
 		return nil, err
 	}
@@ -104,9 +124,16 @@ func (client *IDJAGClient) Redeem(ctx context.Context, request IDJAGRequest, gra
 	}
 	assertion, err := signClientAssertion(request.ClientAssertionSigningKey, request.ClientAssertionKeyID, request.ClientID, request.Issuer)
 	if err != nil {
-		return nil, &IDJAGError{Stage: "client_authentication", cause: err}
+		return nil, &IDJAGError{Stage: IDJAGStageClientAuthentication, cause: err}
 	}
-	return client.redeem(ctx, request, grant, assertion)
+	return client.requestAccessToken(ctx, request, grant, assertion)
+}
+
+// Redeem is RequestAccessToken.
+//
+// Deprecated: use RequestAccessToken, the draft's name for this leg.
+func (client *IDJAGClient) Redeem(ctx context.Context, request IDJAGRequest, grant string) (*TokenExchangeResponse, error) {
+	return client.RequestAccessToken(ctx, request, grant)
 }
 
 func (client *IDJAGClient) validate(request IDJAGRequest) error {
@@ -119,10 +146,10 @@ func (client *IDJAGClient) validate(request IDJAGRequest) error {
 	}
 	endpoint, err := url.Parse(request.TokenEndpoint)
 	if err != nil || endpoint.Hostname() == "" || endpoint.User != nil || strings.Contains(request.TokenEndpoint, "#") {
-		return fmt.Errorf("invalid ID-JAG redemption endpoint")
+		return fmt.Errorf("invalid ID-JAG token endpoint")
 	}
 	if err := client.exchange.validateTokenEndpoint(request.TokenEndpoint); err != nil {
-		return fmt.Errorf("invalid ID-JAG redemption endpoint")
+		return fmt.Errorf("invalid ID-JAG token endpoint")
 	}
 	if request.ClientID == "" || request.ClientAssertionKeyID == "" || request.ClientAssertionSigningKey == nil || request.ClientAssertionSigningKey.Curve != elliptic.P256() {
 		return fmt.Errorf("ID-JAG requires a client ID, key ID and ES256 P-256 private key")
@@ -130,7 +157,7 @@ func (client *IDJAGClient) validate(request IDJAGRequest) error {
 	return nil
 }
 
-func (client *IDJAGClient) redeem(ctx context.Context, configuration IDJAGRequest, grant, assertion string) (*TokenExchangeResponse, error) {
+func (client *IDJAGClient) requestAccessToken(ctx context.Context, configuration IDJAGRequest, grant, assertion string) (*TokenExchangeResponse, error) {
 	form := url.Values{
 		"grant_type": {"urn:ietf:params:oauth:grant-type:jwt-bearer"}, "assertion": {grant},
 		"client_id": {configuration.ClientID}, "client_assertion_type": {"urn:ietf:params:oauth:client-assertion-type:jwt-bearer"},
@@ -138,29 +165,29 @@ func (client *IDJAGClient) redeem(ctx context.Context, configuration IDJAGReques
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, configuration.TokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		return nil, &IDJAGError{Stage: idJAGStageRedemption, cause: err}
+		return nil, &IDJAGError{Stage: IDJAGStageAccessTokenRequest, cause: err}
 	}
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	response, err := client.exchange.httpClient.Do(request)
 	if err != nil {
-		return nil, &IDJAGError{Stage: idJAGStageRedemption, cause: err}
+		return nil, &IDJAGError{Stage: IDJAGStageAccessTokenRequest, cause: err}
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		var refusal TokenExchangeErrorResponse
 		_ = json.NewDecoder(io.LimitReader(response.Body, maxTokenExchangeResponseSize)).Decode(&refusal)
-		return nil, &IDJAGError{Stage: idJAGStageRedemption, StatusCode: response.StatusCode, Code: idJAGErrorCode(refusal.Error)}
+		return nil, &IDJAGError{Stage: IDJAGStageAccessTokenRequest, StatusCode: response.StatusCode, Code: idJAGErrorCode(refusal.Error)}
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(nil, response.Body, maxTokenExchangeResponseSize))
 	if err != nil {
-		return nil, &IDJAGError{Stage: idJAGStageRedemption, Code: idJAGCodeInvalidResponse, cause: err}
+		return nil, &IDJAGError{Stage: IDJAGStageAccessTokenRequest, Code: idJAGCodeInvalidResponse, cause: err}
 	}
 	var token TokenExchangeResponse
 	if err := json.Unmarshal(body, &token); err != nil {
-		return nil, &IDJAGError{Stage: idJAGStageRedemption, Code: idJAGCodeInvalidResponse}
+		return nil, &IDJAGError{Stage: IDJAGStageAccessTokenRequest, Code: idJAGCodeInvalidResponse}
 	}
 	if token.AccessToken == "" || !strings.EqualFold(token.TokenType, "Bearer") || token.ExpiresIn <= 0 || token.RefreshToken != "" {
-		return nil, &IDJAGError{Stage: idJAGStageRedemption, Code: idJAGCodeInvalidResponse}
+		return nil, &IDJAGError{Stage: IDJAGStageAccessTokenRequest, Code: idJAGCodeInvalidResponse}
 	}
 	token.IssuedTokenType = TokenTypeAccessToken
 	return &token, nil
