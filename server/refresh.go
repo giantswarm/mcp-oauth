@@ -476,7 +476,7 @@ func (s *Server) refreshAccessTokenForResource(ctx context.Context, refreshToken
 	if err := s.requireAuthorizationServer(); err != nil {
 		return nil, nil, err
 	}
-	if err := s.checkConfiguredClientGrant(ctx, clientID, "refresh_token"); err != nil {
+	if err := s.checkDeclaredGrant(ctx, clientID, "refresh_token"); err != nil {
 		return nil, nil, err
 	}
 	if err := refreshGrantError(s.checkClientRevocation(ctx, clientID)); err != nil {

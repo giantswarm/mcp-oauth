@@ -20,6 +20,32 @@ const (
 	clientRefusalRevoked       clientRefusal = "client_revoked"
 )
 
+// checkDeclaredGrant enforces the grant_types of configured clients and of
+// confidential clients identified by a Client ID Metadata Document URL. Other
+// clients pass: their grants are checked by the grant itself.
+func (s *Server) checkDeclaredGrant(ctx context.Context, clientID, grantType string) error {
+	client, configured := s.preRegisteredClients[clientID]
+	reason := "pre_registered_client_grant_not_registered"
+	if isClientIDMetadataDocumentURL(clientID) {
+		var err error
+		client, err = s.GetClient(ctx, clientID)
+		if err != nil {
+			return err
+		}
+		if !client.IsConfidential() {
+			return nil
+		}
+		reason = "client_metadata_grant_not_registered"
+	} else if !configured {
+		return nil
+	}
+	if slices.Contains(client.GrantTypes, grantType) {
+		return nil
+	}
+	s.logAuthFailure(ctx, "", clientID, reason)
+	return ErrClientGrantNotRegistered
+}
+
 // grantClientError refuses a client a grant. errors.Is matches it against
 // the exported errors of its grant: ErrExchangeGrantNotRegistered or
 // ErrJWTBearerGrantNotRegistered for a client not registered for the grant,
@@ -59,10 +85,22 @@ func (e *grantClientError) auditReason() string {
 	}
 }
 
-// checkGrantClient requires a registered, non-retired confidential client
-// whose registered grant_types (RFC 7591 §2) include grantType. The caller
-// authenticates the client. A refusal is audited and returned as a
-// grantClientError.
+// GetGrantClient resolves the client of a grant that requires a confidential
+// client. Only the JWT bearer grant resolves Client ID Metadata Documents: the
+// ID-JAG it redeems names its client_id, so the trusted IdP authorized that
+// client. Token exchange accepts configured or stored clients only.
+func (s *Server) GetGrantClient(ctx context.Context, clientID, grantType string) (*storage.Client, error) {
+	if grantType == GrantTypeJWTBearer {
+		return s.GetClient(ctx, clientID)
+	}
+	return s.GetRegisteredClient(ctx, clientID)
+}
+
+// checkGrantClient requires a non-retired confidential client whose grant_types
+// (RFC 7591 section 2) include grantType. JWT bearer clients may use discovered
+// metadata; token exchange requires a configured or stored client.
+// The caller authenticates the client.
+// A refusal is audited and returned as a grantClientError.
 func (s *Server) checkGrantClient(ctx context.Context, clientID, grantType string) (*storage.Client, error) {
 	refuse := func(reason clientRefusal) (*storage.Client, error) {
 		refused := &grantClientError{grantType: grantType, refusal: reason}
@@ -72,7 +110,7 @@ func (s *Server) checkGrantClient(ctx context.Context, clientID, grantType strin
 	if clientID == "" {
 		return refuse(clientRefusalMissing)
 	}
-	client, err := s.GetRegisteredClient(ctx, clientID)
+	client, err := s.GetGrantClient(ctx, clientID, grantType)
 	if errors.Is(err, ErrStorageUnavailable) {
 		return nil, err
 	}

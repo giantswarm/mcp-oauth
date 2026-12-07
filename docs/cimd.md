@@ -45,7 +45,7 @@ CIMD may not be appropriate for:
 
 - **High-security environments** requiring vetted client registration
 - **Clients that cannot host HTTPS content** (embedded systems, offline apps)
-- **Scenarios requiring client secrets** (this library supports public CIMD clients with `token_endpoint_auth_method: "none"`)
+- **Scenarios requiring client secrets**: a document holds no secret. This library supports public CIMD clients (`token_endpoint_auth_method: "none"`) and, for the JWT bearer grant only, [`private_key_jwt` clients](#private_key_jwt-clients)
 
 ## Configuration
 
@@ -90,7 +90,7 @@ server, err := oauth.NewServer(
 | `ClientMetadataFetchTimeout` | `time.Duration` | `10s` | Timeout for fetching metadata from URLs |
 | `ClientMetadataCacheTTL` | `time.Duration` | `5m` | How long to cache fetched metadata |
 | `PreRegisteredClientIDMetadataDocuments` | `[]ClientMetadata` | empty | Pre-registered documents, used without any fetch (see [Pre-registered metadata](#pre-registered-metadata)) |
-| `RestrictClientMetadata` | `bool` | `false` | Accept only pinned client IDs and client IDs on `ClientMetadataHosts`; refuse every other URL client_id with `invalid_client` before any DNS lookup |
+| `RestrictClientMetadata` | `bool` | `false` | After resolving existing registrations, limit document discovery to pinned client IDs and `ClientMetadataHosts`; refuse other URLs with `invalid_client` before DNS |
 | `ClientMetadataHosts` | `[]string` | empty | Exact hostnames whose documents `RestrictClientMetadata` lets the server fetch; no private-address allowance |
 
 ### Authorization Server Metadata
@@ -151,17 +151,72 @@ The metadata document is a JSON file hosted at the client's URL. The `client_id`
 | Field | Required | Description |
 |-------|----------|-------------|
 | `client_id` | Yes | MUST exactly match the HTTPS document URL, including escaped path components; a path is required and dot segments are prohibited |
-| `redirect_uris` | Yes | Array of allowed redirect URIs |
+| `redirect_uris` | Yes, for public clients | Array of allowed redirect URIs; optional for a `private_key_jwt` client |
 | `client_name` | Yes | Non-empty human-readable client name (displayed on consent screen) |
 | `client_uri` | No | URL of the client's homepage |
 | `logo_uri` | No | URL to the client's logo |
-| `grant_types` | No | Defaults to `["authorization_code"]` |
-| `response_types` | No | Defaults to `["code"]` |
-| `token_endpoint_auth_method` | No | Defaults to `"none"` (public client); other methods are not supported |
+| `grant_types` | No | Defaults to `["authorization_code"]`; a `private_key_jwt` client must advertise `urn:ietf:params:oauth:grant-type:jwt-bearer`, and this server filters out its other grants |
+| `response_types` | No | Defaults to `["code"]` for public authorization code clients; unused in the confidential JWT-bearer-only profile |
+| `token_endpoint_auth_methods_supported` | Recommended | Client authentication choices; this server selects `"private_key_jwt"` ahead of `"none"` and rejects documents offering neither |
+| `token_endpoint_auth_method` | No | Legacy singular method; if both forms are present, this value must occur in the supported list. With neither form, defaults to `"none"` |
+| `jwks` | For `private_key_jwt` | The client's public signing keys, inline; `jwks_uri` is refused |
+| `token_endpoint_auth_signing_alg` | For `private_key_jwt` | `ES256`, `RS256` or `PS256` |
 | `scope` | No | Space-delimited scopes the client may request |
 | `contacts` | No | Contact email addresses |
 
-Documents containing `client_secret` or `client_secret_expires_at` are rejected, including when their values are `null`. A public metadata document cannot establish a shared secret. Asymmetric client authentication is optional in the CIMD specification and is not implemented by this library.
+Documents containing `client_secret` or `client_secret_expires_at` are rejected, including when their values are `null`. A public metadata document cannot establish a shared secret.
+
+### private_key_jwt clients
+
+A document may authenticate its client with `private_key_jwt`
+([CIMD draft 03 §5](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03#section-5),
+[RFC 7523 §2.2](https://www.rfc-editor.org/rfc/rfc7523.html#section-2.2)) to redeem
+Identity Assertion JWT Authorization Grants with the JWT bearer grant, as the MCP
+[Enterprise-Managed Authorization extension §5](https://github.com/modelcontextprotocol/ext-auth/blob/main/specification/stable/enterprise-managed-authorization/2026-07-28/enterprise-managed-authorization.mdx#5-access-token-request)
+describes for a client that is not pre-registered. See [ID-JAG](id-jag.md).
+
+```json
+{
+  "client_id": "https://gateway.example.com/oauth-client.json",
+  "client_name": "Example gateway",
+  "grant_types": ["urn:ietf:params:oauth:grant-type:jwt-bearer"],
+  "token_endpoint_auth_methods_supported": ["private_key_jwt"],
+  "token_endpoint_auth_signing_alg": "ES256",
+  "jwks": {"keys": [{"kty": "EC", "crv": "P-256", "x": "...", "y": "...", "kid": "...", "use": "sig", "alg": "ES256"}]}
+}
+```
+
+This library limits confidential CIMD clients to the JWT bearer grant. It filters
+additional advertised grants out of the effective client metadata (CIMD draft 03
+§6). The resulting non-redirect profile has no `response_types` (§4.2).
+The JWT-bearer-only restriction is local policy, not a CIMD or MCP requirement.
+The trusted IdP Authorization Server authorizes this exact `client_id` in the
+ID-JAG; publishing keys alone grants no resource access. Authorization code and
+refresh token requests from these clients are rejected with `unauthorized_client`.
+Token exchange never discovers clients: fetched-only CIMD clients get
+`invalid_client`, while pinned JWT-bearer-only clients get `unauthorized_client`.
+This library accepts inline public `jwks` only and refuses
+`jwks_uri`; CIMD also permits keys by reference.
+
+The client sends two distinct JWTs: the IdP-signed ID-JAG as `assertion`, and its
+own signed authentication JWT as `client_assertion`. The latter uses the document
+URL as both `iss` and `sub`, the authorization server's exact issuer as its sole
+`aud`, and the RFC 7523 `client_assertion_type`. See [client assertion
+validation](private-key-jwt.md#assertions).
+
+Existing stored registrations take precedence over document discovery. Otherwise,
+the server verifies the client assertion with keys from a pinned document, its
+metadata cache or an HTTPS fetch. For fetched documents, publish new and old keys
+together before switching the signing key, allowing at least the maximum metadata
+cache lifetime (one hour) for every server to learn the new key. Keep the old key
+until outstanding assertions have expired. Pinned documents never refresh; update
+their configured keys and restart every server replica before switching signers.
+
+Revocation and introspection resolve the same metadata and enforce the selected
+authentication method. An uncached public client also requires metadata discovery
+before revocation; a client ID URL alone cannot establish that the client is public.
+For offline installations, pin the document in
+`PreRegisteredClientIDMetadataDocuments`.
 
 ### Redirect URI Rules
 
@@ -261,7 +316,7 @@ The deprecated `AllowPrivateIPClientMetadata` has none of these limits on who ch
 
 #### Restricting which client IDs are accepted
 
-`RestrictClientMetadata` turns the open CIMD model into an allow-list (§9.2: "no obligation to support dynamic client onboarding"; §10.8: allow-lists of trusted domains). Only a client ID pinned in `PreRegisteredClientIDMetadataDocuments`, or one whose host is in `ClientMetadataHosts`, is accepted. Every other URL client_id gets `invalid_client` (§6.1, a terminal failure on policy grounds) before any DNS lookup or request, and is counted as `blocked` on `oauth_cimd_fetch_total` with a `client_metadata_fetch_blocked` audit event. A server that only one gateway calls can pin that gateway's document and accept nothing else.
+`RestrictClientMetadata` limits document discovery to an allow-list (§9.2: "no obligation to support dynamic client onboarding"; §10.8: allow-lists of trusted domains). Existing configured or stored registrations resolve first. Otherwise, only a client ID pinned in `PreRegisteredClientIDMetadataDocuments`, or one whose host is in `ClientMetadataHosts`, is accepted. Other URL client IDs get `invalid_client` (§6.1, a terminal failure on policy grounds) before DNS or HTTP, and are counted as `blocked` on `oauth_cimd_fetch_total` with a `client_metadata_fetch_blocked` audit event. A server that only one gateway calls can pin that gateway's document and disable other discovery.
 
 #### Behind an egress proxy
 
@@ -326,7 +381,7 @@ This prevents impersonation attacks where an attacker tries to use their own met
 
 ### PKCE Requirement
 
-All CIMD clients are treated as public clients and **MUST use PKCE** with the S256 method. This protects against authorization code interception attacks.
+Public CIMD clients **MUST use PKCE** with the S256 method. This protects against authorization code interception attacks.
 
 ### Rate Limiting
 
@@ -397,7 +452,7 @@ lets an authorization server associate a client identifier URL with its
 metadata "through other means" than fetching it, and
 [section 9.2](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03#section-9.2)
 describes pre-registering client identifier URLs. `Config.PreRegisteredClientIDMetadataDocuments`
-implements this: the operator supplies a reviewed copy of a public client's
+implements this: the operator supplies a reviewed copy of a client's
 document, for example on an installation that cannot reach the client's
 metadata host.
 
@@ -420,8 +475,8 @@ config := &server.Config{
 Only an exact client ID match uses the configured document. It needs no DNS or
 HTTP access, survives cache expiry, and is snapshotted at startup. Unlisted
 clients keep the normal CIMD fetch and SSRF protections. Invalid documents,
-duplicate IDs and configuration with CIMD disabled fail startup. Only public
-clients (`token_endpoint_auth_method: none`) are supported.
+duplicate IDs and configuration with CIMD disabled fail startup. Public clients
+and [`private_key_jwt` clients](#private_key_jwt-clients) are supported.
 
 Pinning a document is an operator trust decision. Section 9.2 says the
 authorization server should fetch the live document when it establishes the

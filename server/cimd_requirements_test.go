@@ -23,6 +23,9 @@ func TestFetchClientMetadataRequiredFieldsHTTP(t *testing.T) {
 		expected         string
 	}{
 		{name: "valid public client"},
+		{name: "public authentication choices", field: "token_endpoint_auth_methods_supported", value: []string{"none", "unsupported"}},
+		{name: "inconsistent authentication choices", field: "token_endpoint_auth_methods_supported", value: []string{"private_key_jwt"}, expected: "must be included"},
+		{name: "empty authentication choices", field: "token_endpoint_auth_methods_supported", value: []string{}, expected: "must be included"},
 		{name: "escaped path", path: "/client%2Fmetadata.json"},
 		{name: "escaped path with lowercase hex", path: "/client%2fmetadata.json"},
 		{name: "escaped fragment delimiter in path", path: "/client%23metadata.json"},
@@ -37,7 +40,7 @@ func TestFetchClientMetadataRequiredFieldsHTTP(t *testing.T) {
 		{name: "symmetric basic authentication", field: "token_endpoint_auth_method", value: "client_secret_basic", expected: "token_endpoint_auth_method"},
 		{name: "symmetric post authentication", field: "token_endpoint_auth_method", value: "client_secret_post", expected: "token_endpoint_auth_method"},
 		{name: "symmetric JWT authentication", field: "token_endpoint_auth_method", value: "client_secret_jwt", expected: "token_endpoint_auth_method"},
-		{name: "unsupported asymmetric authentication", field: "token_endpoint_auth_method", value: "private_key_jwt", expected: "token_endpoint_auth_method"},
+		{name: "asymmetric authentication without the jwt-bearer grant", field: "token_endpoint_auth_method", value: "private_key_jwt", expected: "jwt-bearer"},
 		{name: "forbidden secret property", field: "client_secret", value: nil, expected: "client_secret"},
 		{name: "forbidden secret expiry", field: "client_secret_expires_at", value: 0, expected: "client_secret"},
 	} {

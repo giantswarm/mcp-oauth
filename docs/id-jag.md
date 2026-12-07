@@ -33,13 +33,21 @@ at its token endpoint and advertises it in `grant_types_supported`, with
 
 ## The client
 
-The client must be a registered confidential client whose `grant_types`
-include `urn:ietf:params:oauth:grant-type:jwt-bearer`. Neither dynamic
-registration nor Client ID Metadata Documents grant it. Configure a
-`private_key_jwt` client in `PreRegisteredClients` or `OAUTH_PRE_REGISTERED_CLIENTS`
-with that grant in `grant_types` (see [pre-registered clients](private-key-jwt.md#pre-registered-clients)),
-or save a client with `Server.SaveClient`. Its client ID is the `client_id` the IdP
+This library requires a confidential client whose `grant_types` include
+`urn:ietf:params:oauth:grant-type:jwt-bearer`. Dynamic registration does not
+grant it. Configure a `private_key_jwt` client in `PreRegisteredClients` or
+`OAUTH_PRE_REGISTERED_CLIENTS` with that grant in `grant_types` (see
+[pre-registered clients](private-key-jwt.md#pre-registered-clients)), save a client
+with `Server.SaveClient`, or, with Client ID Metadata Documents enabled, let the
+client publish a [`private_key_jwt` metadata document](cimd.md#private_key_jwt-clients),
+fetched or pinned in `PreRegisteredClientIDMetadataDocuments`. Its client ID is the `client_id` the IdP
 Authorization Server writes into the ID-JAGs for this server (§5.1).
+
+MCP Enterprise-Managed Authorization §5 lets a client that is not pre-registered
+use its Client ID Metadata Document as its client ID "and optionally authenticate
+using private_key_jwt". This library makes that authentication mandatory: it
+does not accept public clients for ID-JAG redemption. `Server.GetGrantClient`
+is the single place that decides which registrations a grant may resolve.
 
 The Access Token Request carries the ID-JAG as `assertion` and authenticates the
 client (§4.4):

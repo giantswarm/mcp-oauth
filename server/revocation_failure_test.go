@@ -54,7 +54,7 @@ func TestJWTRevocationWithoutStorePreservesInvalidTokenResponse(t *testing.T) {
 	require.ErrorIs(t, server.RevokeToken(t.Context(), accessToken, "client", "192.0.2.1"), ErrStorageUnavailable)
 }
 
-func TestCIMDJWTRevocationChecksOwnershipWithoutMetadata(t *testing.T) {
+func TestCIMDJWTRevocationChecksOwnership(t *testing.T) {
 	server := newJWTModeServer(t, "https://api.example.com/mcp")
 	server.Config.EnableClientIDMetadataDocuments = true
 	clientID := "https://client.example.com/metadata.json"
@@ -62,9 +62,6 @@ func TestCIMDJWTRevocationChecksOwnershipWithoutMetadata(t *testing.T) {
 		UserID: "person", ClientID: clientID, ExpiresAt: time.Now().Add(time.Hour),
 	})
 	require.NoError(t, err)
-	client, err := server.GetRevocationClient(t.Context(), clientID)
-	require.NoError(t, err)
-	require.False(t, client.IsConfidential())
 	require.NoError(t, server.RevokeToken(t.Context(), accessToken, "https://other.example.com/metadata.json", "192.0.2.1"))
 	_, err = server.ValidateToken(t.Context(), accessToken)
 	require.NoError(t, err)

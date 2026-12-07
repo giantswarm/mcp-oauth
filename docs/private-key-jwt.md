@@ -103,9 +103,13 @@ different tokens with different issuers, subjects and validation rules (RFC 7523
 Do not send Basic credentials or a client secret alongside an assertion.
 
 Discovery advertises authentication methods and signing algorithms separately
-for the token, revocation and introspection endpoints. Lifecycle authentication
-does not fetch a submitted metadata URL; public CIMD revocation uses the issued
-token's client binding, and confidential authentication uses registered keys.
+for the token, revocation and introspection endpoints. Client assertion
+authentication resolves stored registrations before Client ID Metadata Documents,
+including at revocation and introspection. Public CIMD revocation uses the issued
+token's client binding. Confidential CIMD clients use inline public keys from
+a pinned or fetched [metadata document](cimd.md#private_key_jwt-clients).
+Token exchange resolves configured or stored registrations only; it never
+discovers CIMD clients.
 Revocation verifies token ownership before invalidating a token or its family.
 
 Claims must contain `iss = sub = client_id`, `exp`, `iat` and a unique

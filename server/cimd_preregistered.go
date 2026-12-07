@@ -18,7 +18,8 @@ func validatePreRegisteredClientIDMetadataDocuments(configuration *Config) error
 		return fmt.Errorf("PreRegisteredClientIDMetadataDocuments requires EnableClientIDMetadataDocuments")
 	}
 	seen := make(map[string]bool, len(documents))
-	for i, metadata := range documents {
+	for i := range documents {
+		metadata := &documents[i]
 		if !isClientIDMetadataDocumentURL(metadata.ClientID) {
 			return fmt.Errorf("PreRegisteredClientIDMetadataDocuments[%d]: invalid CIMD client_id", i)
 		}
@@ -26,7 +27,7 @@ func validatePreRegisteredClientIDMetadataDocuments(configuration *Config) error
 			return fmt.Errorf("PreRegisteredClientIDMetadataDocuments[%d]: duplicate client_id", i)
 		}
 		seen[metadata.ClientID] = true
-		if err := validateClientMetadata(&metadata); err != nil {
+		if err := validateClientMetadata(metadata); err != nil {
 			return fmt.Errorf("PreRegisteredClientIDMetadataDocuments[%d]: %w", i, err)
 		}
 	}

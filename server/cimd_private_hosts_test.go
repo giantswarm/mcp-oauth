@@ -222,13 +222,18 @@ func TestFetchClientMetadata_NeverFetchesJWKSURI(t *testing.T) {
 		t.Run(authMethod, func(t *testing.T) {
 			srv := newTLSServerWithFreshCert(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(map[string]any{
+				document := map[string]any{
 					"client_id":                  "https://" + r.Host + r.URL.Path,
 					"client_name":                "Client With Keys",
 					"redirect_uris":              []string{"https://app.example.com/callback"},
 					"token_endpoint_auth_method": authMethod,
 					"jwks_uri":                   "https://" + net.JoinHostPort("localhost", jwksURL.Port()) + "/keys",
-				})
+				}
+				if authMethod == TokenEndpointAuthMethodPrivateKeyJWT {
+					document["grant_types"] = []string{GrantTypeJWTBearer}
+					document["token_endpoint_auth_signing_alg"] = SigningAlgorithmES256
+				}
+				_ = json.NewEncoder(w).Encode(document)
 			}))
 			u, err := url.Parse(srv.URL)
 			require.NoError(t, err)
@@ -252,7 +257,7 @@ func TestFetchClientMetadata_NeverFetchesJWKSURI(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, "Client With Keys", md.ClientName)
 			} else {
-				require.ErrorContains(t, err, "token_endpoint_auth_method")
+				require.ErrorContains(t, err, "jwks_uri")
 			}
 			require.Zero(t, jwksHits.Load())
 		})

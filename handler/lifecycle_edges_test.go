@@ -20,7 +20,7 @@ import (
 	"github.com/giantswarm/mcp-oauth/server"
 )
 
-func TestCIMDOwnerRevocationWithoutMetadataFetch(t *testing.T) {
+func TestPublicCIMDOwnerRevocationUsesCachedOrPinnedMetadata(t *testing.T) {
 	var clientID string
 	var fetches atomic.Int32
 	metadataServer := httptest.NewTLSServer(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
@@ -47,6 +47,10 @@ func TestCIMDOwnerRevocationWithoutMetadataFetch(t *testing.T) {
 	metadataServer.Close()
 	coldServer, err := server.New(mock.NewProvider(), store, store, store, &server.Config{
 		Issuer: testIssuer, EnableClientIDMetadataDocuments: true,
+		PreRegisteredClientIDMetadataDocuments: []server.ClientMetadata{{
+			ClientID: clientID, ClientName: "metadata client",
+			RedirectURIs: []string{"http://127.0.0.1:7777/callback"}, TokenEndpointAuthMethod: "none",
+		}},
 	}, nil)
 	require.NoError(t, err)
 	for index, revoker := range []*Handler{handler, New(coldServer, nil)} {

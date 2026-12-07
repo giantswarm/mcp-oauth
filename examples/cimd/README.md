@@ -125,7 +125,7 @@ This example demonstrates CIMD's built-in security features:
 - DNS rebinding protection at connection time
 
 ### PKCE Required
-- All CIMD clients are public clients
+- This example's client is a public client
 - PKCE (S256) is mandatory
 
 ### Caching

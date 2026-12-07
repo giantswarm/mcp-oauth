@@ -938,21 +938,21 @@ type Config struct {
 	// echo check.
 	DisableNonceEchoRequirement bool
 
-	// EnableClientIDMetadataDocuments enables URL-based client_id support per MCP 2025-11-25
-	// When enabled, clients can use HTTPS URLs as client identifiers, and the authorization
-	// server will fetch client metadata from that URL following draft-ietf-oauth-client-id-metadata-document-00
-	// This addresses the common MCP scenario where servers and clients have no pre-existing relationship.
+	// EnableClientIDMetadataDocuments enables metadata discovery for URL client IDs
+	// per MCP 2025-11-25. Configured and stored registrations take precedence;
+	// otherwise the server resolves a pinned document or fetches it over HTTPS.
 	// Default: false (disabled for backward compatibility)
 	EnableClientIDMetadataDocuments bool
 
-	// PreRegisteredClientIDMetadataDocuments pre-registers public clients by their Client
+	// PreRegisteredClientIDMetadataDocuments pre-registers clients by their Client
 	// ID Metadata Document (CIMD draft 03 section 9.2), for installations that
 	// cannot or must not fetch the clients' documents. Requires
 	// EnableClientIDMetadataDocuments. Exact client IDs only; these documents
 	// never expire or trigger DNS/HTTP requests, and the library never refreshes
 	// them. All other clients retain the normal CIMD fetch policy. Configure only
 	// documents you reviewed against their live URL; updates require a server
-	// restart. This does not skip authorization consent.
+	// restart. Authorization code clients still require consent. private_key_jwt
+	// documents support only ID-JAG redemption through the JWT bearer grant.
 	PreRegisteredClientIDMetadataDocuments []ClientMetadata
 
 	// PreRegisteredClientMetadata pre-registers Client ID Metadata Documents.
@@ -973,10 +973,10 @@ type Config struct {
 	// registration with the same client_id; it does not revoke issued tokens.
 	PreRegisteredClients []ClientMetadata
 
-	// RestrictClientMetadata accepts a URL client_id only when it is pinned in
-	// PreRegisteredClientIDMetadataDocuments or its host is in ClientMetadataHosts. Every other
-	// URL client_id is refused as invalid_client before any DNS lookup or
-	// request (draft-ietf-oauth-client-id-metadata-document-03 sections 9.2
+	// RestrictClientMetadata limits metadata discovery to documents pinned in
+	// PreRegisteredClientIDMetadataDocuments and hosts in ClientMetadataHosts.
+	// Stored registrations take precedence. Other URL client IDs are refused
+	// before DNS or HTTP (draft-ietf-oauth-client-id-metadata-document-03 sections 9.2
 	// and 10.8). Requires EnableClientIDMetadataDocuments and at least one pin
 	// or host.
 	//

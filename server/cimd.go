@@ -141,7 +141,7 @@ func validateAndSanitizeMetadataURL(clientID string, allowPrivateIP bool, allowe
 		}
 	}
 
-	// Reconstruct URL from validated components to break taint flow
+	// Preserve the escaped path and only the permitted URL components.
 	sanitized := &url.URL{
 		Scheme:  u.Scheme,
 		Host:    u.Host,
@@ -214,11 +214,7 @@ func (s *Server) fetchClientMetadata(ctx context.Context, clientID string) (*Cli
 		return nil, 0, fmt.Errorf("metadata URL validation failed: %w", err)
 	}
 
-	// Defense-in-depth: verify the sanitized URL is HTTPS before making the request.
-	// This check is redundant with validateAndSanitizeMetadataURL but serves two purposes:
-	//  1. Guards against regressions in the validation function
-	//  2. Satisfies CodeQL's SSRF barrier guard analysis (CWE-918), which requires
-	//     a url.Parse + scheme check in the same scope as the HTTP request
+	// HTTPS is required independently of the transport's destination-address checks.
 	if verifyURL, parseErr := url.Parse(sanitizedURL); parseErr != nil || verifyURL.Scheme != SchemeHTTPS {
 		s.recordCIMDFetchMetric(ctx, "blocked", fetchStart)
 		return nil, 0, fmt.Errorf("post-validation URL verification failed for %s", clientID)
@@ -397,19 +393,79 @@ func (s *Server) validateFetchedClientMetadata(ctx context.Context, metadata *Cl
 	return validateClientMetadata(metadata)
 }
 
-// validateClientMetadata checks both fetched and operator-pinned documents.
+// validateClientMetadata checks both fetched and operator-pinned documents and
+// normalizes them in place: it records the selected authentication method and,
+// for private_key_jwt documents, keeps only the JWT bearer grant.
+//
+// CIMD draft 03 section 5 defines client authentication method selection.
+// This server supports public clients and private_key_jwt clients using
+// the JWT bearer grant with inline public keys.
 func validateClientMetadata(metadata *ClientMetadata) error {
-	if err := validateClientMetadataRedirectURIs(metadata.RedirectURIs); err != nil {
+	authenticationMethod, err := selectClientMetadataAuthMethod(metadata)
+	if err != nil {
 		return err
+	}
+	metadata.TokenEndpointAuthMethod = authenticationMethod
+	switch authenticationMethod {
+	case TokenEndpointAuthMethodNone:
+		if err := validateClientMetadataRedirectURIs(metadata.RedirectURIs); err != nil {
+			return err
+		}
+	case TokenEndpointAuthMethodPrivateKeyJWT:
+		if err := validatePrivateKeyJWTClientMetadata(metadata); err != nil {
+			return err
+		}
 	}
 	if strings.TrimSpace(metadata.ClientName) == "" {
 		return fmt.Errorf("client_name is required in client metadata")
 	}
-	if metadata.TokenEndpointAuthMethod != "" && metadata.TokenEndpointAuthMethod != TokenEndpointAuthMethodNone {
-		return fmt.Errorf("client metadata token_endpoint_auth_method must be none; other authentication methods are not supported")
-	}
 	if err := helpers.ValidateClientName(metadata.ClientName); err != nil {
 		return fmt.Errorf("invalid client metadata: %w", err)
+	}
+	return nil
+}
+
+func selectClientMetadataAuthMethod(metadata *ClientMetadata) (string, error) {
+	methods := metadata.TokenEndpointAuthMethodsSupported
+	if methods == nil {
+		if metadata.TokenEndpointAuthMethod == "" {
+			return TokenEndpointAuthMethodNone, nil
+		}
+		methods = []string{metadata.TokenEndpointAuthMethod}
+	} else if metadata.TokenEndpointAuthMethod != "" && !slices.Contains(methods, metadata.TokenEndpointAuthMethod) {
+		return "", fmt.Errorf("token_endpoint_auth_method must be included in token_endpoint_auth_methods_supported")
+	}
+	for _, method := range methods {
+		if method == TokenEndpointAuthMethodBasic || method == TokenEndpointAuthMethodPost || method == TokenEndpointAuthMethodClientSecretJWT {
+			return "", fmt.Errorf("client metadata token_endpoint_auth_methods_supported must not include shared-secret methods")
+		}
+	}
+	for _, method := range []string{TokenEndpointAuthMethodPrivateKeyJWT, TokenEndpointAuthMethodNone} {
+		if slices.Contains(methods, method) {
+			return method, nil
+		}
+	}
+	return "", fmt.Errorf("client metadata token_endpoint_auth_method must be none or %s; no supported authentication method", TokenEndpointAuthMethodPrivateKeyJWT)
+}
+
+// validatePrivateKeyJWTClientMetadata limits discovered confidential clients to
+// ID-JAG redemption: the trusted IdP authorizes the client independently of its
+// self-published metadata (MCP Enterprise-Managed Authorization section 5).
+func validatePrivateKeyJWTClientMetadata(metadata *ClientMetadata) error {
+	if !slices.Contains(metadata.GrantTypes, GrantTypeJWTBearer) {
+		return fmt.Errorf("%s client metadata must support the %s grant", TokenEndpointAuthMethodPrivateKeyJWT, GrantTypeJWTBearer)
+	}
+	// Retain only the supported grant; a non-redirect grant has no response types
+	// (CIMD draft 03 sections 4.2 and 6).
+	metadata.GrantTypes = []string{GrantTypeJWTBearer}
+	metadata.ResponseTypes = nil
+	if len(metadata.RedirectURIs) > 0 {
+		if err := validateClientMetadataRedirectURIs(metadata.RedirectURIs); err != nil {
+			return err
+		}
+	}
+	if err := ValidateClientKeyMetadata(metadata.TokenEndpointAuthMethod, metadata.JWKS, metadata.TokenEndpointAuthSigningAlg, metadata.JWKSURI); err != nil {
+		return fmt.Errorf("invalid client metadata keys: %w", err)
 	}
 	return nil
 }
