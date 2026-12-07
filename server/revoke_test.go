@@ -1395,6 +1395,7 @@ func TestServer_RevokeToken_FamilylessRefreshTokenCannotMintAfterRevocation(t *t
 
 	userID := "familyless-user"
 	clientID := "familyless-client"
+	registerTestClient(t, store, clientID)
 	expiry := time.Now().Add(time.Hour)
 
 	// Seed two identical family-less refresh tokens: a control token proving

@@ -236,6 +236,7 @@ func setupFaultInjectionServer(t *testing.T) (*Server, *faultInjectingStore, *by
 // token metadata carrying the client binding).
 func seedBoundSession(t *testing.T, store *faultInjectingStore, refreshToken, userID, clientID, familyID string) {
 	t.Helper()
+	registerTestClient(t, store, clientID)
 	if err := store.SaveRefreshTokenWithFamily(context.Background(),
 		refreshToken, userID, clientID, familyID, 1, time.Now().Add(time.Hour)); err != nil {
 		t.Fatalf("SaveRefreshTokenWithFamily(%s) error = %v", refreshToken, err)
@@ -447,6 +448,7 @@ func TestRefreshAccessToken_TokenMetadataReadErrors(t *testing.T) {
 			if tt.seedBound {
 				seedBoundSession(t, store, rt, userID, clientID, "family-meta")
 			} else {
+				registerTestClient(t, store, clientID)
 				// Legacy shape: refresh token record without metadata/binding.
 				if err := store.SaveRefreshToken(ctx, rt, userID, time.Now().Add(time.Hour)); err != nil {
 					t.Fatalf("SaveRefreshToken() error = %v", err)

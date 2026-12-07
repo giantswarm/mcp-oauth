@@ -22,7 +22,8 @@ func (unavailableJWTRevocationStore) RevokeJTI(context.Context, string, time.Tim
 }
 
 func TestJWTRevocationWriteFailureIsRetryable(t *testing.T) {
-	server, _, _ := setupJWTFlowTestServer(t)
+	server, clients, _ := setupJWTFlowTestServer(t)
+	registerTestClient(t, clients, "client")
 	auditor, audit := newRecordingAuditor()
 	server.Auditor = auditor
 	accessToken, err := server.accessTokenIssuer.Issue(t.Context(), AccessTokenClaims{
@@ -81,6 +82,7 @@ func TestCIMDJWTRevocationChecksOwnership(t *testing.T) {
 
 func TestJWTRevocationIncludesClockSkewGracePeriod(t *testing.T) {
 	server := newJWTModeServer(t, "https://api.example.com/mcp")
+	registerTestClient(t, server.clientStore, "client")
 	server.Config.ClockSkewGracePeriod = 60
 	accessToken, err := server.accessTokenIssuer.Issue(t.Context(), AccessTokenClaims{
 		Subject: "person", ClientID: "client", Audience: server.Config.GetResourceIdentifier(), ExpiresAt: time.Now().Add(-time.Second),
@@ -129,6 +131,7 @@ func (s *unavailableLocalRevocationStore) RevokeTokensForFamily(ctx context.Cont
 func TestRefreshRevocationInvalidatesOnlyItsOpaqueAccessFamily(t *testing.T) {
 	server, store, provider := setupFlowTestServer(t)
 	provider.RevokeTokenFunc = func(context.Context, string) error { return nil }
+	registerTestClient(t, store, "client")
 	require.NoError(t, store.SaveRefreshTokenWithFamily(t.Context(), "refresh", "person", "client", "revoked-family", 1, time.Now().Add(time.Hour)))
 	for _, familyID := range []string{"revoked-family", "other-family"} {
 		seedProviderToken(t, store, familyID, "person", &oauth2.Token{AccessToken: "provider-access", Expiry: time.Now().Add(time.Hour)})

@@ -211,6 +211,9 @@ func New(
 	}
 
 	srv.preRegisteredClients = buildPreRegisteredClients(slices.Concat(config.preRegisteredClientIDMetadataDocuments(), config.PreRegisteredClients))
+	if err := srv.validateClientIdentifiersUnique(cleanupCtx); err != nil {
+		return nil, fmt.Errorf("invalid server config: %w", err)
+	}
 	srv.clientMetadataHosts = privateaddr.NewHostSet(config.ClientMetadataHosts)
 	srv.attachRevokedTokenStore(tokenStore)
 

@@ -21,6 +21,7 @@ import (
 // refresh token used so tests can assert it gets rotated.
 func seedFamilyForRefresh(t *testing.T, store *memory.Store, userID, clientID, familyID, refreshToken string) {
 	t.Helper()
+	registerTestClient(t, store, clientID)
 	ctx := context.Background()
 	require.NoError(t, store.SaveRefreshTokenWithFamily(
 		ctx, refreshToken, userID, clientID, familyID, 0, time.Now().Add(24*time.Hour),

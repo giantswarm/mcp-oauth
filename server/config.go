@@ -970,8 +970,12 @@ type Config struct {
 	// token exchange and the JWT bearer grant. They are served from memory ahead
 	// of the client store and never written to it, so the configuration is their only
 	// source: a change takes effect at the next start, and RFC 7592 client
-	// management does not apply to them. Removing an entry reveals a stored
-	// registration with the same client_id; it does not revoke issued tokens.
+	// management does not apply to them. A client_id is unique to the
+	// authorization server (RFC 6749 section 2.2): the server does not start
+	// when the client store registers or has retired a configured client_id,
+	// and refuses to store one. Removing an entry deprovisions the client
+	// (RFC 7592 section 2.3): its access and refresh tokens are refused at the
+	// next start.
 	PreRegisteredClients []ClientMetadata
 
 	// RestrictClientMetadata limits metadata discovery to documents pinned in

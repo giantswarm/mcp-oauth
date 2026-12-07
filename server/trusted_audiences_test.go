@@ -796,6 +796,7 @@ func TestValidateToken_TokenSource_OAuth(t *testing.T) {
 	srv := &Server{
 		Config:          config,
 		tokenStore:      store,
+		clientStore:     store,
 		flowStore:       store,
 		provider:        mockProvider,
 		Logger:          logger,

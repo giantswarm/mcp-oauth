@@ -93,6 +93,7 @@ func TestValidateToken_ExpiredTokenRefreshTimeout(t *testing.T) {
 			return mem
 		}},
 		{"legacy layout", func(t *testing.T, mem *memory.Store) storage.TokenStore {
+			registerTestClient(t, mem, "client-1")
 			require.NoError(t, mem.SaveToken(t.Context(), "issued-access-token", expired))
 			require.NoError(t, mem.SaveTokenMetadata(t.Context(), "issued-access-token", storage.TokenMetadata{
 				UserID: "user-1", ClientID: "client-1", TokenType: "access", Audience: "https://auth.example.com",
@@ -179,6 +180,7 @@ func TestValidateToken_ExpiredTokenRefreshAfterDeadlineFiresHandler(t *testing.T
 				srv := newValidationTimeoutServer(t, mem, tt.seed(t, mem, &oauth2.Token{
 					AccessToken: "dex-at", RefreshToken: "dex-rt", Expiry: time.Now().Add(-time.Hour),
 				}), 2*time.Second)
+				registerTestClient(t, mem, "client-1")
 				require.NoError(t, mem.SaveTokenMetadata(t.Context(), "issued-access-token", storage.TokenMetadata{
 					UserID: "user-1", ClientID: "client-1", FamilyID: "family-1", TokenType: "access", Audience: srv.Config.GetResourceIdentifier(),
 				}))

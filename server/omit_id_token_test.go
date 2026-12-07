@@ -105,6 +105,7 @@ func TestOmitIDTokenInTokenResponse_RefreshToken(t *testing.T) {
 			clientID := "test-client"
 			userID := "omit-id-token-user"
 			refreshToken := "omit-id-token-refresh-token"
+			registerTestClient(t, store, clientID)
 			require.NoError(t, store.SaveRefreshTokenWithFamily(ctx, refreshToken, userID, clientID, "family-omit", 0, time.Now().Add(time.Hour)))
 			// Expired, so the grant refreshes upstream.
 			require.NoError(t, store.SaveUserProviderToken(ctx, userID, &oauth2.Token{

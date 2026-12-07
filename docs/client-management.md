@@ -11,13 +11,13 @@ are rejected as invalid client metadata.
 
 For inline JWKS validation and key rotation, see [Private key client authentication](private-key-jwt.md). Management uses its separate registration access bearer token for all client authentication methods.
 
-Deleting a registration permanently retires its client ID. Memory and Valkey keep a revocation marker, and issued opaque and self-issued JWT access tokens are checked against that marker on every validation. Existing access tokens, refresh requests and further client authentication are refused after deletion; another client's grants remain usable. A storage read failure returns an unavailable response instead of accepting a token or presenting an outage as invalid credentials.
+Deleting a registration permanently retires its client ID. Memory and Valkey keep a revocation marker. Every validation of an issued opaque or self-issued JWT access token requires its client to be registered: pre-registered in the configuration, stored, or a Client ID Metadata Document URL without a revocation marker. Existing access tokens, refresh requests and further client authentication are refused after deletion; another client's grants remain usable. A storage read failure returns an unavailable response instead of accepting a token or presenting an outage as invalid credentials.
 
 Retired IDs cannot be registered again. Provision a new client for replacement; use metadata updates for signing-key rotation without deleting the client. Valkey stores the compact marker in the client record without an expiry, so replica reconnects do not lose retirement state. Persistence and backup policies must preserve these records: restoring an older snapshot can restore older authorization state. Upgrade all authorization-server replicas before relying on this behavior; old binaries do not check retirement markers.
 
 Custom client stores must implement `storage.ClientRevocationStore` for server-side deletion. A store without that capability cannot complete a deletion that would leave its access tokens valid. This capability does not revoke the shared upstream identity-provider token, which may serve other clients belonging to the same person.
 
-Losing revocation state can make previously retired, unexpired self-issued JWTs validate again if their signing keys are retained. After a wipe or rollback, JWT deployments must replace the access-token signing keys or keep protected traffic closed until previously issued tokens have expired. Opaque grants depend on stored token records, which a complete wipe removes.
+Restoring client records from before a deletion can make previously retired, unexpired self-issued JWTs validate again if their signing keys are retained. After such a rollback, JWT deployments must replace the access-token signing keys or keep protected traffic closed until previously issued tokens have expired. A complete wipe removes the client records, so their tokens are refused.
 
 Token revocation identifies public CIMD clients without fetching metadata, even
 on a replica with no cached metadata. Token ownership is checked before mutation;
@@ -33,7 +33,8 @@ A storage write failure returns HTTP 503 with `Retry-After`; retry the same
 revocation because some writes may already have completed. Unknown, invalid and
 other-client tokens retain the RFC 7009 success response for authenticated clients.
 Client deletion and rejected use of a deleted client's tokens emit audit reasons
-`client_deleted` and `client_revoked`.
+`client_deleted` and `client_revoked`; a token whose client is not registered
+emits `client_unknown`.
 With audit logging enabled, a successful `PUT` emits the local audit event
 `client_updated`. Its `changed` list contains metadata and credential field names
 (for example `jwks`, `token_endpoint_auth_signing_alg` or

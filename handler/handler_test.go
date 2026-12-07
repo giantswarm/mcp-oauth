@@ -278,6 +278,7 @@ func seedOpaqueIntrospectionToken(t *testing.T, store *memory.Store, accessToken
 	if err := saveTestAccessToken(ctx, store, accessToken, providerToken); err != nil {
 		t.Fatalf("SaveToken() error = %v", err)
 	}
+	require.NoError(t, registerTestClient(ctx, store, clientID))
 	if err := store.SaveTokenMetadata(ctx, accessToken, storage.TokenMetadata{
 		UserID:    userID,
 		ClientID:  clientID,

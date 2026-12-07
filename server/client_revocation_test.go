@@ -6,10 +6,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-jose/go-jose/v4"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 
+	"github.com/giantswarm/mcp-oauth/providers/mock"
+	"github.com/giantswarm/mcp-oauth/security"
 	"github.com/giantswarm/mcp-oauth/storage"
+	"github.com/giantswarm/mcp-oauth/storage/memory"
 )
 
 func TestClientDeletionInvalidatesIssuedAccess(t *testing.T) {
@@ -17,7 +21,7 @@ func TestClientDeletionInvalidatesIssuedAccess(t *testing.T) {
 	seedProviderToken(t, store, "old-access", "first-user", &oauth2.Token{AccessToken: "upstream", Expiry: time.Now().Add(time.Hour)})
 	seedProviderToken(t, store, "second-user-access", "second-user", &oauth2.Token{AccessToken: "upstream-second", Expiry: time.Now().Add(time.Hour)})
 	seedProviderToken(t, store, "other-client-access", "first-user", &oauth2.Token{AccessToken: "upstream", Expiry: time.Now().Add(time.Hour)})
-	require.NoError(t, store.SaveClient(t.Context(), &storage.Client{ClientID: "test-client"}))
+	registerTestClient(t, store, "other-client")
 	require.NoError(t, store.SaveTokenMetadata(t.Context(), "other-client-access", storage.TokenMetadata{ClientID: "other-client", UserID: "first-user", TokenType: "access", Audience: server.Config.GetResourceIdentifier(), ExpiresAt: time.Now().Add(time.Hour)}))
 	_, _, err := server.validateStoredToken(t.Context(), "old-access")
 	require.NoError(t, err)
@@ -28,6 +32,55 @@ func TestClientDeletionInvalidatesIssuedAccess(t *testing.T) {
 	}
 	_, _, err = server.validateStoredToken(t.Context(), "other-client-access")
 	require.NoError(t, err)
+}
+
+func TestClientRegistrationCheck(t *testing.T) {
+	metadata := preRegisteredClientFixture(t, assertionKey(t, jose.ES256))
+	const (
+		metadataDocument        = "https://client.example.com/metadata.json"
+		retiredMetadataDocument = "https://client.example.com/retired.json"
+	)
+	store := memory.New()
+	t.Cleanup(store.Stop)
+	logger, logs := captureLogger()
+	service, err := NewWithCombined(mock.NewProvider(), store, &Config{
+		Issuer: "https://auth.example.com", PreRegisteredClients: []ClientMetadata{metadata},
+	}, logger, WithAuditor(security.NewAuditor(logger, true)))
+	require.NoError(t, err)
+	for _, clientID := range []string{"stored", "retired", retiredMetadataDocument} {
+		require.NoError(t, store.SaveClient(t.Context(), &storage.Client{ClientID: clientID}))
+	}
+	require.NoError(t, service.DeleteClient(t.Context(), "retired"))
+	require.NoError(t, service.DeleteClient(t.Context(), retiredMetadataDocument))
+
+	for _, testCase := range []struct {
+		name        string
+		clientID    string
+		wantErr     error
+		auditReason string
+	}{
+		{name: "no client", clientID: ""},
+		{name: "pre-registered", clientID: metadata.ClientID},
+		{name: "stored", clientID: "stored"},
+		{name: "client ID metadata document", clientID: metadataDocument},
+		{name: "unknown", clientID: "unknown", wantErr: errInvalidAccessToken, auditReason: "client_unknown"},
+		{name: "retired", clientID: "retired", wantErr: errInvalidAccessToken, auditReason: "client_revoked"},
+		{name: "retired client ID metadata document", clientID: retiredMetadataDocument, wantErr: errInvalidAccessToken, auditReason: "client_revoked"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			logs.Reset()
+			err := service.checkClientRegistration(t.Context(), testCase.clientID)
+			if testCase.wantErr == nil {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, testCase.wantErr)
+			require.True(t, containsAuthFailure(logs.String(), testCase.auditReason))
+		})
+	}
+
+	service.clientStore = unavailableClientStore{store}
+	require.ErrorIs(t, service.checkClientRegistration(t.Context(), "stored"), ErrStorageUnavailable)
 }
 
 type unavailableRevocationStore struct {
@@ -72,6 +125,7 @@ func TestClientDeletionRequiresRevocationSupport(t *testing.T) {
 
 func TestRevocationCannotRevokeAnotherClientsSignedAccess(t *testing.T) {
 	server := newJWTModeServer(t, "https://api.example.com/mcp")
+	registerTestClient(t, server.clientStore, "owner")
 	access, err := server.issueAccessToken(t.Context(), accessTokenIssueParams{UserID: "person", ClientID: "owner", ExpiresAt: time.Now().Add(time.Hour)})
 	require.NoError(t, err)
 	require.NoError(t, server.RevokeToken(t.Context(), access, "different-client", "192.0.2.1"))

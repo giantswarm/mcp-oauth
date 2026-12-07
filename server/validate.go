@@ -626,7 +626,7 @@ func (s *Server) validateIssuedTokenBinding(ctx context.Context, accessToken str
 	if err := s.checkFamilyRevocation(ctx, metadata.FamilyID, metadata.ClientID); err != nil {
 		return err
 	}
-	return s.checkClientRevocation(ctx, metadata.ClientID)
+	return s.checkClientRegistration(ctx, metadata.ClientID)
 }
 
 // TokenMetadata returns the metadata recorded when this server issued
