@@ -16,7 +16,7 @@ func validIDJAGRequest(t *testing.T) IDJAGRequest {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	return IDJAGRequest{TokenExchange: TokenExchangeRequest{TokenEndpoint: "https://dex.test/token", SubjectToken: "person", ConnectorID: "local"}, Issuer: "https://backend.test", TokenEndpoint: "https://backend.test/token", Resource: "https://backend.test/mcp", ClientID: "muster", ClientAssertionSigningKey: key, ClientAssertionKeyID: "key-1"}
+	return IDJAGRequest{TokenExchange: TokenExchangeRequest{TokenEndpoint: "https://dex.test/token", SubjectToken: "person", ConnectorID: "local"}, Issuer: "https://backend.test", TokenEndpoint: "https://backend.test/token", Resource: "https://backend.test/mcp", ClientID: "muster", ClientAssertionSigner: key}
 }
 
 func TestIDJAGClientInvalidRequest(t *testing.T) {
@@ -24,8 +24,7 @@ func TestIDJAGClientInvalidRequest(t *testing.T) {
 		"resource absent":   func(request *IDJAGRequest) { request.Resource = "" },
 		"resource fragment": func(request *IDJAGRequest) { request.Resource += "#" },
 		"endpoint userinfo": func(request *IDJAGRequest) { request.TokenEndpoint = "https://person:password@backend.test/token" },
-		"no key":            func(request *IDJAGRequest) { request.ClientAssertionSigningKey = nil },
-		"no key ID":         func(request *IDJAGRequest) { request.ClientAssertionKeyID = "" },
+		"no key":            func(request *IDJAGRequest) { request.ClientAssertionSigner = nil },
 		"HTTP endpoint":     func(request *IDJAGRequest) { request.TokenEndpoint = "http://backend.test/token" },
 		"issuer fragment":   func(request *IDJAGRequest) { request.Issuer += "#fragment" },
 	} {

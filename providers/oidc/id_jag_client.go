@@ -2,8 +2,8 @@ package oidc
 
 import (
 	"context"
+	"crypto"
 	"crypto/ecdsa"
-	"crypto/elliptic"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,10 +45,34 @@ type IDJAGRequest struct {
 	Resource string
 	// ClientID identifies the pre-registered client at the resource authorization server.
 	ClientID string
-	// ClientAssertionSigningKey authenticates the client with ES256 private_key_jwt.
-	ClientAssertionSigningKey *ecdsa.PrivateKey
-	// ClientAssertionKeyID identifies that key in the client's registered JWKS.
+	// ClientAssertionSigner signs the ES256 private_key_jwt client assertion
+	// (RFC 7523 section 2.2), for example the key of
+	// [github.com/giantswarm/mcp-oauth/security.Encryptor.ClientAssertionSigningKey].
+	ClientAssertionSigner crypto.Signer
+	// ClientAssertionKeyID identifies the signing key in the client's registered
+	// JWKS. Empty means the key's RFC 7638 thumbprint, the kid
+	// [ClientAssertionPublicJWK] publishes.
 	ClientAssertionKeyID string
+	// ClientAssertionSigningKey is ClientAssertionSigner as a private key.
+	//
+	// Deprecated: set ClientAssertionSigner.
+	ClientAssertionSigningKey *ecdsa.PrivateKey
+}
+
+// clientAssertionKey returns the signer and kid of the request's client assertion.
+func (request IDJAGRequest) clientAssertionKey() (crypto.Signer, string, error) {
+	signer := request.ClientAssertionSigner
+	if signer == nil && request.ClientAssertionSigningKey != nil {
+		signer = request.ClientAssertionSigningKey
+	}
+	public, err := ClientAssertionPublicJWK(signer)
+	if err != nil {
+		return nil, "", err
+	}
+	if request.ClientAssertionKeyID != "" {
+		return signer, request.ClientAssertionKeyID, nil
+	}
+	return signer, public.KeyID, nil
 }
 
 // IDJAGClient implements the two legs of the ID-JAG flow: the Token Exchange
@@ -122,7 +146,11 @@ func (client *IDJAGClient) RequestAccessToken(ctx context.Context, request IDJAG
 	if grant == "" {
 		return nil, fmt.Errorf("ID-JAG grant is required")
 	}
-	assertion, err := signClientAssertion(request.ClientAssertionSigningKey, request.ClientAssertionKeyID, request.ClientID, request.Issuer)
+	signer, keyID, err := request.clientAssertionKey()
+	if err != nil {
+		return nil, &IDJAGError{Stage: IDJAGStageClientAuthentication, cause: err}
+	}
+	assertion, err := signClientAssertion(signer, keyID, request.ClientID, request.Issuer)
 	if err != nil {
 		return nil, &IDJAGError{Stage: IDJAGStageClientAuthentication, cause: err}
 	}
@@ -151,8 +179,8 @@ func (client *IDJAGClient) validate(request IDJAGRequest) error {
 	if err := client.exchange.validateTokenEndpoint(request.TokenEndpoint); err != nil {
 		return fmt.Errorf("invalid ID-JAG token endpoint")
 	}
-	if request.ClientID == "" || request.ClientAssertionKeyID == "" || request.ClientAssertionSigningKey == nil || request.ClientAssertionSigningKey.Curve != elliptic.P256() {
-		return fmt.Errorf("ID-JAG requires a client ID, key ID and ES256 P-256 private key")
+	if _, _, err := request.clientAssertionKey(); request.ClientID == "" || err != nil {
+		return fmt.Errorf("ID-JAG requires a client ID and an ES256 P-256 client assertion signing key")
 	}
 	return nil
 }
