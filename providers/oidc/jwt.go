@@ -440,12 +440,12 @@ func GetAudienceFromClaims(claims map[string]any) []string {
 }
 
 // ActorClaim is the RFC 8693 §4.1 act claim decoded from an OIDC token or
-// mcp-oauth-minted access token. Issuer and Subject are optional identity
+// mcp-oauth-issued access token. Issuer and Subject are optional identity
 // fields supplied by the token issuer's actor profile; neither is inferred
 // from the containing token.
 //
 // Act carries the prior actor (RFC 8693 §4.1 nested act): in a multi-hop A2A
-// chain human → agentA → agentB, a token minted for the second hop has
+// chain human → agentA → agentB, a token issued for the second hop has
 // Act = agentB and Act.Act = agentA. Nil at the end of the chain.
 type ActorClaim struct {
 	Issuer  string      `json:"iss,omitempty"`
@@ -491,7 +491,7 @@ type IDTokenClaims struct {
 	Nonce string `json:"nonce,omitempty"`
 
 	// Act is the RFC 8693 §4.1 delegation claim. Non-nil only in tokens that
-	// were minted via a token-exchange with a validated actor_token.
+	// were issued via a token-exchange with a validated actor_token.
 	Act *ActorClaim `json:"act,omitempty"`
 
 	// Scope is the scope claim (RFC 8693 §4.2, RFC 9068 §2.2.3).

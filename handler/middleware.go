@@ -468,7 +468,7 @@ func ScopesFromContext(ctx context.Context) ([]string, bool) {
 // Only a token this server issued — opaque, or a self-issued JWT — can have
 // metadata in the store, so only those are read. A bearer that ValidateToken
 // accepted by signature alone (an SSO-forwarded ID token, a trusted-issuer
-// JWT) was minted elsewhere and is never written to the token store: its
+// JWT) was issued elsewhere and is never written to the token store: its
 // metadata is not looked up at all, and the resource keeps serving it while
 // the store is down. nil without an error is that steady state, and the
 // miss of an issued token whose store keeps no metadata; both log at DEBUG
@@ -491,7 +491,7 @@ func (h *Handler) getTokenMetadata(ctx context.Context, accessToken string, user
 	return metadata, nil
 }
 
-// issuedByThisServer reports whether the validated bearer was minted by this
+// issuedByThisServer reports whether the validated bearer was issued by this
 // server (the opaque OAuth path or a self-issued JWT) rather than forwarded
 // from another issuer (an SSO ID token, a trusted-issuer JWT).
 func issuedByThisServer(userInfo *providers.UserInfo) bool {

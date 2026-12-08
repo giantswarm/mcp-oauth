@@ -520,7 +520,7 @@ func (s *Server) saveTokenPairMetadata(ctx context.Context, accessToken, refresh
 }
 
 // saveIDTokenMetadata records session attributes for the upstream id_token
-// returned alongside a minted access/refresh pair.
+// returned alongside an issued access/refresh pair.
 // Expiry follows the id_token's own exp claim when that is in the future;
 // otherwise base.ExpiresAt (the access-token expiry) is kept for retention.
 // This metadata does not authorize the token. JKT is empty because the

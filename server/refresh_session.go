@@ -17,7 +17,7 @@ import (
 // (e.g. when a cached ID token has expired and the caller is about to
 // forward it).
 //
-// Returns the newly minted mcp access/refresh token pair; the fresh
+// Returns the newly issued mcp access/refresh token pair; the fresh
 // upstream provider id_token rides along as an Extra — the caller can
 // extract it via [ExtractIDToken] for SSO-forwarding flows.
 //
@@ -72,7 +72,7 @@ import (
 // any caller that cannot deliver the rotated token to the actual client
 // (giantswarm/giantswarm#37164). Use [Server.RefreshSessionProvider] for
 // background/provider-only refresh. RefreshSession remains only for
-// in-process callers that both need a newly minted access token and can
+// in-process callers that both need a newly issued access token and can
 // hand the rotated refresh token back to the client.
 func (s *Server) RefreshSession(ctx context.Context, familyID string) (*oauth2.Token, error) {
 	if err := s.requireAuthorizationServer(); err != nil {

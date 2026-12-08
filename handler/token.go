@@ -113,7 +113,7 @@ func (h *Handler) writeUnsupportedGrantType(w http.ResponseWriter, r *http.Reque
 // recordTokenFailure records a token-endpoint failure metric labelled by
 // grant_type + RFC 6749 error_code. Unknown grant_types are coerced to
 // "unknown" to bound label cardinality (a malformed client request with
-// grant_type=<random> would otherwise mint a fresh series per probe).
+// grant_type=<random> would otherwise create a fresh series per probe).
 func (h *Handler) recordTokenFailure(ctx context.Context, grantType, errorCode string) {
 	switch grantType {
 	case grantTypeAuthorizationCode, grantTypeRefreshToken, "client_credentials", "password", server.GrantTypeTokenExchange, server.GrantTypeJWTBearer:

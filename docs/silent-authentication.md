@@ -492,7 +492,7 @@ A forwarded ID token is accepted by every server that trusts its audience. Where
 ### Preconditions
 
 1. The configured `providers.Provider` implements `providers.JWKSProvider`. GitHub's provider does not qualify (OAuth 2.0 only) — the function returns a clear error in that case.
-2. `Config.TrustedAudiences` contains the audience the upstream IdP minted the token for.
+2. `Config.TrustedAudiences` contains the audience the upstream IdP issued the token for.
 3. The provider's `IssuerURL()` matches the JWT's `iss` claim (the signature check requires this anyway).
 
 ### Usage

@@ -92,7 +92,7 @@ func TestValidateToken_ReturnedIDTokenMetadataDoesNotAuthorize(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			srv, store, provider := setupFlowTestServer(t)
 			idToken := makeIDTokenWithExpiry(t, "user-id-meta", test.expiresAt)
-			_, _ = mintTokensWithIDToken(t, srv, store, provider, idToken)
+			_, _ = issueTokensWithIDToken(t, srv, store, provider, idToken)
 			metadata, err := srv.TokenMetadata(t.Context(), idToken)
 			require.NoError(t, err)
 			require.NotEmpty(t, metadata.FamilyID)
@@ -123,9 +123,9 @@ func TestValidateToken_SharedIDTokenCannotBypassDPoP(t *testing.T) {
 	srv, store, provider := setupFlowTestServer(t)
 	srv.Config.AllowRefreshTokenRotation = true
 	firstIDToken := makeIDTokenWithExpiry(t, "user-id-meta", time.Now().Add(time.Hour))
-	bearerPair, bearerClientID := mintTokensWithIDToken(t, srv, store, provider, firstIDToken)
+	bearerPair, bearerClientID := issueTokensWithIDToken(t, srv, store, provider, firstIDToken)
 	sharedIDToken := makeIDTokenWithExpiry(t, "user-id-meta", time.Now().Add(2*time.Hour))
-	boundPair, _ := mintTokensWithIDTokenAndDPoP(t, srv, store, provider, sharedIDToken, "bound-key")
+	boundPair, _ := issueTokensWithIDTokenAndDPoP(t, srv, store, provider, sharedIDToken, "bound-key")
 	provider.ValidateTokenFunc = setupValidTokenProvider()
 
 	_, err := srv.ValidateToken(t.Context(), sharedIDToken)

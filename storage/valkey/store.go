@@ -726,7 +726,7 @@ func (s *Store) keyOf(namespace string, parts ...string) string {
 	return b.String()
 }
 
-// Keys for server-minted, length-bounded values (codes, states, client IDs) remain
+// Keys for server-generated, length-bounded values (codes, states, client IDs) remain
 // unhashed so SCAN patterns stay human-readable.
 func (s *Store) clientKey(clientID string) string     { return s.keyOf("client", clientID) }
 func (s *Store) clientIPKey(ip string) string         { return s.keyOf("client", "ip", ip) }

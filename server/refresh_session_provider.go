@@ -20,7 +20,7 @@ var ErrRefreshTokenFamilyNoUserID = errors.New("refresh token family carries no 
 // RefreshSessionProvider refreshes ONLY the upstream provider (IdP) token for
 // the session identified by familyID (the provider token is shared per-user,
 // so familyID resolves the owning user and scopes the callback) and fires TokenRefreshHandler with the
-// result — WITHOUT rotating the client-facing mcp refresh token, minting a new
+// result — WITHOUT rotating the client-facing mcp refresh token, starting a new
 // family generation, or issuing a new mcp access token. It is the
 // background-safe sibling of [Server.RefreshSession].
 //

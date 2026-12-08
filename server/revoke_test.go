@@ -1380,14 +1380,14 @@ func TestServer_SetSessionRevocationHandler(t *testing.T) {
 	}
 }
 
-// TestServer_RevokeToken_FamilylessRefreshTokenCannotMintAfterRevocation
+// TestServer_RevokeToken_FamilylessRefreshTokenCannotRefreshAfterRevocation
 // verifies the RFC 7009 hard-delete of the presented refresh-token record in
 // the unified layout: a refresh token WITHOUT family metadata (family writes
 // are best-effort at issuance) must be unusable for the refresh grant after
-// revocation. Before the fix, RevokeToken only removed the provider-token
-// reference — which the refresh grant never consults — so a "revoked"
-// family-less refresh token kept minting access tokens indefinitely.
-func TestServer_RevokeToken_FamilylessRefreshTokenCannotMintAfterRevocation(t *testing.T) {
+// revocation. Removing only the provider-token reference is not enough: the
+// refresh grant never consults it, so the revoked refresh token would keep
+// obtaining new access tokens (RFC 6749 §6).
+func TestServer_RevokeToken_FamilylessRefreshTokenCannotRefreshAfterRevocation(t *testing.T) {
 	ctx := context.Background()
 	srv, store, provider := setupFlowTestServer(t)
 
@@ -1417,7 +1417,7 @@ func TestServer_RevokeToken_FamilylessRefreshTokenCannotMintAfterRevocation(t *t
 	seedFamilyless(controlRT)
 	seedFamilyless(revokedRT)
 
-	// Positive control: an un-revoked family-less refresh token mints.
+	// Positive control: an un-revoked family-less refresh token is accepted.
 	_, err := srv.RefreshAccessToken(ctx, controlRT, clientID)
 	require.NoError(t, err, "control refresh grant must succeed — otherwise the negative assertion below proves nothing")
 
@@ -1431,7 +1431,7 @@ func TestServer_RevokeToken_FamilylessRefreshTokenCannotMintAfterRevocation(t *t
 
 	// And the refresh grant must reject it.
 	_, err = srv.RefreshAccessToken(ctx, revokedRT, clientID)
-	require.Error(t, err, "revoked family-less refresh token must not mint access tokens")
+	require.Error(t, err, "revoked family-less refresh token must be refused")
 	require.ErrorIs(t, err, errInvalidGrant)
 }
 

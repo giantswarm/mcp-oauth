@@ -411,7 +411,7 @@ func TestHandler_ServeToken_RefreshGrant(t *testing.T) {
 				require.NotEmpty(t, response.AccessToken)
 				require.NotEmpty(t, response.RefreshToken)
 				if tc.assertRotation && seededRefreshToken != "" {
-					require.NotEqual(t, seededRefreshToken, response.RefreshToken, "rotation must mint a new refresh token")
+					require.NotEqual(t, seededRefreshToken, response.RefreshToken, "rotation must issue a new refresh token")
 				}
 				require.Equal(t, tokenTypeBearer, response.TokenType)
 			}

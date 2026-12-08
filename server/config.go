@@ -874,7 +874,7 @@ type Config struct {
 	TokenExchangeClientAudiences map[string][]string
 
 	// TokenExchangeAllowedResources caps the RFC 8707 resource values that the
-	// self-issued RFC 8693 flow (Server.SelfIssuedExchange) will mint a token
+	// self-issued RFC 8693 flow (Server.SelfIssuedExchange) will issue a token
 	// for. When non-empty, a request whose resource is not in this list is
 	// rejected with invalid_target (RFC 8693 §2.2.2). The server's own
 	// ResourceIdentifier is always permitted, so a request that omits resource
