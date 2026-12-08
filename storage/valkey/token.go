@@ -291,8 +291,8 @@ func (s *Store) SaveRefreshToken(ctx context.Context, refreshToken, userID strin
 // (server.resolveRefreshGrant), and the unified layout is a hard cutover with
 // no legacy read-fallback (v1.1.0 deploy note: leftover old-layout keys are
 // never read). If this check accepted a legacy key that the consume script
-// cannot see, a refresh grant would pass validation, burn the provider's
-// single-use refresh rotation upstream, and then fail the atomic consume as
+// cannot see, a refresh grant would pass validation, rotate the provider's
+// single-use refresh token upstream, and then fail the atomic consume as
 // NOT_FOUND — tripping reuse detection for a token that was never reused.
 func (s *Store) GetRefreshTokenInfo(ctx context.Context, refreshToken string) (string, error) {
 	return s.getUserIDByKey(ctx, "get_refresh_token_info", s.refreshTokenKey(refreshToken), "get refresh token info")

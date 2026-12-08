@@ -962,7 +962,7 @@ func (s *Server) saveUserInfoAndToken(ctx context.Context, userInfo *providers.U
 		// an RT-less login never strips the one credential every session's
 		// refresh depends on — and is skipped entirely when the per-user
 		// refresh lock is unavailable, so it can never resurrect a refresh
-		// token an in-flight rotation is about to burn. See
+		// token an in-flight rotation is about to invalidate. See
 		// saveLoginProviderToken.
 		if err := s.saveLoginProviderToken(ctx, upts, userInfo.ID, providerToken); err != nil {
 			return s.providerTokenStorageFailure(ctx, userInfo, "save_token_by_id", "save shared provider token", err)
@@ -1029,9 +1029,10 @@ const loginProviderTokenLockWait = 2 * time.Second
 // coordinated refresh is mid-flight at the provider (the winner holds the
 // lock for up to providerRefreshWaitTimeout, longer than we wait), then land
 // after the winner's write-back and resurrect a refresh token the provider's
-// single-use rotation has already burned — stranding every session until an
+// single-use rotation has already invalidated — stranding every session until an
 // RT-carrying re-login. Skipping loses nothing essential: the existing entry
-// keeps its refresh token and can obtain its own access token.
+// keeps its refresh token, which the next provider refresh exchanges for a
+// new access token.
 func (s *Server) saveLoginProviderToken(ctx context.Context, upts storage.UserProviderTokenStore, userID string, providerToken *oauth2.Token) error {
 	release, locked := s.acquireProviderRefreshLockForLogin(ctx, userID)
 	defer release()
