@@ -277,8 +277,8 @@ func (s *Server) refreshSharedProviderToken(ctx context.Context, upts providerTo
 
 // refreshAndStoreSharedProviderToken performs the actual provider round-trip
 // and persists the rotated token as the user's shared entry. The write-back
-// MUST succeed before the token is handed out: returning a rotated token that
-// siblings cannot see would strand them on the rotated-away refresh token.
+// MUST succeed before the token is returned: a rotated token that
+// siblings cannot see would strand them on the invalidated refresh token.
 //
 // This is the coordinated refresh's ONE detach point: once the provider is
 // asked to rotate the credential, aborting on caller cancellation would risk
