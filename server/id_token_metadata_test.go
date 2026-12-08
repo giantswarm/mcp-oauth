@@ -40,15 +40,15 @@ func makeIDTokenWithExpiry(t *testing.T, subject string, expiresAt time.Time) st
 	return encode(headerBytes) + "." + encode(payloadBytes) + ".sig"
 }
 
-// mintTokensWithIDToken runs the full authorization-code flow with the mock
+// issueTokensWithIDToken runs the full authorization-code flow with the mock
 // provider returning idToken alongside its access/refresh pair, and returns
 // the token response together with the registered client ID.
-func mintTokensWithIDToken(t *testing.T, srv *Server, store *memory.Store, provider *mock.Provider, idToken string) (*oauth2.Token, string) {
+func issueTokensWithIDToken(t *testing.T, srv *Server, store *memory.Store, provider *mock.Provider, idToken string) (*oauth2.Token, string) {
 	t.Helper()
-	return mintTokensWithIDTokenAndDPoP(t, srv, store, provider, idToken, "")
+	return issueTokensWithIDTokenAndDPoP(t, srv, store, provider, idToken, "")
 }
 
-func mintTokensWithIDTokenAndDPoP(t *testing.T, srv *Server, store *memory.Store, provider *mock.Provider, idToken, dpopJKT string) (*oauth2.Token, string) {
+func issueTokensWithIDTokenAndDPoP(t *testing.T, srv *Server, store *memory.Store, provider *mock.Provider, idToken, dpopJKT string) (*oauth2.Token, string) {
 	t.Helper()
 	ctx := t.Context()
 
@@ -100,7 +100,7 @@ func TestExchangeAuthorizationCode_IDTokenMetadataSharesFamilySession(t *testing
 
 	idTokenExpiry := time.Now().Add(30 * time.Minute)
 	issuedIDToken := makeIDTokenWithExpiry(t, "user-id-meta", idTokenExpiry)
-	token, _ := mintTokensWithIDToken(t, srv, store, provider, issuedIDToken)
+	token, _ := issueTokensWithIDToken(t, srv, store, provider, issuedIDToken)
 
 	require.Equal(t, issuedIDToken, token.Extra("id_token"))
 
@@ -123,7 +123,7 @@ func TestExchangeAuthorizationCode_IDTokenMetadataExpiryFallsBackToAccessToken(t
 	srv, store, provider := setupFlowTestServer(t)
 
 	issuedIDToken := makeIDTokenWithExpiry(t, "user-no-exp", time.Time{})
-	token, _ := mintTokensWithIDToken(t, srv, store, provider, issuedIDToken)
+	token, _ := issueTokensWithIDToken(t, srv, store, provider, issuedIDToken)
 
 	accessMeta, err := store.GetTokenMetadata(token.AccessToken)
 	require.NoError(t, err)
@@ -142,7 +142,7 @@ func TestExchangeAuthorizationCode_IDTokenMetadataExpiryFallsBackWhenAlreadyExpi
 	// unbounded SET, leaking a permanent key. The expiry falls back to the
 	// access-token expiry, which is always a server-computed future instant.
 	expiredIDToken := makeIDTokenWithExpiry(t, "user-expired-exp", time.Now().Add(-time.Hour))
-	token, _ := mintTokensWithIDToken(t, srv, store, provider, expiredIDToken)
+	token, _ := issueTokensWithIDToken(t, srv, store, provider, expiredIDToken)
 
 	accessMeta, err := store.GetTokenMetadata(token.AccessToken)
 	require.NoError(t, err)
@@ -159,14 +159,14 @@ func TestRefreshAccessToken_IDTokenMetadataStableAcrossRotation(t *testing.T) {
 	srv.Config.RefreshTokenTTL = 86400
 	// The per-user single-flight coordinator only talks to the upstream
 	// provider when the shared provider token is due for refresh
-	// (isProviderTokenFresh). The mock mints a provider token ~1h out, so raise
+	// (isProviderTokenFresh). The mock issues a provider token ~1h out, so raise
 	// the refresh threshold above that to force a genuine upstream rotation and
 	// exercise the rotated id_token path; otherwise the shared entry is reused
-	// and no new id_token is minted.
+	// and no new id_token is issued.
 	srv.Config.TokenRefreshThreshold = 7200
 
 	firstIDToken := makeIDTokenWithExpiry(t, "user-rotation", time.Now().Add(30*time.Minute))
-	token, clientID := mintTokensWithIDToken(t, srv, store, provider, firstIDToken)
+	token, clientID := issueTokensWithIDToken(t, srv, store, provider, firstIDToken)
 
 	firstIDMeta, err := store.GetTokenMetadata(firstIDToken)
 	require.NoError(t, err)

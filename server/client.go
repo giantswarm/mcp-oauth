@@ -262,7 +262,7 @@ func generateClientSecret(clientType string) (string, string, error) {
 	return clientSecret, string(hash), nil
 }
 
-// GenerateRegistrationAccessToken mints a high-entropy per-client registration
+// GenerateRegistrationAccessToken generates a high-entropy per-client registration
 // access token (RFC 7592) and returns the plaintext and its bcrypt hash.
 func GenerateRegistrationAccessToken() (plaintext, hash string, err error) {
 	token := generateRandomToken()

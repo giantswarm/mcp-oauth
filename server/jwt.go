@@ -47,7 +47,7 @@ func (s *Server) looksLikeSelfIssuedJWT(tokenString string) bool {
 }
 
 // validateSelfIssuedJWT verifies a bearer that this server (or a peer
-// sharing the same Config.Issuer and signing key) minted. The validation
+// sharing the same Config.Issuer and signing key) issued. The validation
 // pipeline is the security boundary for JWT-mode access tokens:
 //
 //  1. Signature (alg+kid pinned to the configured signing key)

@@ -532,7 +532,7 @@ const minClientNonceLength = 24
 // resolveAuthorizationNonce returns the nonce to persist with the
 // AuthorizationState and the authOpts forwarded to the upstream IdP. Non-OIDC
 // scopes drop the nonce; OIDC scopes reuse a sufficiently long client value
-// or mint a server-side replacement.
+// or generate a server-side replacement.
 //
 // Caller-visible behaviour: a client-supplied nonce shorter than
 // [minClientNonceLength] is silently replaced with a server-generated value.
@@ -559,21 +559,21 @@ func (s *Server) resolveAuthorizationNonce(clientID, scope string, authOpts *pro
 				paramClientID, clientID,
 				"client_nonce_length", len(authOpts.Nonce),
 				"min_required", minClientNonceLength)
-			minted := generateRandomToken()
+			generated := generateRandomToken()
 			amended := *authOpts
-			amended.Nonce = minted
-			return minted, &amended
+			amended.Nonce = generated
+			return generated, &amended
 		}
 		return authOpts.Nonce, authOpts
 	}
 
-	minted := generateRandomToken()
+	generated := generateRandomToken()
 	if authOpts == nil {
-		return minted, &providers.AuthorizationURLOptions{Nonce: minted}
+		return generated, &providers.AuthorizationURLOptions{Nonce: generated}
 	}
 	amended := *authOpts
-	amended.Nonce = minted
-	return minted, &amended
+	amended.Nonce = generated
+	return generated, &amended
 }
 
 // HandleProviderCallback handles the callback from the OAuth provider
@@ -1031,7 +1031,7 @@ const loginProviderTokenLockWait = 2 * time.Second
 // after the winner's write-back and resurrect a refresh token the provider's
 // single-use rotation has already burned — stranding every session until an
 // RT-carrying re-login. Skipping loses nothing essential: the existing entry
-// keeps its refresh token and can mint its own access token.
+// keeps its refresh token and can obtain its own access token.
 func (s *Server) saveLoginProviderToken(ctx context.Context, upts storage.UserProviderTokenStore, userID string, providerToken *oauth2.Token) error {
 	release, locked := s.acquireProviderRefreshLockForLogin(ctx, userID)
 	defer release()
@@ -1482,7 +1482,7 @@ func (s *Server) generateAndStoreTokens(ctx context.Context, authCode *storage.A
 	// references to the user's shared provider-token entry (written at
 	// provider-callback time) rather than private copies of it — the code's
 	// captured ProviderToken is NOT written back, since a concurrent session
-	// may have rotated the shared entry after this code was minted and a
+	// may have rotated the shared entry after this code was issued and a
 	// write-back would clobber the fresh credential with a stale one.
 	if err := s.storeRefreshedProviderToken(ctx, authCode.UserID, accessToken, refreshToken, authCode.ProviderToken, refreshExpiry); err != nil {
 		return nil, err
