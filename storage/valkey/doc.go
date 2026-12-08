@@ -95,6 +95,13 @@
 // error. Errors that waiting cannot resolve (a wrong password, a TLS failure,
 // an invalid address) fail at once.
 //
+// # Third-Party Grants
+//
+// [Store.ThirdPartyGrantStore] returns a thirdparty.GrantStore on the same
+// client, ACL user and key prefix, under {prefix}thirdparty:. It stores each
+// grant as the caller sealed it, with a compare-and-swap and a
+// compare-and-delete in Lua, and a refresh lock per grant.
+//
 // # Security Considerations
 //
 //   - All tokens are stored with TTLs to prevent unbounded growth
