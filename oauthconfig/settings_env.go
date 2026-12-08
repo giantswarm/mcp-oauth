@@ -43,7 +43,7 @@ func SettingsFromEnvWithPrefix(prefix string) (Settings, error) {
 // lookup and leaves the process environment unchanged:
 //
 //	settings, err := oauthconfig.SettingsFromLookup("OAUTH_", func(name string) (string, bool) {
-//		if value, ok := os.LookupEnv(name); ok {
+//		if value := os.Getenv(name); value != "" {
 //			return value, true
 //		}
 //		if name == "OAUTH_ISSUER" {

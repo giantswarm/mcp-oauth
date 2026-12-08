@@ -34,9 +34,8 @@ func ProviderFromEnv() (providers.Provider, error) {
 // ProviderFromEnvWithPrefix is [ProviderFromEnv] with a caller-supplied prefix.
 // See [FromEnvWithPrefix] for the convention.
 func ProviderFromEnvWithPrefix(prefix string) (providers.Provider, error) {
-	env := processEnvironment
 	var settings Settings
-	if err := env.providerSettingsFromEnv(prefix, &settings); err != nil {
+	if err := processEnvironment.providerSettingsFromEnv(prefix, &settings); err != nil {
 		return nil, err
 	}
 	return configuredProvider(settings)
@@ -99,8 +98,7 @@ func DexFromEnv() (providers.Provider, error) {
 
 // DexFromEnvWithPrefix is [DexFromEnv] with a caller-supplied prefix.
 func DexFromEnvWithPrefix(prefix string) (providers.Provider, error) {
-	env := processEnvironment
-	configuration, err := env.dexConfigFromEnv(prefix)
+	configuration, err := processEnvironment.dexConfigFromEnv(prefix)
 	if err != nil {
 		return nil, err
 	}
@@ -178,8 +176,7 @@ func GoogleFromEnv() (providers.Provider, error) {
 
 // GoogleFromEnvWithPrefix is [GoogleFromEnv] with a caller-supplied prefix.
 func GoogleFromEnvWithPrefix(prefix string) (providers.Provider, error) {
-	env := processEnvironment
-	configuration, err := env.googleConfigFromEnv(prefix)
+	configuration, err := processEnvironment.googleConfigFromEnv(prefix)
 	if err != nil {
 		return nil, err
 	}
@@ -241,8 +238,7 @@ func GitHubFromEnv() (providers.Provider, error) {
 
 // GitHubFromEnvWithPrefix is [GitHubFromEnv] with a caller-supplied prefix.
 func GitHubFromEnvWithPrefix(prefix string) (providers.Provider, error) {
-	env := processEnvironment
-	configuration, err := env.githubConfigFromEnv(prefix)
+	configuration, err := processEnvironment.githubConfigFromEnv(prefix)
 	if err != nil {
 		return nil, err
 	}

@@ -25,8 +25,7 @@ func NewRequestStateSealerFromEnv() (*requeststate.Sealer, error) {
 // NewRequestStateSealerFromEnvWithPrefix is [NewRequestStateSealerFromEnv]
 // with a caller-supplied prefix. See [FromEnvWithPrefix] for the convention.
 func NewRequestStateSealerFromEnvWithPrefix(prefix string) (*requeststate.Sealer, error) {
-	env := processEnvironment
-	sealer, err := env.deprecatedRequestStateSealerFromEnv(prefix)
+	sealer, err := processEnvironment.deprecatedRequestStateSealerFromEnv(prefix)
 	if err != nil || sealer != nil {
 		return sealer, err
 	}

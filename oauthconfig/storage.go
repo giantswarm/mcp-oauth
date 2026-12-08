@@ -51,8 +51,7 @@ func StorageFromEnv(enc *security.Encryptor, inst *instrumentation.Instrumentati
 // StorageFromEnvWithPrefix("MUSTER_OAUTH_", enc, inst, logger) reads
 // MUSTER_OAUTH_STORAGE_BACKEND and MUSTER_OAUTH_VALKEY_*.
 func StorageFromEnvWithPrefix(prefix string, enc *security.Encryptor, inst *instrumentation.Instrumentation, logger *slog.Logger) (storage.Combined, func() error, error) {
-	env := processEnvironment
-	configuration, err := env.storageConfigFromEnv(prefix)
+	configuration, err := processEnvironment.storageConfigFromEnv(prefix)
 	if err != nil {
 		return nil, nil, err
 	}
