@@ -135,6 +135,9 @@ func (g *thirdPartyGrantStore) AcquireRefreshLock(_ context.Context, key thirdpa
 }
 
 func (g *thirdPartyGrantStore) ReleaseRefreshLock(_ context.Context, key thirdparty.GrantKey, lockValue string) error {
+	if err := key.Validate(); err != nil {
+		return err
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.locks.release(key, lockValue)

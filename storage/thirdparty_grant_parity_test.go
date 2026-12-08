@@ -106,6 +106,25 @@ func TestThirdPartyGrantStore_BackendParity(t *testing.T) {
 				}, 2*time.Second, 10*time.Millisecond)
 			})
 
+			t.Run("ttl_zero_clears_ttl", func(t *testing.T) {
+				grants := requireThirdPartyGrantStore(t, b.factory(t))
+				ctx := t.Context()
+
+				require.NoError(t, grants.Save(ctx, alice, []byte("v1"), 50*time.Millisecond))
+				require.NoError(t, grants.Save(ctx, alice, []byte("v2"), 0))
+				_, swapped, err := grants.CompareAndSwap(ctx, alice, []byte("v2"), []byte("v3"), 50*time.Millisecond)
+				require.NoError(t, err)
+				require.True(t, swapped)
+				_, swapped, err = grants.CompareAndSwap(ctx, alice, []byte("v3"), []byte("v4"), 0)
+				require.NoError(t, err)
+				require.True(t, swapped)
+
+				time.Sleep(150 * time.Millisecond)
+				got, err := grants.Get(ctx, alice)
+				require.NoError(t, err, "a write with ttl 0 keeps the grant")
+				require.Equal(t, []byte("v4"), got)
+			})
+
 			t.Run("compare_and_swap", func(t *testing.T) {
 				grants := requireThirdPartyGrantStore(t, b.factory(t))
 				ctx := t.Context()

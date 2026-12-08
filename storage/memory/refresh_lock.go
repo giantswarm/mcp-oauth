@@ -18,16 +18,16 @@ import (
 // acquire/release semantics as the cross-pod Valkey implementation so the
 // coordination layer and the parity tests treat both identically.
 
-// providerRefreshLock is one held lock: the owner's random value and the
+// refreshLock is one held lock: the holder's random value and the
 // instant the lock self-expires.
-type providerRefreshLock struct {
+type refreshLock struct {
 	value     string
 	expiresAt time.Time
 }
 
 // refreshLocks is a set of try-locks that expire on their own. Its callers
 // hold the mutex that guards it.
-type refreshLocks[K comparable] map[K]providerRefreshLock
+type refreshLocks[K comparable] map[K]refreshLock
 
 // acquire takes the lock for key unless an unexpired holder has it; an
 // expired lock is replaced, so a crashed holder self-heals.
@@ -41,7 +41,7 @@ func (l refreshLocks[K]) acquire(key K, ttl time.Duration) (string, bool, error)
 	if err != nil {
 		return "", false, fmt.Errorf("failed to generate lock value: %w", err)
 	}
-	l[key] = providerRefreshLock{value: lockValue, expiresAt: time.Now().Add(ttl)}
+	l[key] = refreshLock{value: lockValue, expiresAt: time.Now().Add(ttl)}
 	return lockValue, true, nil
 }
 

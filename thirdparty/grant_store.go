@@ -40,9 +40,12 @@ func (k GrantKey) Validate() error {
 // seals nor opens a grant: callers seal, and compare the exact bytes Get
 // returned, never a value sealed again.
 //
-// A ttl of 0 keeps a grant until it is deleted. Apart from ErrGrantNotFound
-// and an invalid key or argument, an error means the store could not be
-// reached and the call may be retried.
+// A ttl of 0 keeps a grant until it is deleted, and a write with a ttl of 0
+// clears the ttl an earlier write set. Apart from ErrGrantNotFound and an
+// invalid key or argument, an error means the store could not be reached
+// and the call may be retried. Test for a missing grant with errors.Is and
+// ErrGrantNotFound: storage.IsTransientError does not know this sentinel
+// and reports it as transient.
 type GrantStore interface {
 	// Get returns the sealed grant for key, or ErrGrantNotFound.
 	Get(ctx context.Context, key GrantKey) ([]byte, error)

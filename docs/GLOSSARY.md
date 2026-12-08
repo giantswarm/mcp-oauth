@@ -18,6 +18,10 @@ _Avoid_: Code redemption.
 This library's name, not a specification's, for the authorization code `Server.StartIdentityFlow` issues to a return URL on the issuer's origin. It grants nothing: the token endpoint refuses it, and `Server.ExchangeIdentityCode` exchanges it for the subject of the account that signed in.
 _Avoid_: Authorization code, ID token.
 
+**Third-party grant**:
+The tokens a server holds for one resource owner as the OAuth client of a third-party authorization server, such as GitHub, with what it records about them. MCP's URL mode elicitation calls them the third-party tokens the server stores bound to the user's identity. Keyed by the owner's `iss_sub` and the server's client registration (`thirdparty.GrantKey`).
+_Avoid_: Authorization grant (RFC 6749 section 1.3, the credential a client exchanges for an access token), provider token (the token of the identity provider a person signs in with).
+
 **Client ID Metadata Document**:
 A document describing an OAuth client whose identifier is the document's URL. A preregistered document is supplied out of band instead of fetched.
 _Avoid_: Fixed-ID client registration.

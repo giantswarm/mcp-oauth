@@ -1,6 +1,7 @@
 package valkey
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -159,7 +160,7 @@ func (g thirdPartyGrantStore) CompareAndSwap(ctx context.Context, key thirdparty
 	if status, statusErr := result[0].AsInt64(); statusErr != nil {
 		return nil, false, fmt.Errorf("failed to compare and swap third-party grant: %w", statusErr)
 	} else if status == 1 {
-		return next, true, nil
+		return bytes.Clone(next), true, nil
 	}
 	if len(result) < 2 {
 		return nil, false, nil

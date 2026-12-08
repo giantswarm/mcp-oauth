@@ -1,7 +1,9 @@
-// Package thirdparty lets a server hold a person's grant as the OAuth 2.0
-// client (RFC 6749) of a third-party authorization server, such as GitHub,
-// as the URL mode elicitation of MCP 2026-07-28 requires of a server that
-// calls a third-party API for its user.
+// Package thirdparty lets a server keep a person's third-party grant: the
+// tokens the server holds as the OAuth 2.0 client (RFC 6749) of a
+// third-party authorization server, such as GitHub. This is the URL mode
+// elicitation pattern of MCP 2026-07-28: the server stores the third-party
+// tokens bound to the user's identity, and never passes them to the MCP
+// client.
 //
 // A grant belongs to one resource owner and one client: [GrantKey] names the
 // owner by its RFC 9493 iss_sub pair, never by a mapped username, which can
