@@ -1384,9 +1384,9 @@ func TestServer_SetSessionRevocationHandler(t *testing.T) {
 // verifies the RFC 7009 hard-delete of the presented refresh-token record in
 // the unified layout: a refresh token WITHOUT family metadata (family writes
 // are best-effort at issuance) must be unusable for the refresh grant after
-// revocation. Before the fix, RevokeToken only removed the provider-token
-// reference — which the refresh grant never consults — so a "revoked"
-// family-less refresh token was still exchanged for access tokens indefinitely.
+// revocation. Removing only the provider-token reference is not enough: the
+// refresh grant never consults it, so the revoked refresh token would keep
+// obtaining new access tokens (RFC 6749 §6).
 func TestServer_RevokeToken_FamilylessRefreshTokenCannotRefreshAfterRevocation(t *testing.T) {
 	ctx := context.Background()
 	srv, store, provider := setupFlowTestServer(t)
