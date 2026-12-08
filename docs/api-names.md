@@ -11,6 +11,7 @@ Client authentication assertions and ID-JAG authorization grants are separate cr
 | `(*valkey.Store).ClientAssertionReplayStore` | `(*valkey.Store).AssertionReplayStore` |
 | `Config.PreRegisteredClientMetadata` | `Config.PreRegisteredClientIDMetadataDocuments` |
 | `OAUTH_PRE_REGISTERED_CLIENT_METADATA` | `OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS` |
+| `(*security.Encryptor).AccessTokenSigningKey` | `(*security.Encryptor).AccessTokenSigner` |
 
 The deprecated replay type is an alias, and its constructors and option delegate to the preferred APIs. Custom stores exposing the old replay capability remain supported. An explicit replay-store option takes precedence; otherwise, the token store is checked before the client store, preferring the new capability within each store. Valkey keeps the same record namespace so replicas using either API share replay protection.
 

@@ -99,7 +99,7 @@ With `OAUTH_ACCESS_TOKEN_FORMAT=jwt` (or `Server.AccessTokenFormat` set to
 1. the configured key: `OAUTH_ACCESS_TOKEN_SIGNING_KEY[_FILE]` or
    `Server.AccessTokenSigningKey`;
 2. else a P-256 key derived from the encryption key
-   (`security.Encryptor.AccessTokenSigningKey`, HKDF-SHA256 with a fixed,
+   (`security.Encryptor.AccessTokenSigner`, HKDF-SHA256 with a fixed,
    versioned label), so every replica sharing the encryption key signs with the
    same key and its tokens survive restarts. Valkey storage takes this
    path when no signing key is configured, as it requires the encryption key;

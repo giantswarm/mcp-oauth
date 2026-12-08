@@ -75,8 +75,8 @@ func applyAccessTokenSigningKey(encryptor *security.Encryptor, configuration *se
 		return nil
 	}
 	if configuration.AccessTokenSigningKey == nil {
-		if key, ok := encryptor.AccessTokenSigningKey(); ok {
-			configuration.AccessTokenSigningKey = key
+		if signer, ok := encryptor.AccessTokenSigner(); ok {
+			configuration.AccessTokenSigningKey = signer
 		} else {
 			key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 			if err != nil {

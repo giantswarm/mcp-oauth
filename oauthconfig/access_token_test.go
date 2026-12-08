@@ -56,12 +56,12 @@ func newEncryptor(t *testing.T) *security.Encryptor {
 
 func TestSetupDerivesTheAccessTokenSigningKeyFromTheEncryptionKey(t *testing.T) {
 	encryptor := newEncryptor(t)
-	derived, ok := encryptor.AccessTokenSigningKey()
+	derived, ok := encryptor.AccessTokenSigner()
 	require.True(t, ok)
 
 	config := setupConfig(t, jwtSettings(encryptor))
 
-	require.True(t, derived.Equal(config.AccessTokenSigningKey))
+	require.Same(t, derived, config.AccessTokenSigningKey)
 	require.Equal(t, thumbprint(t, derived), config.AccessTokenSigningKeyID)
 	require.Equal(t, server.SigningAlgorithmES256, config.AccessTokenSigningAlgorithm)
 }

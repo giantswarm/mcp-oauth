@@ -2,9 +2,11 @@ package security
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"io"
@@ -865,7 +867,9 @@ func TestAccessTokenSigningKeyIsPinned(t *testing.T) {
 	encryptor, err := NewEncryptor([]byte("0123456789abcdef0123456789ABCDEF")) // #nosec G101 gitleaks:allow -- a test value
 	require.NoError(t, err)
 
-	key, ok := encryptor.AccessTokenSigningKey()
+	signer, ok := encryptor.AccessTokenSigner()
+	require.True(t, ok)
+	key, ok := signer.(*ecdsa.PrivateKey)
 	require.True(t, ok)
 	require.Equal(t, elliptic.P256(), key.Curve)
 	raw, err := key.Bytes()
@@ -892,6 +896,29 @@ func TestAccessTokenSigningKey(t *testing.T) {
 	var none *Encryptor
 	_, ok = none.AccessTokenSigningKey()
 	require.False(t, ok, "no key from a nil encryptor")
+}
+
+func TestAccessTokenSigner(t *testing.T) {
+	encryptionKey, err := GenerateKey()
+	require.NoError(t, err)
+	encryptor := newTestEncryptor(t, encryptionKey)
+
+	signer, ok := encryptor.AccessTokenSigner()
+	require.True(t, ok)
+	key, ok := encryptor.AccessTokenSigningKey()
+	require.True(t, ok)
+	require.True(t, key.PublicKey.Equal(signer.Public()), "the signer's public key is the deprecated getter's")
+
+	digest := sha256.Sum256([]byte("access token signing input"))
+	signature, err := signer.Sign(rand.Reader, digest[:], crypto.SHA256)
+	require.NoError(t, err)
+	require.True(t, ecdsa.VerifyASN1(&key.PublicKey, digest[:], signature), "the signer signs with the deprecated getter's key")
+
+	_, ok = newTestEncryptor(t, nil).AccessTokenSigner()
+	require.False(t, ok, "no signer without encryption")
+	var none *Encryptor
+	_, ok = none.AccessTokenSigner()
+	require.False(t, ok, "no signer from a nil encryptor")
 }
 
 // The scalars are pinned: changing the HKDF info replaces the client's key and
@@ -928,11 +955,11 @@ func TestClientAssertionSigningKey(t *testing.T) {
 	require.NoError(t, err)
 	next, err := encryptor.ClientAssertionSigningKey(2)
 	require.NoError(t, err)
-	accessTokenSigningKey, _ := encryptor.AccessTokenSigningKey()
+	accessTokenSigner, _ := encryptor.AccessTokenSigner()
 
 	require.True(t, first.(*ecdsa.PrivateKey).Equal(same), "replicas sharing the encryption key derive the same key")
 	require.False(t, first.(*ecdsa.PrivateKey).Equal(next), "each version is a different key")
-	require.False(t, first.(*ecdsa.PrivateKey).Equal(accessTokenSigningKey), "client authentication never shares the access token signing key")
+	require.False(t, first.(*ecdsa.PrivateKey).Equal(accessTokenSigner), "client authentication never shares the access token signing key")
 
 	_, err = encryptor.ClientAssertionSigningKey(0)
 	require.Error(t, err)

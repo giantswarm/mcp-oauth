@@ -106,7 +106,7 @@ type KeyRing interface {
 // envelopes; decrypts v0 (legacy) and v1. It derives separate keys for
 // consent cookies ([Encryptor.ConsentCookieKey]), MCP requestState
 // ([Encryptor.RequestStateKey]), the JWT access token signing key
-// ([Encryptor.AccessTokenSigningKey]) and the client assertion signing keys
+// ([Encryptor.AccessTokenSigner]) and the client assertion signing keys
 // ([Encryptor.ClientAssertionSigningKey]) from the same encryption key.
 type Encryptor struct {
 	ring                   KeyRing
@@ -222,11 +222,22 @@ func (e *Encryptor) RequestStateKey() (key Key, ok bool) {
 	return Key{ID: e.requestStateKey.ID, Secret: slices.Clone(e.requestStateKey.Secret)}, true
 }
 
-// AccessTokenSigningKey returns the P-256 key that signs JWT access tokens
-// when no other key is configured. It is derived from the token encryption key
-// with HKDF-SHA256, so every replica sharing that key signs with the same key,
-// and replacing the encryption key replaces it. ok is false when encryption is
+// AccessTokenSigner returns the P-256 key that signs JWT access tokens when
+// no other key is configured. It is derived from the token encryption key with
+// HKDF-SHA256, so every replica sharing that key signs with the same key, and
+// replacing the encryption key replaces it. ok is false when encryption is
 // disabled.
+func (e *Encryptor) AccessTokenSigner() (signer crypto.Signer, ok bool) {
+	if e == nil || !e.enabled {
+		return nil, false
+	}
+	return e.accessTokenSigningKey, true
+}
+
+// AccessTokenSigningKey returns the key [Encryptor.AccessTokenSigner] returns,
+// as an *ecdsa.PrivateKey. ok is false when encryption is disabled.
+//
+// Deprecated: use [Encryptor.AccessTokenSigner].
 func (e *Encryptor) AccessTokenSigningKey() (key *ecdsa.PrivateKey, ok bool) {
 	if e == nil || !e.enabled {
 		return nil, false
