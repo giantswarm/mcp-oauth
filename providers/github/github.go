@@ -26,9 +26,10 @@ var _ providers.Provider = (*Provider)(nil)
 const providerName = "github"
 
 // ErrRefreshNotSupported is returned when RefreshToken gets no refresh token.
-// GitHub OAuth Apps without expiring tokens issue non-expiring access tokens
-// and no refresh token.
-var ErrRefreshNotSupported = errors.New("github oauth apps do not support token refresh")
+// GitHub issues refresh tokens only to GitHub Apps with expiring user access
+// tokens; OAuth Apps, and GitHub Apps that opt out of expiration, issue
+// access tokens that do not expire and no refresh token.
+var ErrRefreshNotSupported = errors.New("github issued no refresh token: the app does not use expiring user access tokens")
 
 // refreshTokenRejectedCodes are GitHub's error codes for a refresh token it
 // will not accept, in addition to RFC 6749 invalid_grant.
@@ -120,13 +121,24 @@ func NewProvider(cfg *Config) (*Provider, error) {
 			ClientSecret: cfg.ClientSecret,
 			RedirectURL:  cfg.RedirectURL,
 			Scopes:       scopes,
-			Endpoint:     oauthgithub.Endpoint,
+			Endpoint:     githubEndpoint(),
 		},
 		httpClient:           httpClient,
 		requestTimeout:       requestTimeout,
 		allowedOrganizations: allowedOrgs,
 		requireVerifiedEmail: requireVerifiedEmail,
 	}, nil
+}
+
+// githubEndpoint returns GitHub's endpoints with the client credentials sent
+// as request parameters, as GitHub documents them. Leaving the style unset
+// makes x/oauth2 retry a failed token request with the other style, which
+// sends a single-use refresh token twice: a temporary failure after GitHub
+// rotated it would come back as a rejected refresh token.
+func githubEndpoint() oauth2.Endpoint {
+	endpoint := oauthgithub.Endpoint
+	endpoint.AuthStyle = oauth2.AuthStyleInParams
+	return endpoint
 }
 
 // validateConfig checks that required configuration fields are present.
@@ -271,7 +283,8 @@ func (p *Provider) AuthorizationScopes(scopes []string, opts *providers.Authoriz
 
 // ExchangeCode exchanges an authorization code for tokens with optional PKCE verification.
 // Returns standard oauth2.Token. GitHub Apps with expiring user access tokens
-// also return a refresh token; GitHub OAuth Apps without expiring tokens don't.
+// also return a refresh token; OAuth Apps and GitHub Apps that opt out of
+// expiration don't.
 func (p *Provider) ExchangeCode(ctx context.Context, code string, verifier string) (*oauth2.Token, error) {
 	ctx, cancel := providers.EnsureTimeout(ctx, p.requestTimeout)
 	defer cancel()
@@ -480,8 +493,7 @@ func (p *Provider) validateOrganizationMembership(ctx context.Context, accessTok
 // to store the returned pair. The refresh token's lifetime is in
 // token.Extra("refresh_token_expires_in").
 //
-// An empty refreshToken returns ErrRefreshNotSupported: a GitHub OAuth App
-// without expiring tokens issues none. A rejected refresh token matches
+// An empty refreshToken returns ErrRefreshNotSupported. A rejected refresh token matches
 // providers.ErrRefreshTokenRejected.
 func (p *Provider) RefreshToken(ctx context.Context, refreshToken string) (*oauth2.Token, error) {
 	if refreshToken == "" {

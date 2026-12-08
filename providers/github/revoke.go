@@ -12,23 +12,26 @@ import (
 	"github.com/giantswarm/mcp-oauth/providers"
 )
 
-// RevokeToken revokes one OAuth App access token using the application's
-// credentials. Other tokens and the user's application authorization remain.
+// RevokeToken deletes one access token of an OAuth App or GitHub App
+// (DELETE /applications/{client_id}/token) using the application's
+// credentials. Other tokens and the user's authorization of the application
+// remain.
 func (p *Provider) RevokeToken(ctx context.Context, accessToken string) error {
-	return p.deleteApplicationCredential(ctx, "token", accessToken)
+	return p.revoke(ctx, "token", accessToken)
 }
 
-// RevokeGrant deletes the user's authorization of this application, which
-// accessToken identifies, using the application's credentials. GitHub then
-// deletes every token it issued to this application for that user,
-// including refresh tokens and tokens obtained since accessToken.
+// RevokeGrant deletes the user's authorization of this application
+// (DELETE /applications/{client_id}/grant), naming the user with
+// accessToken, using the application's credentials. GitHub then deletes all
+// tokens of the application for that user, including ones issued after
+// accessToken.
 func (p *Provider) RevokeGrant(ctx context.Context, accessToken string) error {
-	return p.deleteApplicationCredential(ctx, "grant", accessToken)
+	return p.revoke(ctx, "grant", accessToken)
 }
 
-// deleteApplicationCredential calls DELETE /applications/{client_id}/{resource}
-// for the user that accessToken belongs to.
-func (p *Provider) deleteApplicationCredential(ctx context.Context, resource, accessToken string) error {
+// revoke calls DELETE /applications/{client_id}/{resource} for the user that
+// accessToken belongs to.
+func (p *Provider) revoke(ctx context.Context, resource, accessToken string) error {
 	if accessToken == "" {
 		return errors.New("GitHub access token is required for revocation")
 	}
