@@ -147,9 +147,9 @@ func checkBinding(user *providers.UserInfo, request string) error {
 	return nil
 }
 
-// binding authenticates the user, client and actor, and the request with
-// the ciphertext. Each field is length-prefixed so no two bindings encode
-// alike.
+// binding encodes the user, client and actor, and the request, which Seal
+// authenticates with the ciphertext. Each field is length-prefixed so no two
+// bindings encode alike.
 func binding(user *providers.UserInfo, request string) []byte {
 	var ad []byte
 	for _, field := range []string{user.Issuer, user.ID, user.ClientID, user.ActorIssuer, user.ActorSubject, request} {

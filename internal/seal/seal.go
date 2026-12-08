@@ -1,6 +1,7 @@
 // Package seal encrypts and authenticates values with AES-256-GCM under a
-// [security.KeyRing], so values sealed before a key rotation still open while
-// the ring holds the previous key.
+// [security.KeyRing]. Seal uses the ring's active key and records its key ID;
+// Open accepts any key the ring holds, so the ring decides which keys still
+// open a value.
 //
 // A sealed value is formatVersion || kid || nonce || ciphertext. The caller's
 // additional data binds the value to its context, such as the identity it
