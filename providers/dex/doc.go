@@ -119,7 +119,7 @@
 //
 // Scopes is a snapshot: the provider reads it when NewProvider runs, and never
 // again. An audience that the caller learns about later never reaches an
-// authorization request, so the minted ID token carries only the provider's own
+// authorization request, so the issued ID token carries only the provider's own
 // client and every downstream service that expects the missing audience rejects
 // it.
 //

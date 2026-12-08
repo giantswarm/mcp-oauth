@@ -567,7 +567,7 @@ const auditReasonRefreshResourceNotServed = "refresh_resource_not_served"
 
 // refuseUnservedRefreshAudience answers invalid_grant (RFC 6749 §5.2) when the
 // grant is bound to a resource this server no longer serves, so a refresh never
-// mints a token for a foreign audience (RFC 8707 §2.2). An empty audience is
+// issues a token for a foreign audience (RFC 8707 §2.2). An empty audience is
 // served: the issued token defaults to GetResourceIdentifier.
 //
 // The refresh token is left in place rather than consumed or its family

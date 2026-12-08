@@ -159,10 +159,10 @@ func TestRefreshAccessToken_IDTokenMetadataStableAcrossRotation(t *testing.T) {
 	srv.Config.RefreshTokenTTL = 86400
 	// The per-user single-flight coordinator only talks to the upstream
 	// provider when the shared provider token is due for refresh
-	// (isProviderTokenFresh). The mock mints a provider token ~1h out, so raise
+	// (isProviderTokenFresh). The mock issues a provider token ~1h out, so raise
 	// the refresh threshold above that to force a genuine upstream rotation and
 	// exercise the rotated id_token path; otherwise the shared entry is reused
-	// and no new id_token is minted.
+	// and no new id_token is issued.
 	srv.Config.TokenRefreshThreshold = 7200
 
 	firstIDToken := makeIDTokenWithExpiry(t, "user-rotation", time.Now().Add(30*time.Minute))

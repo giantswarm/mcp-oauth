@@ -20,7 +20,7 @@ const (
 
 // Cache is a generic LRU-bounded token cache for short-lived access tokens.
 //
-// It is provider-neutral: any credential provider that mints tokens with an expiry
+// It is provider-neutral: any credential provider that issues tokens with an expiry
 // can use it with an arbitrary string key. Keys should be constructed so distinct
 // scopes (endpoint, connector, user; or installationID, permissions) get separate
 // entries.

@@ -164,7 +164,7 @@ const (
 	// groups, etc.) carried in the bearer itself rather than looked up
 	// from a token store.
 	//
-	// Unlike TokenSourceSSO, the JWT was minted by this server, not by an
+	// Unlike TokenSourceSSO, the JWT was issued by this server, not by an
 	// upstream IdP — its signature verifies against this server's published
 	// JWKS. Unlike TokenSourceOAuth, there is no entry in the TokenStore
 	// keyed by the bearer (the bearer is not a database key).

@@ -310,7 +310,7 @@ func (s *Server) checkSubjectKeyBinding(ctx context.Context, identity *SubjectId
 
 // checkAllowedResource enforces Config.TokenExchangeAllowedResources on the
 // self-issued exchange: when the list is non-empty, the audience the token would
-// be minted for must be the server's own resource identifier or a listed value,
+// be issued for must be the server's own resource identifier or a listed value,
 // otherwise issuance is rejected with ErrInvalidTarget. Values are compared
 // after the same normalization as an authorization request's resource
 // (scheme and host case, default port, trailing slash). URI syntax is always
