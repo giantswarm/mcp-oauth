@@ -35,26 +35,20 @@
 package requeststate
 
 import (
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"time"
 
+	"github.com/giantswarm/mcp-oauth/internal/seal"
 	"github.com/giantswarm/mcp-oauth/providers"
 	"github.com/giantswarm/mcp-oauth/security"
 )
 
-const formatVersion byte = 1
-
-const (
-	headerSize = 2 // format version, key ID
-
-	// MaxSealedLength bounds what Open decodes, so a client cannot make the
-	// server decode an arbitrarily large value.
-	MaxSealedLength = 16 << 10
-)
+// MaxSealedLength bounds what Open decodes, so a client cannot make the
+// server decode an arbitrarily large value.
+const MaxSealedLength = 16 << 10
 
 var (
 	// ErrInvalid is a value that is malformed, was changed, or was sealed
@@ -98,20 +92,12 @@ func (s *Sealer) Seal(user *providers.UserInfo, request string, payload []byte, 
 	if ttl <= 0 {
 		return "", errors.New("requeststate: ttl must be positive")
 	}
-	kid := s.ring.ActiveKID()
-	aead, err := s.ring.AEAD(kid)
-	if err != nil {
-		return "", fmt.Errorf("requeststate: active key: %w", err)
-	}
-	header := []byte{formatVersion, kid}
-	nonce := make([]byte, aead.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return "", fmt.Errorf("requeststate: nonce: %w", err)
-	}
 	plaintext := binary.AppendVarint(nil, time.Now().Add(ttl).Unix())
 	plaintext = append(plaintext, payload...)
-	out := append(header, nonce...)
-	out = aead.Seal(out, nonce, plaintext, additionalData(header, user, request))
+	out, err := seal.Seal(s.ring, binding(user, request), plaintext)
+	if err != nil {
+		return "", fmt.Errorf("requeststate: %w", err)
+	}
 	sealed := base64.RawURLEncoding.EncodeToString(out)
 	if len(sealed) > MaxSealedLength {
 		return "", fmt.Errorf("requeststate: sealed state is %d bytes, over %d", len(sealed), MaxSealedLength)
@@ -131,19 +117,10 @@ func (s *Sealer) Open(user *providers.UserInfo, request, sealed string) ([]byte,
 		return nil, ErrInvalid
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(sealed)
-	if err != nil || len(raw) < headerSize || raw[0] != formatVersion {
-		return nil, ErrInvalid
-	}
-	aead, err := s.ring.AEAD(raw[1])
 	if err != nil {
 		return nil, ErrInvalid
 	}
-	nonceEnd := headerSize + aead.NonceSize()
-	if len(raw) < nonceEnd {
-		return nil, ErrInvalid
-	}
-	header, nonce, ciphertext := raw[:headerSize], raw[headerSize:nonceEnd], raw[nonceEnd:]
-	plaintext, err := aead.Open(nil, nonce, ciphertext, additionalData(header, user, request))
+	plaintext, err := seal.Open(s.ring, binding(user, request), raw)
 	if err != nil {
 		return nil, ErrInvalid
 	}
@@ -170,11 +147,11 @@ func checkBinding(user *providers.UserInfo, request string) error {
 	return nil
 }
 
-// additionalData authenticates the header, the user, client and actor, and
-// the request with the ciphertext. Each field is length-prefixed so no two
-// bindings encode alike.
-func additionalData(header []byte, user *providers.UserInfo, request string) []byte {
-	ad := append([]byte{}, header...)
+// binding authenticates the user, client and actor, and the request with
+// the ciphertext. Each field is length-prefixed so no two bindings encode
+// alike.
+func binding(user *providers.UserInfo, request string) []byte {
+	var ad []byte
 	for _, field := range []string{user.Issuer, user.ID, user.ClientID, user.ActorIssuer, user.ActorSubject, request} {
 		ad = binary.AppendUvarint(ad, uint64(len(field)))
 		ad = append(ad, field...)

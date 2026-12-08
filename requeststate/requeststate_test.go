@@ -208,3 +208,15 @@ func TestMissingRequestIsNotMissingClientID(t *testing.T) {
 		})
 	}
 }
+
+// sealedFixture was sealed by testKey(1) for alice() and request and expires
+// in 2126. It pins the sealed format: requestState a running server issued
+// keeps opening after an upgrade.
+const sealedFixture = "AQFJXZwvXIryhrMyOxRQ5aOX07s9ViYrgbvnCsbTKbgtcSaQUK7Pi5Bu7qvp-705qV3c5_S2wFlsQ_ky41s"
+
+func TestOpenPinnedFixture(t *testing.T) {
+	s := testSealer(t, testKey(1))
+	got, err := s.Open(alice(), request, sealedFixture)
+	require.NoError(t, err)
+	require.Equal(t, []byte("sealed before internal/seal"), got)
+}
