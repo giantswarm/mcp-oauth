@@ -25,7 +25,11 @@
 //     name and logs a warning
 //
 //   - OAUTH_ENCRYPTION_KEY                    — 32-byte AES-GCM key, base64 (preferred) or hex;
-//     NewRequestStateSealerFromEnv derives the key sealing requestState from it
+//     NewRequestStateSealerFromEnv derives the key sealing requestState from it, and
+//     NewThirdPartyGrantKeyRingFromEnv the key sealing third-party grants
+//
+//   - OAUTH_ENCRYPTION_PREVIOUS_KEY           — the encryption key in use before a rotation;
+//     only NewThirdPartyGrantKeyRingFromEnv reads it, so grants sealed with it still open
 //
 //   - OAUTH_REQUEST_STATE_KEY, OAUTH_REQUEST_STATE_PREVIOUS_KEY — deprecated
 //     explicit requestState keys; the active key takes precedence over derivation
@@ -150,6 +154,7 @@
 //
 //   - OAUTH_INITIAL_ACCESS_TOKEN_FILE (deprecated: OAUTH_REGISTRATION_ACCESS_TOKEN_FILE)
 //   - OAUTH_ENCRYPTION_KEY_FILE
+//   - OAUTH_ENCRYPTION_PREVIOUS_KEY_FILE
 //   - OAUTH_ACCESS_TOKEN_SIGNING_KEY_FILE
 //   - OAUTH_REQUEST_STATE_KEY_FILE (deprecated)
 //   - OAUTH_REQUEST_STATE_PREVIOUS_KEY_FILE (deprecated)

@@ -127,6 +127,7 @@ const (
 	infoAccessTokenSigning  = "mcp-oauth access token signing key P-256 v1" //nolint:gosec // G101: an HKDF info label, not a credential
 	infoClientSecretPrefix  = "mcp-oauth client secret v1:"                 //nolint:gosec // G101: an HKDF info label, not a credential
 	infoClientAssertionRoot = "mcp-oauth client assertion root v1"
+	infoThirdPartyGrant     = "mcp-oauth third-party grant v1"
 	// infoClientAssertionSigningPrefix is followed by the key version.
 	infoClientAssertionSigningPrefix = "mcp-oauth client assertion signing key P-256 v1:" //nolint:gosec // G101: an HKDF info label, not a credential
 )
@@ -196,6 +197,26 @@ func NewEncryptor(key []byte) (*Encryptor, error) {
 		accessTokenSigningKey:  accessTokenSigningKey,
 		clientAssertionRootKey: clientAssertionRootKey,
 	}, nil
+}
+
+// DeriveThirdPartyGrantKey returns the key that seals the grants a server
+// holds as the client of a third-party authorization server, derived from
+// encryptionKey with HKDF-SHA256. Every replica sharing encryptionKey derives
+// the same key, and deriving it from the previous encryption key too keeps
+// grants sealed before a rotation readable. encryptionKey must be 32 bytes
+// and pass [ValidateKeyEntropy].
+func DeriveThirdPartyGrantKey(encryptionKey []byte) (Key, error) {
+	if err := validateKeySize(encryptionKey); err != nil {
+		return Key{}, fmt.Errorf("encryption key: %w", err)
+	}
+	if err := ValidateKeyEntropy(encryptionKey); err != nil {
+		return Key{}, err
+	}
+	secret, err := deriveKey(encryptionKey, nil, infoThirdPartyGrant)
+	if err != nil {
+		return Key{}, fmt.Errorf("derive third-party grant key: %w", err)
+	}
+	return Key{ID: KeyID(secret), Secret: secret}, nil
 }
 
 // ConsentCookieKey returns the key that encrypts the consent cookies of

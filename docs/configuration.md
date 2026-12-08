@@ -88,6 +88,7 @@ access, so the `0644` default still warns or fails strict mode.
 | `OAUTH_FORWARDED_SESSION_IDENTITY` | Session identity of a forwarded token: `bearer` (default) or `principal` |
 | `OAUTH_SESSION_ID_HMAC_KEY` | Secret. Base64 32-byte key replacing the SHA-256 session ID derivation; every replica needs the same key |
 | `OAUTH_ENCRYPTION_KEY` | Secret. 32-byte AES-GCM key, base64 or hex, encrypting stored tokens; required with Valkey. `NewRequestStateSealerFromEnv` derives the key sealing the `requestState` a server returns in an `InputRequiredResult` from it (`security.Encryptor.RequestStateKey`, HKDF-SHA256), so replicas sharing it open each other's `requestState`. Changing it invalidates `requestState` in flight |
+| `OAUTH_ENCRYPTION_PREVIOUS_KEY` | Secret. The encryption key in use before a rotation, same format. Only `NewThirdPartyGrantKeyRingFromEnv` reads it: see [Third-party grant key](#third-party-grant-key) |
 | `OAUTH_ACCESS_TOKEN_FORMAT` | `opaque` (default) or `jwt`: issue RFC 9068 JWT access tokens. See [JWT access token signing key](#jwt-access-token-signing-key) |
 | `OAUTH_ACCESS_TOKEN_SIGNING_KEY` | Secret. Optional PEM private key (PKCS #8, SEC 1 or PKCS #1) signing JWT access tokens; requires `OAUTH_ACCESS_TOKEN_FORMAT=jwt`. Normally set through `OAUTH_ACCESS_TOKEN_SIGNING_KEY_FILE` |
 
@@ -136,6 +137,29 @@ Changing the encryption key invalidates derived request state in flight.
 The derived-key environment loader has no previous-key overlap. Callers
 needing overlap can construct a `requeststate.Sealer` with
 `security.NewKeyRing` and retain previous derived keys until their state expires.
+
+### Third-party grant key
+
+A server that holds a person's grant as the client of a third-party
+authorization server, such as GitHub, seals each grant with a key derived from
+`OAUTH_ENCRYPTION_KEY` (`security.DeriveThirdPartyGrantKey`, HKDF-SHA256).
+`oauthconfig.NewThirdPartyGrantKeyRingFromEnv` returns that key as a
+`security.KeyRing`, and refuses to start without an encryption key.
+
+Grants live as long as their refresh tokens, months at GitHub, so rotating the
+encryption key must not end them. To rotate:
+
+1. Set `OAUTH_ENCRYPTION_PREVIOUS_KEY` to the current key and
+   `OAUTH_ENCRYPTION_KEY` to a new one. New grants are sealed with the new
+   key; grants sealed with the previous key still open.
+2. Remove `OAUTH_ENCRYPTION_PREVIOUS_KEY` once no grant sealed with it is left.
+   A grant still sealed with it can no longer be opened, and the person has
+   to connect again.
+
+Each derived key carries a one-byte key ID. When the keys derived from the two
+encryption keys share an ID (one rotation in 256), the loader refuses to start
+and asks for another new key. Only third-party grants honour the previous key;
+stored tokens and `requestState` are short-lived and do not.
 
 **Protected resources and accepted tokens**
 

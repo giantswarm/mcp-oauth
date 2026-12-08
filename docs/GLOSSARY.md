@@ -18,6 +18,10 @@ _Avoid_: Code redemption.
 This library's name, not a specification's, for the authorization code `Server.StartIdentityFlow` issues to a return URL on the issuer's origin. It grants nothing: the token endpoint refuses it, and `Server.ExchangeIdentityCode` exchanges it for the subject of the account that signed in.
 _Avoid_: Authorization code, ID token.
 
+**Third-party grant**:
+A resource owner's authorization of this server as the OAuth client of another authorization server, such as GitHub, with the tokens it issued. The server holds it, keyed by the resource owner's `iss_sub` (RFC 9493) and the client. The term follows OAuth Grant Management.
+_Avoid_: Connection, connector token, authorization grant.
+
 **Client ID Metadata Document**:
 A document describing an OAuth client whose identifier is the document's URL. A preregistered document is supplied out of band instead of fetched.
 _Avoid_: Fixed-ID client registration.
