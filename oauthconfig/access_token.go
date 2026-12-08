@@ -11,7 +11,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"os"
 
 	"github.com/go-jose/go-jose/v4"
 
@@ -21,9 +20,9 @@ import (
 
 // loadAccessTokensFromEnv loads ACCESS_TOKEN_FORMAT and the PEM private key of
 // ACCESS_TOKEN_SIGNING_KEY[_FILE] into configuration.
-func loadAccessTokensFromEnv(prefix string, configuration *server.Config) error {
-	configuration.AccessTokenFormat = server.AccessTokenFormat(os.Getenv(prefix + "ACCESS_TOKEN_FORMAT"))
-	raw, err := optionalSecret(prefix + "ACCESS_TOKEN_SIGNING_KEY")
+func (env environment) loadAccessTokensFromEnv(prefix string, configuration *server.Config) error {
+	configuration.AccessTokenFormat = server.AccessTokenFormat(env.get(prefix + "ACCESS_TOKEN_FORMAT"))
+	raw, err := env.optionalSecret(prefix + "ACCESS_TOKEN_SIGNING_KEY")
 	if err != nil || raw == "" {
 		return err
 	}

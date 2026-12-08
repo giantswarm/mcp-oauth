@@ -52,6 +52,10 @@ requires encryption through these entry points too.
 `oauthconfig.SettingsFromEnv` combines the server, provider, trusted issuer, storage
 and encryption loaders. Pass its result to `Setup`, then register the returned
 handler's routes. `SettingsFromEnvWithPrefix` supports a caller-supplied prefix.
+`SettingsFromLookup` takes the prefix and a function with the signature of
+`os.LookupEnv`, and reads every variable through it, `<NAME>_FILE` included. A
+server that still accepts its earlier variable names resolves them there instead
+of copying them into the process environment.
 These environment variables and camelCase JSON objects are library configuration
 based on OAuth concepts; they are not a standardized metadata document format.
 

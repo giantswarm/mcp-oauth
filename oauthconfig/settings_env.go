@@ -2,7 +2,6 @@ package oauthconfig
 
 import (
 	"fmt"
-	"os"
 	"slices"
 )
 
@@ -30,28 +29,55 @@ func SettingsFromEnv() (Settings, error) {
 // SettingsFromEnvWithPrefix is [SettingsFromEnv] with a caller-supplied
 // prefix. See [FromEnvWithPrefix] for the convention.
 func SettingsFromEnvWithPrefix(prefix string) (Settings, error) {
+	return processEnvironment.settings(prefix)
+}
+
+// SettingsFromLookup is [SettingsFromEnvWithPrefix] reading every variable,
+// the <NAME>_FILE variants and OAUTH_REQUIRE_TIGHT_SECRET_PERMISSIONS
+// included, through lookup instead of the process environment. lookup has
+// the signature of [os.LookupEnv]; an empty value counts as unset, as it does
+// for the environment. Files that <NAME>_FILE variables name are still read
+// from disk.
+//
+// A consumer that still accepts its earlier variable names resolves them in
+// lookup and leaves the process environment unchanged:
+//
+//	settings, err := oauthconfig.SettingsFromLookup("OAUTH_", func(name string) (string, bool) {
+//		if value, ok := os.LookupEnv(name); ok {
+//			return value, true
+//		}
+//		if name == "OAUTH_ISSUER" {
+//			return os.LookupEnv("MCP_OAUTH_ISSUER")
+//		}
+//		return "", false
+//	})
+func SettingsFromLookup(prefix string, lookup func(name string) (string, bool)) (Settings, error) {
+	return environment{lookup: lookup}.settings(prefix)
+}
+
+func (env environment) settings(prefix string) (Settings, error) {
 	var settings Settings
 	var err error
-	if settings.Server, err = FromEnvWithPrefix(prefix); err != nil {
+	if settings.Server, err = env.serverConfig(prefix); err != nil {
 		return Settings{}, err
 	}
 	if settings.Server.DisableAuthorizationServer {
-		if name := os.Getenv(prefix + "PROVIDER"); name != "" {
+		if name := env.get(prefix + "PROVIDER"); name != "" {
 			return Settings{}, fmt.Errorf("%sPROVIDER is set but %sENABLE_AUTHORIZATION_SERVER is false", prefix, prefix)
 		}
-	} else if err := providerSettingsFromEnv(prefix, &settings); err != nil {
+	} else if err := env.providerSettingsFromEnv(prefix, &settings); err != nil {
 		return Settings{}, err
 	}
 	if settings.Dex != nil {
 		settings.Server.JWKSRootCAs = settings.Dex.RootCAs
 	}
-	if settings.Valkey, err = storageConfigFromEnv(prefix); err != nil {
+	if settings.Valkey, err = env.storageConfigFromEnv(prefix); err != nil {
 		return Settings{}, err
 	}
-	if settings.Encryptor, err = NewEncryptorFromEnvWithPrefix(prefix); err != nil {
+	if settings.Encryptor, err = env.encryptor(prefix); err != nil {
 		return Settings{}, err
 	}
-	if settings.TrustedIssuers, err = TrustedIssuersFromEnvWithPrefix(prefix); err != nil {
+	if settings.TrustedIssuers, err = env.trustedIssuers(prefix); err != nil {
 		return Settings{}, err
 	}
 	if err := checkAdvertisedAuthorizationServers(prefix, settings); err != nil {

@@ -2,7 +2,6 @@ package oauthconfig
 
 import (
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
@@ -35,8 +34,9 @@ func ProviderFromEnv() (providers.Provider, error) {
 // ProviderFromEnvWithPrefix is [ProviderFromEnv] with a caller-supplied prefix.
 // See [FromEnvWithPrefix] for the convention.
 func ProviderFromEnvWithPrefix(prefix string) (providers.Provider, error) {
+	env := processEnvironment
 	var settings Settings
-	if err := providerSettingsFromEnv(prefix, &settings); err != nil {
+	if err := env.providerSettingsFromEnv(prefix, &settings); err != nil {
 		return nil, err
 	}
 	return configuredProvider(settings)
@@ -44,15 +44,15 @@ func ProviderFromEnvWithPrefix(prefix string) (providers.Provider, error) {
 
 // providerSettingsFromEnv sets the one provider configuration that PROVIDER
 // selects.
-func providerSettingsFromEnv(prefix string, settings *Settings) error {
+func (env environment) providerSettingsFromEnv(prefix string, settings *Settings) error {
 	var err error
-	switch name := os.Getenv(prefix + "PROVIDER"); name {
+	switch name := env.get(prefix + "PROVIDER"); name {
 	case "dex":
-		settings.Dex, err = dexConfigFromEnv(prefix)
+		settings.Dex, err = env.dexConfigFromEnv(prefix)
 	case "google":
-		settings.Google, err = googleConfigFromEnv(prefix)
+		settings.Google, err = env.googleConfigFromEnv(prefix)
 	case "github":
-		settings.GitHub, err = githubConfigFromEnv(prefix)
+		settings.GitHub, err = env.githubConfigFromEnv(prefix)
 	case "":
 		err = fmt.Errorf("%sPROVIDER is required (one of: dex, google, github)", prefix)
 	default:
@@ -99,27 +99,28 @@ func DexFromEnv() (providers.Provider, error) {
 
 // DexFromEnvWithPrefix is [DexFromEnv] with a caller-supplied prefix.
 func DexFromEnvWithPrefix(prefix string) (providers.Provider, error) {
-	configuration, err := dexConfigFromEnv(prefix)
+	env := processEnvironment
+	configuration, err := env.dexConfigFromEnv(prefix)
 	if err != nil {
 		return nil, err
 	}
 	return configuredProvider(Settings{Dex: configuration})
 }
 
-func dexConfigFromEnv(prefix string) (*dex.Config, error) {
-	issuer, err := requireString(prefix + "DEX_ISSUER_URL")
+func (env environment) dexConfigFromEnv(prefix string) (*dex.Config, error) {
+	issuer, err := env.requireString(prefix + "DEX_ISSUER_URL")
 	if err != nil {
 		return nil, err
 	}
-	clientID, err := requireString(prefix + "DEX_CLIENT_ID")
+	clientID, err := env.requireString(prefix + "DEX_CLIENT_ID")
 	if err != nil {
 		return nil, err
 	}
-	redirectURL, err := dexRedirectURL(prefix)
+	redirectURL, err := env.dexRedirectURL(prefix)
 	if err != nil {
 		return nil, err
 	}
-	clientSecret, err := requireSecret(prefix + "DEX_CLIENT_SECRET")
+	clientSecret, err := env.requireSecret(prefix + "DEX_CLIENT_SECRET")
 	if err != nil {
 		return nil, err
 	}
@@ -129,23 +130,23 @@ func dexConfigFromEnv(prefix string) (*dex.Config, error) {
 		ClientID:     clientID,
 		ClientSecret: clientSecret,
 		RedirectURL:  redirectURL,
-		ConnectorID:  os.Getenv(prefix + "DEX_CONNECTOR_ID"),
+		ConnectorID:  env.get(prefix + "DEX_CONNECTOR_ID"),
 	}
-	if raw := os.Getenv(prefix + "DEX_SCOPES"); raw != "" {
+	if raw := env.get(prefix + "DEX_SCOPES"); raw != "" {
 		scopes := splitAndTrim(raw, ",")
 		if !slices.Contains(scopes, "openid") {
 			return nil, fmt.Errorf("%sDEX_SCOPES must contain openid (OpenID Connect Core 3.1.2.1)", prefix)
 		}
 		configuration.Scopes = scopes
 	}
-	if raw := os.Getenv(prefix + "DEX_AUDIENCES"); raw != "" {
+	if raw := env.get(prefix + "DEX_AUDIENCES"); raw != "" {
 		audiences := splitAndTrim(raw, ",")
 		if err := dex.ValidateAudiences(audiences); err != nil {
 			return nil, fmt.Errorf("%sDEX_AUDIENCES: %w", prefix, err)
 		}
 		configuration.AudienceResolver = func() []string { return audiences }
 	}
-	roots, err := LoadRootCAs(os.Getenv(prefix + "DEX_CA_FILE"))
+	roots, err := LoadRootCAs(env.get(prefix + "DEX_CA_FILE"))
 	if err != nil {
 		return nil, fmt.Errorf("%sDEX_CA_FILE: %w", prefix, err)
 	}
@@ -177,23 +178,24 @@ func GoogleFromEnv() (providers.Provider, error) {
 
 // GoogleFromEnvWithPrefix is [GoogleFromEnv] with a caller-supplied prefix.
 func GoogleFromEnvWithPrefix(prefix string) (providers.Provider, error) {
-	configuration, err := googleConfigFromEnv(prefix)
+	env := processEnvironment
+	configuration, err := env.googleConfigFromEnv(prefix)
 	if err != nil {
 		return nil, err
 	}
 	return configuredProvider(Settings{Google: configuration})
 }
 
-func googleConfigFromEnv(prefix string) (*google.Config, error) {
-	clientID, err := requireString(prefix + "GOOGLE_CLIENT_ID")
+func (env environment) googleConfigFromEnv(prefix string) (*google.Config, error) {
+	clientID, err := env.requireString(prefix + "GOOGLE_CLIENT_ID")
 	if err != nil {
 		return nil, err
 	}
-	redirectURL, err := requireString(prefix + "GOOGLE_REDIRECT_URL")
+	redirectURL, err := env.requireString(prefix + "GOOGLE_REDIRECT_URL")
 	if err != nil {
 		return nil, err
 	}
-	clientSecret, err := requireSecret(prefix + "GOOGLE_CLIENT_SECRET")
+	clientSecret, err := env.requireSecret(prefix + "GOOGLE_CLIENT_SECRET")
 	if err != nil {
 		return nil, err
 	}
@@ -204,8 +206,8 @@ func googleConfigFromEnv(prefix string) (*google.Config, error) {
 		RedirectURL:  redirectURL,
 	}
 
-	if v := os.Getenv(prefix + "GOOGLE_FORCE_CONSENT"); v != "" {
-		fc, err := optionalBool(prefix+"GOOGLE_FORCE_CONSENT", true)
+	if v := env.get(prefix + "GOOGLE_FORCE_CONSENT"); v != "" {
+		fc, err := env.optionalBool(prefix+"GOOGLE_FORCE_CONSENT", true)
 		if err != nil {
 			return nil, err
 		}
@@ -239,23 +241,24 @@ func GitHubFromEnv() (providers.Provider, error) {
 
 // GitHubFromEnvWithPrefix is [GitHubFromEnv] with a caller-supplied prefix.
 func GitHubFromEnvWithPrefix(prefix string) (providers.Provider, error) {
-	configuration, err := githubConfigFromEnv(prefix)
+	env := processEnvironment
+	configuration, err := env.githubConfigFromEnv(prefix)
 	if err != nil {
 		return nil, err
 	}
 	return configuredProvider(Settings{GitHub: configuration})
 }
 
-func githubConfigFromEnv(prefix string) (*github.Config, error) {
-	clientID, err := requireString(prefix + "GITHUB_CLIENT_ID")
+func (env environment) githubConfigFromEnv(prefix string) (*github.Config, error) {
+	clientID, err := env.requireString(prefix + "GITHUB_CLIENT_ID")
 	if err != nil {
 		return nil, err
 	}
-	redirectURL, err := requireString(prefix + "GITHUB_REDIRECT_URL")
+	redirectURL, err := env.requireString(prefix + "GITHUB_REDIRECT_URL")
 	if err != nil {
 		return nil, err
 	}
-	clientSecret, err := requireSecret(prefix + "GITHUB_CLIENT_SECRET")
+	clientSecret, err := env.requireSecret(prefix + "GITHUB_CLIENT_SECRET")
 	if err != nil {
 		return nil, err
 	}
@@ -264,11 +267,11 @@ func githubConfigFromEnv(prefix string) (*github.Config, error) {
 		ClientID:             clientID,
 		ClientSecret:         clientSecret,
 		RedirectURL:          redirectURL,
-		AllowedOrganizations: splitAndTrim(os.Getenv(prefix+"GITHUB_ALLOWED_ORGANIZATIONS"), ","),
+		AllowedOrganizations: splitAndTrim(env.get(prefix+"GITHUB_ALLOWED_ORGANIZATIONS"), ","),
 	}
 
-	if v := os.Getenv(prefix + "GITHUB_REQUIRE_VERIFIED_EMAIL"); v != "" {
-		rv, err := optionalBool(prefix+"GITHUB_REQUIRE_VERIFIED_EMAIL", true)
+	if v := env.get(prefix + "GITHUB_REQUIRE_VERIFIED_EMAIL"); v != "" {
+		rv, err := env.optionalBool(prefix+"GITHUB_REQUIRE_VERIFIED_EMAIL", true)
 		if err != nil {
 			return nil, err
 		}
@@ -290,22 +293,22 @@ func githubConfigFromEnv(prefix string) (*github.Config, error) {
 //
 // strings.TrimRight handles a trailing slash on the issuer so we don't emit
 // "https://auth.example//oauth/callback".
-func dexRedirectURL(prefix string) (string, error) {
-	if v := os.Getenv(prefix + "DEX_REDIRECT_URL"); v != "" {
+func (env environment) dexRedirectURL(prefix string) (string, error) {
+	if v := env.get(prefix + "DEX_REDIRECT_URL"); v != "" {
 		return v, nil
 	}
-	if issuer := os.Getenv(prefix + "ISSUER"); issuer != "" {
+	if issuer := env.get(prefix + "ISSUER"); issuer != "" {
 		return strings.TrimRight(issuer, "/") + dexDefaultCallbackPath, nil
 	}
-	return requireString(prefix + "DEX_REDIRECT_URL")
+	return env.requireString(prefix + "DEX_REDIRECT_URL")
 }
 
 // requireSecret is requireString that also understands the _FILE convention
 // used by [optionalSecret] — necessary because client secrets are mandatory
 // but may arrive via either channel. Returns a clear error if neither the
 // plain var nor the _FILE variant has a non-empty value.
-func requireSecret(name string) (string, error) {
-	v, err := optionalSecret(name)
+func (env environment) requireSecret(name string) (string, error) {
+	v, err := env.optionalSecret(name)
 	if err != nil {
 		return "", err
 	}

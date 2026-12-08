@@ -25,7 +25,8 @@ func NewRequestStateSealerFromEnv() (*requeststate.Sealer, error) {
 // NewRequestStateSealerFromEnvWithPrefix is [NewRequestStateSealerFromEnv]
 // with a caller-supplied prefix. See [FromEnvWithPrefix] for the convention.
 func NewRequestStateSealerFromEnvWithPrefix(prefix string) (*requeststate.Sealer, error) {
-	sealer, err := deprecatedRequestStateSealerFromEnv(prefix)
+	env := processEnvironment
+	sealer, err := env.deprecatedRequestStateSealerFromEnv(prefix)
 	if err != nil || sealer != nil {
 		return sealer, err
 	}
@@ -44,14 +45,14 @@ func NewRequestStateSealerFromEnvWithPrefix(prefix string) (*requeststate.Sealer
 	return requeststate.New(ring)
 }
 
-func deprecatedRequestStateSealerFromEnv(prefix string) (*requeststate.Sealer, error) {
+func (env environment) deprecatedRequestStateSealerFromEnv(prefix string) (*requeststate.Sealer, error) {
 	activeName, previousName := prefix+"REQUEST_STATE_KEY", prefix+"REQUEST_STATE_PREVIOUS_KEY"
-	active, err := requestStateKey(activeName)
+	active, err := env.requestStateKey(activeName)
 	if err != nil || active == nil {
 		return nil, err
 	}
 	slog.Default().Warn("DEPRECATED: "+activeName+" is set; migrate to "+prefix+"ENCRYPTION_KEY after pending operations finish", "replacement", prefix+"ENCRYPTION_KEY")
-	previous, err := requestStateKey(previousName)
+	previous, err := env.requestStateKey(previousName)
 	if err != nil {
 		return nil, err
 	}
@@ -66,8 +67,8 @@ func deprecatedRequestStateSealerFromEnv(prefix string) (*requeststate.Sealer, e
 	return requeststate.New(ring)
 }
 
-func requestStateKey(name string) (*security.Key, error) {
-	raw, err := optionalSecret(name)
+func (env environment) requestStateKey(name string) (*security.Key, error) {
+	raw, err := env.optionalSecret(name)
 	if err != nil || raw == "" {
 		return nil, err
 	}

@@ -3,7 +3,6 @@ package oauthconfig
 import (
 	"fmt"
 	"log/slog"
-	"os"
 	"time"
 
 	"github.com/giantswarm/mcp-oauth/instrumentation"
@@ -52,7 +51,8 @@ func StorageFromEnv(enc *security.Encryptor, inst *instrumentation.Instrumentati
 // StorageFromEnvWithPrefix("MUSTER_OAUTH_", enc, inst, logger) reads
 // MUSTER_OAUTH_STORAGE_BACKEND and MUSTER_OAUTH_VALKEY_*.
 func StorageFromEnvWithPrefix(prefix string, enc *security.Encryptor, inst *instrumentation.Instrumentation, logger *slog.Logger) (storage.Combined, func() error, error) {
-	configuration, err := storageConfigFromEnv(prefix)
+	env := processEnvironment
+	configuration, err := env.storageConfigFromEnv(prefix)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -63,59 +63,59 @@ func StorageFromEnvWithPrefix(prefix string, enc *security.Encryptor, inst *inst
 	return store, func() error { closeStore(); return nil }, nil
 }
 
-func storageConfigFromEnv(prefix string) (*valkey.Config, error) {
-	backend := os.Getenv(prefix + "STORAGE_BACKEND")
+func (env environment) storageConfigFromEnv(prefix string) (*valkey.Config, error) {
+	backend := env.get(prefix + "STORAGE_BACKEND")
 	if backend == "" || backend == storage.BackendMemory {
 		return nil, nil
 	}
 	if backend != storage.BackendValkey {
 		return nil, fmt.Errorf("%sSTORAGE_BACKEND: unknown backend %q (want %q or %q)", prefix, backend, storage.BackendMemory, storage.BackendValkey)
 	}
-	addr := os.Getenv(prefix + "VALKEY_ADDR")
+	addr := env.get(prefix + "VALKEY_ADDR")
 	if addr == "" {
 		return nil, fmt.Errorf("%sVALKEY_ADDR is required when %sSTORAGE_BACKEND=valkey", prefix, prefix)
 	}
 
-	password, err := optionalSecret(prefix + "VALKEY_PASSWORD")
+	password, err := env.optionalSecret(prefix + "VALKEY_PASSWORD")
 	if err != nil {
 		return nil, err
 	}
 
-	db, err := optionalPositiveInt(prefix + "VALKEY_DB")
+	db, err := env.optionalPositiveInt(prefix + "VALKEY_DB")
 	if err != nil {
 		return nil, err
 	}
 
-	tlsEnabled, err := optionalBool(prefix+"VALKEY_TLS", false)
+	tlsEnabled, err := env.optionalBool(prefix+"VALKEY_TLS", false)
 	if err != nil {
 		return nil, err
 	}
-	tlsInsecure, err := optionalBool(prefix+"VALKEY_TLS_INSECURE_SKIP_VERIFY", false)
-	if err != nil {
-		return nil, err
-	}
-
-	refreshTTL, err := optionalDuration(prefix + "VALKEY_REFRESH_TOKEN_TTL")
+	tlsInsecure, err := env.optionalBool(prefix+"VALKEY_TLS_INSECURE_SKIP_VERIFY", false)
 	if err != nil {
 		return nil, err
 	}
 
-	maxTokenDataSize, err := optionalPositiveInt(prefix + "VALKEY_MAX_TOKEN_DATA_SIZE")
+	refreshTTL, err := env.optionalDuration(prefix + "VALKEY_REFRESH_TOKEN_TTL")
 	if err != nil {
 		return nil, err
 	}
 
-	startupTimeout, err := optionalDuration(prefix + "VALKEY_STARTUP_TIMEOUT")
+	maxTokenDataSize, err := env.optionalPositiveInt(prefix + "VALKEY_MAX_TOKEN_DATA_SIZE")
+	if err != nil {
+		return nil, err
+	}
+
+	startupTimeout, err := env.optionalDuration(prefix + "VALKEY_STARTUP_TIMEOUT")
 	if err != nil {
 		return nil, err
 	}
 
 	return &valkey.Config{
 		Address:          addr,
-		Username:         os.Getenv(prefix + "VALKEY_USERNAME"),
+		Username:         env.get(prefix + "VALKEY_USERNAME"),
 		Password:         password,
 		DB:               db,
-		KeyPrefix:        os.Getenv(prefix + "VALKEY_KEY_PREFIX"),
+		KeyPrefix:        env.get(prefix + "VALKEY_KEY_PREFIX"),
 		TLS:              valkeytls.New(valkeytls.Options{Enabled: tlsEnabled, InsecureSkipVerify: tlsInsecure}),
 		RefreshTokenTTL:  refreshTTL,
 		MaxTokenDataSize: maxTokenDataSize,
@@ -127,8 +127,8 @@ func storageConfigFromEnv(prefix string) (*valkey.Config, error) {
 // Valkey's RefreshTokenTTL, which the Valkey store takes as a time.Duration.
 // Distinct from optionalDurationSeconds, which converts to int64 seconds for
 // *server.Config fields that use that shape.
-func optionalDuration(name string) (time.Duration, error) {
-	v := os.Getenv(name)
+func (env environment) optionalDuration(name string) (time.Duration, error) {
+	v := env.get(name)
 	if v == "" {
 		return 0, nil
 	}
