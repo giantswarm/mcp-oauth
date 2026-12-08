@@ -10,6 +10,14 @@ _Avoid_: Authorization grant, access token.
 An Identity Assertion JWT Authorization Grant issued by a trusted IdP Authorization Server, which a client exchanges for an access token at a Resource Authorization Server in an Access Token Request (draft-ietf-oauth-identity-assertion-authz-grant section 4.4). It is carried in `assertion`.
 _Avoid_: Client authentication assertion, access token.
 
+**Code exchange**:
+Presenting a single-use code with its PKCE code verifier to get what the code stands for: tokens at the token endpoint (RFC 6749 section 3, OAuth 2.1 section 1.3.1) or, for an identity code, the subject that signed in.
+_Avoid_: Code redemption.
+
+**Identity code**:
+This library's name, not a specification's, for the authorization code `Server.StartIdentityFlow` issues to a return URL on the issuer's origin. It grants nothing: the token endpoint refuses it, and `Server.ExchangeIdentityCode` exchanges it for the subject of the account that signed in.
+_Avoid_: Authorization code, ID token.
+
 **Client ID Metadata Document**:
 A document describing an OAuth client whose identifier is the document's URL. A preregistered document is supplied out of band instead of fetched.
 _Avoid_: Fixed-ID client registration.

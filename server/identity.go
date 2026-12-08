@@ -119,7 +119,7 @@ func (s *Server) StartIdentityFlow(ctx context.Context, returnURL *url.URL, code
 // ExchangeIdentityCode consumes a code issued by an identity flow and returns
 // the subject of the account that signed in: the provider's user ID, as
 // UserInfo.ID of a regular sign-in. returnURL and codeVerifier must be the
-// flow's. A code is accepted once.
+// flow's. A code is single-use.
 func (s *Server) ExchangeIdentityCode(ctx context.Context, code string, returnURL *url.URL, codeVerifier string) (string, error) {
 	authCode, err := s.flowStore.AtomicCheckAndMarkAuthCodeUsed(ctx, code)
 	if err != nil {
