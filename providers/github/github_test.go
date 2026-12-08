@@ -863,25 +863,6 @@ func TestProvider_ValidateToken_InvalidToken(t *testing.T) {
 	}
 }
 
-func TestProvider_RefreshToken(t *testing.T) {
-	provider, err := NewProvider(&Config{
-		ClientID:     testClientID,
-		ClientSecret: testClientSecret,
-	})
-	if err != nil {
-		t.Fatalf("NewProvider() error = %v", err)
-	}
-
-	_, err = provider.RefreshToken(context.Background(), "test-refresh-token")
-	if err == nil {
-		t.Error("RefreshToken() should return error for GitHub OAuth Apps")
-	}
-
-	if err != ErrRefreshNotSupported {
-		t.Errorf("RefreshToken() error = %v, want %v", err, ErrRefreshNotSupported)
-	}
-}
-
 func TestProvider_HealthCheck(t *testing.T) {
 	tests := []struct {
 		name       string

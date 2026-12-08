@@ -25,9 +25,15 @@ var _ providers.Provider = (*Provider)(nil)
 // providerName is the name returned by Provider.Name().
 const providerName = "github"
 
-// ErrRefreshNotSupported is returned when attempting to refresh a token.
-// GitHub OAuth Apps issue non-expiring access tokens and don't support refresh.
-var ErrRefreshNotSupported = errors.New("github oauth apps do not support token refresh")
+// ErrRefreshNotSupported is returned when RefreshToken gets no refresh token.
+// GitHub issues refresh tokens only to GitHub Apps with expiring user access
+// tokens; OAuth Apps, and GitHub Apps that opt out of expiration, issue
+// access tokens that do not expire and no refresh token.
+var ErrRefreshNotSupported = errors.New("github issued no refresh token: the app does not use expiring user access tokens")
+
+// refreshTokenRejectedCodes are GitHub's error codes for a refresh token it
+// will not accept, in addition to RFC 6749 invalid_grant.
+var refreshTokenRejectedCodes = []string{"bad_refresh_token"}
 
 // ErrOrganizationRequired is returned when a user is not a member of any allowed organization.
 var ErrOrganizationRequired = errors.New("user is not a member of any allowed organization")
@@ -115,13 +121,24 @@ func NewProvider(cfg *Config) (*Provider, error) {
 			ClientSecret: cfg.ClientSecret,
 			RedirectURL:  cfg.RedirectURL,
 			Scopes:       scopes,
-			Endpoint:     oauthgithub.Endpoint,
+			Endpoint:     githubEndpoint(),
 		},
 		httpClient:           httpClient,
 		requestTimeout:       requestTimeout,
 		allowedOrganizations: allowedOrgs,
 		requireVerifiedEmail: requireVerifiedEmail,
 	}, nil
+}
+
+// githubEndpoint returns GitHub's endpoints with the client credentials sent
+// as request parameters, as GitHub documents them. Leaving the style unset
+// makes x/oauth2 retry a failed token request with the other style, which
+// sends a single-use refresh token twice: a temporary failure after GitHub
+// rotated it would come back as a rejected refresh token.
+func githubEndpoint() oauth2.Endpoint {
+	endpoint := oauthgithub.Endpoint
+	endpoint.AuthStyle = oauth2.AuthStyleInParams
+	return endpoint
 }
 
 // validateConfig checks that required configuration fields are present.
@@ -265,7 +282,9 @@ func (p *Provider) AuthorizationScopes(scopes []string, opts *providers.Authoriz
 }
 
 // ExchangeCode exchanges an authorization code for tokens with optional PKCE verification.
-// Returns standard oauth2.Token. Note: GitHub OAuth Apps don't return refresh tokens.
+// Returns standard oauth2.Token. GitHub Apps with expiring user access tokens
+// also return a refresh token; OAuth Apps and GitHub Apps that opt out of
+// expiration don't.
 func (p *Provider) ExchangeCode(ctx context.Context, code string, verifier string) (*oauth2.Token, error) {
 	ctx, cancel := providers.EnsureTimeout(ctx, p.requestTimeout)
 	defer cancel()
@@ -467,11 +486,28 @@ func (p *Provider) validateOrganizationMembership(ctx context.Context, accessTok
 	return false, nil
 }
 
-// RefreshToken attempts to refresh an expired token.
-// Returns ErrRefreshNotSupported because GitHub OAuth Apps don't support token refresh.
-// Standard GitHub OAuth Apps issue non-expiring access tokens.
-func (p *Provider) RefreshToken(_ context.Context, _ string) (*oauth2.Token, error) {
-	return nil, ErrRefreshNotSupported
+// RefreshToken exchanges a refresh token for a new access token and refresh
+// token with the RFC 6749 §6 refresh grant. GitHub Apps with expiring user
+// access tokens issue refresh tokens; GitHub accepts each refresh token once
+// and invalidates it and the previous access token on use, so the caller has
+// to store the returned pair. The refresh token's lifetime is in
+// token.Extra("refresh_token_expires_in").
+//
+// An empty refreshToken returns ErrRefreshNotSupported. A rejected refresh token matches
+// providers.ErrRefreshTokenRejected.
+func (p *Provider) RefreshToken(ctx context.Context, refreshToken string) (*oauth2.Token, error) {
+	if refreshToken == "" {
+		return nil, ErrRefreshNotSupported
+	}
+	ctx, cancel := providers.EnsureTimeout(ctx, p.requestTimeout)
+	defer cancel()
+
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, p.httpClient)
+	token, err := p.TokenSource(ctx, &oauth2.Token{RefreshToken: refreshToken}).Token()
+	if err != nil {
+		return nil, fmt.Errorf("failed to refresh token: %w", providers.ClassifyRefreshError(err, refreshTokenRejectedCodes...))
+	}
+	return token, nil
 }
 
 // HealthCheck verifies that the GitHub API is reachable.

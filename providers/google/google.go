@@ -264,7 +264,7 @@ func (p *Provider) RefreshToken(ctx context.Context, refreshToken string) (*oaut
 	// Get fresh token - returns oauth2.Token directly
 	newToken, err := tokenSource.Token()
 	if err != nil {
-		return nil, fmt.Errorf("failed to refresh token: %w", err)
+		return nil, fmt.Errorf("failed to refresh token: %w", providers.ClassifyRefreshError(err))
 	}
 
 	return newToken, nil
