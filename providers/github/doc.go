@@ -1,10 +1,15 @@
-// Package github implements the OAuth provider interface for GitHub OAuth Apps.
-// It supports user authentication, token exchange, and access to GitHub APIs.
+// Package github implements the OAuth provider interface for GitHub OAuth Apps
+// and for GitHub Apps acting as the user. It supports user authentication,
+// token exchange, refresh, revocation, and access to GitHub APIs.
 //
 // GitHub OAuth differs from OIDC providers in several key ways:
 //   - No OIDC discovery: Endpoints are hardcoded (not dynamically discovered)
-//   - Non-expiring tokens: Standard OAuth Apps issue tokens that don't expire
-//   - No refresh tokens: Standard OAuth Apps don't provide refresh tokens
+//   - Token expiry depends on the application: OAuth Apps issue access tokens
+//     that don't expire and no refresh token; GitHub Apps with expiring user
+//     access tokens issue 8-hour access tokens and a 6-month refresh token,
+//     which GitHub accepts once (RefreshToken)
+//   - Revocation: RevokeToken revokes one token; RevokeGrant deletes the
+//     user's authorization of the application and every token issued under it
 //   - Email privacy: User emails may be private, requiring a separate API call
 //
 // # Default Scopes

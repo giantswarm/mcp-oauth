@@ -104,3 +104,44 @@ func TestProviderRevokeTokenCancellationAndTimeout(t *testing.T) {
 	require.ErrorIs(t, provider.RevokeToken(t.Context(), testAccessToken), context.DeadlineExceeded)
 	require.ErrorContains(t, provider.RevokeToken(t.Context(), ""), "access token is required")
 }
+
+func TestProviderRevokeGrant(t *testing.T) {
+	for _, status := range []int{http.StatusNoContent, http.StatusUnprocessableEntity, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var calls atomic.Int32
+			backend := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				calls.Add(1)
+				if request.Method != http.MethodDelete || request.URL.Path != "/applications/"+testClientID+"/grant" {
+					t.Errorf("unexpected grant revocation destination: %s %s", request.Method, request.URL)
+				}
+				clientID, clientSecret, ok := request.BasicAuth()
+				if !ok || clientID != testClientID || clientSecret != testClientSecret {
+					t.Error("grant revocation must authenticate the application")
+				}
+				var body map[string]string
+				if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				if len(body) != 1 || body["access_token"] != testAccessToken {
+					t.Error("grant revocation must contain only the access token naming the user")
+				}
+				writer.WriteHeader(status)
+			}))
+			t.Cleanup(backend.Close)
+			provider, err := NewProvider(&Config{
+				ClientID: testClientID, ClientSecret: testClientSecret,
+				HTTPClient: &http.Client{Transport: &mockUserTransport{server: backend}},
+			})
+			require.NoError(t, err)
+			err = provider.RevokeGrant(t.Context(), testAccessToken)
+			require.Equal(t, int32(1), calls.Load())
+			if status == http.StatusNoContent {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, fmt.Sprintf("HTTP %d", status))
+				require.NotContains(t, err.Error(), testAccessToken)
+			}
+			require.ErrorContains(t, provider.RevokeGrant(t.Context(), ""), "access token is required")
+		})
+	}
+}

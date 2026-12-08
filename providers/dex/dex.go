@@ -654,7 +654,7 @@ func (p *Provider) RefreshToken(ctx context.Context, refreshToken string) (*oaut
 	// The oauth2 library captures the new refresh token from the response
 	newToken, err := tokenSource.Token()
 	if err != nil {
-		return nil, fmt.Errorf("failed to refresh token: %w", err)
+		return nil, fmt.Errorf("failed to refresh token: %w", providers.ClassifyRefreshError(err))
 	}
 
 	// CRITICAL: newToken.RefreshToken contains the NEW refresh token from Dex

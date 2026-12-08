@@ -89,6 +89,8 @@ GitHub OAuth Apps issue **non-expiring** access tokens. This means:
 - No refresh token is provided
 - For enhanced security, implement periodic re-authentication
 
+GitHub Apps with expiring user access tokens issue an 8-hour access token and a 6-month refresh token instead. `RefreshToken` exchanges the refresh token for a new pair; GitHub accepts each refresh token once.
+
 ### Email Privacy
 
 GitHub users can set their email to private. The provider handles this by:
