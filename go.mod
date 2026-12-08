@@ -2,7 +2,7 @@ module github.com/giantswarm/mcp-oauth
 
 go 1.26.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	code.dny.dev/ssrf v0.3.0
