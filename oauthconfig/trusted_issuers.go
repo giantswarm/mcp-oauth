@@ -3,7 +3,6 @@ package oauthconfig
 import (
 	"fmt"
 	"net/url"
-	"os"
 	"strings"
 
 	"github.com/giantswarm/mcp-oauth/server"
@@ -54,8 +53,12 @@ func TrustedIssuersFromEnv() ([]server.TrustedIssuer, error) {
 // TrustedIssuersFromEnvWithPrefix is [TrustedIssuersFromEnv] with a
 // caller-supplied prefix. See [FromEnvWithPrefix] for the convention.
 func TrustedIssuersFromEnvWithPrefix(prefix string) ([]server.TrustedIssuer, error) {
+	return processEnvironment.trustedIssuers(prefix)
+}
+
+func (env environment) trustedIssuers(prefix string) ([]server.TrustedIssuer, error) {
 	name := prefix + "TRUSTED_ISSUERS"
-	raw := strings.TrimSpace(os.Getenv(name))
+	raw := strings.TrimSpace(env.get(name))
 	if raw == "" {
 		return nil, nil
 	}

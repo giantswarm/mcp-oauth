@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"maps"
 	"net/url"
-	"os"
 	"strings"
 
 	"github.com/giantswarm/mcp-oauth/internal/helpers"
@@ -24,9 +23,9 @@ type additionalResource struct {
 // the two plain variables, each extra one by its full URL in the list. Every
 // metadata entry carries its identifier explicitly, so the document's
 // resource is the URL its well-known path was derived from (RFC 9728 §3.3).
-func loadProtectedResourcesFromEnv(prefix string, configuration *server.Config) error {
+func (env environment) loadProtectedResourcesFromEnv(prefix string, configuration *server.Config) error {
 	source := prefix + "RESOURCE"
-	if raw := os.Getenv(source); raw != "" {
+	if raw := env.get(source); raw != "" {
 		configuration.ResourceIdentifier = raw
 	} else {
 		source = prefix + "ISSUER"
@@ -35,11 +34,11 @@ func loadProtectedResourcesFromEnv(prefix string, configuration *server.Config) 
 	if err := validateResourceIdentifier(source, main, configuration.AllowInsecureHTTP); err != nil {
 		return err
 	}
-	authorizationServers := splitAndTrim(os.Getenv(prefix+"AUTHORIZATION_SERVERS"), ",")
+	authorizationServers := splitAndTrim(env.get(prefix+"AUTHORIZATION_SERVERS"), ",")
 	if err := validateIssuerIdentifiers(prefix+"AUTHORIZATION_SERVERS", authorizationServers, configuration.AllowInsecureHTTP); err != nil {
 		return err
 	}
-	extras, err := additionalResourcesFromEnv(prefix)
+	extras, err := env.additionalResourcesFromEnv(prefix)
 	if err != nil {
 		return err
 	}
@@ -91,8 +90,8 @@ func loadProtectedResourcesFromEnv(prefix string, configuration *server.Config) 
 	return nil
 }
 
-func additionalResourcesFromEnv(prefix string) ([]additionalResource, error) {
-	raw := strings.TrimSpace(os.Getenv(prefix + "ADDITIONAL_RESOURCES"))
+func (env environment) additionalResourcesFromEnv(prefix string) ([]additionalResource, error) {
+	raw := strings.TrimSpace(env.get(prefix + "ADDITIONAL_RESOURCES"))
 	if raw == "" {
 		return nil, nil
 	}
@@ -214,27 +213,27 @@ func requireHTTPS(u *url.URL, allowInsecure bool) error {
 
 // loadEndpointSwitchesFromEnv reads the optional switches, named after the
 // specifications that define what they turn on.
-func loadEndpointSwitchesFromEnv(prefix string, configuration *server.Config) error {
-	authorizationServer, err := optionalBool(prefix+"ENABLE_AUTHORIZATION_SERVER", true)
+func (env environment) loadEndpointSwitchesFromEnv(prefix string, configuration *server.Config) error {
+	authorizationServer, err := env.optionalBool(prefix+"ENABLE_AUTHORIZATION_SERVER", true)
 	if err != nil {
 		return err
 	}
 	configuration.DisableAuthorizationServer = !authorizationServer
-	dynamicClientRegistration, err := optionalBool(prefix+"ENABLE_DYNAMIC_CLIENT_REGISTRATION", true)
+	dynamicClientRegistration, err := env.optionalBool(prefix+"ENABLE_DYNAMIC_CLIENT_REGISTRATION", true)
 	if err != nil {
 		return err
 	}
 	configuration.DisableDynamicClientRegistration = !dynamicClientRegistration
-	if configuration.EnableIntrospectionEndpoint, err = optionalBool(prefix+"ENABLE_INTROSPECTION_ENDPOINT", false); err != nil {
+	if configuration.EnableIntrospectionEndpoint, err = env.optionalBool(prefix+"ENABLE_INTROSPECTION_ENDPOINT", false); err != nil {
 		return err
 	}
-	if configuration.EnableUserInfoEndpoint, err = optionalBool(prefix+"ENABLE_USERINFO_ENDPOINT", false); err != nil {
+	if configuration.EnableUserInfoEndpoint, err = env.optionalBool(prefix+"ENABLE_USERINFO_ENDPOINT", false); err != nil {
 		return err
 	}
-	if configuration.EnableClientManagementEndpoint, err = optionalBool(prefix+"ENABLE_CLIENT_CONFIGURATION_ENDPOINT", false); err != nil {
+	if configuration.EnableClientManagementEndpoint, err = env.optionalBool(prefix+"ENABLE_CLIENT_CONFIGURATION_ENDPOINT", false); err != nil {
 		return err
 	}
-	configuration.RequireResourceAccessTokens, err = optionalBool(prefix+"REQUIRE_RESOURCE_ACCESS_TOKENS", false)
+	configuration.RequireResourceAccessTokens, err = env.optionalBool(prefix+"REQUIRE_RESOURCE_ACCESS_TOKENS", false)
 	return err
 }
 

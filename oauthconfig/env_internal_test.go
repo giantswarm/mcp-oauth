@@ -21,7 +21,7 @@ func TestOptionalSecret_TightPermissionsNoWarn(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	t.Setenv("OAUTH_TEST_SECRET_FILE", path)
-	got, err := optionalSecret("OAUTH_TEST_SECRET")
+	got, err := processEnvironment.optionalSecret("OAUTH_TEST_SECRET")
 	require.NoError(t, err)
 	require.Equal(t, "s3cret", got)
 	require.Empty(t, buf.String())
@@ -38,7 +38,7 @@ func TestOptionalSecret_WorldReadableWarns(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	t.Setenv("OAUTH_TEST_SECRET_FILE", path)
-	got, err := optionalSecret("OAUTH_TEST_SECRET")
+	got, err := processEnvironment.optionalSecret("OAUTH_TEST_SECRET")
 	require.NoError(t, err, "WARN-only path must not fail the read")
 	require.Equal(t, "leak-risk", got)
 	require.Contains(t, buf.String(), "unsafe permissions")
@@ -57,7 +57,7 @@ func TestOptionalSecret_OwnGroupReadableFileWarns(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	t.Setenv("OAUTH_TEST_SECRET_FILE", path)
-	_, err := optionalSecret("OAUTH_TEST_SECRET")
+	_, err := processEnvironment.optionalSecret("OAUTH_TEST_SECRET")
 	require.NoError(t, err)
 	require.Contains(t, buf.String(), "unsafe permissions")
 }
@@ -70,7 +70,7 @@ func TestOptionalSecret_HardFailWhenStrictModeOn(t *testing.T) {
 	t.Setenv("OAUTH_REQUIRE_TIGHT_SECRET_PERMISSIONS", "true")
 	t.Setenv("OAUTH_TEST_SECRET_FILE", path)
 
-	_, err := optionalSecret("OAUTH_TEST_SECRET")
+	_, err := processEnvironment.optionalSecret("OAUTH_TEST_SECRET")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "unsafe permissions")
 }
@@ -79,7 +79,7 @@ func TestOptionalSecret_PlainEnvVarSkipsPermCheck(t *testing.T) {
 	t.Setenv("OAUTH_REQUIRE_TIGHT_SECRET_PERMISSIONS", "true")
 	t.Setenv("OAUTH_TEST_SECRET", "from-env-var")
 
-	got, err := optionalSecret("OAUTH_TEST_SECRET")
+	got, err := processEnvironment.optionalSecret("OAUTH_TEST_SECRET")
 	require.NoError(t, err)
 	require.Equal(t, "from-env-var", got)
 	require.NotContains(t, got, "file")

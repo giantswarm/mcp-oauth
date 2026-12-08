@@ -92,7 +92,7 @@ func testGroupSecretFiles(t *testing.T, directory string) {
 				path := filepath.Join(directory, fixture.name)
 				t.Setenv("OAUTH_TEST_SECRET_FILE", path)
 
-				secret, err := optionalSecret("OAUTH_TEST_SECRET")
+				secret, err := processEnvironment.optionalSecret("OAUTH_TEST_SECRET")
 				if fixture.unsafe && strict {
 					require.ErrorContains(t, err, "unsafe permissions")
 					require.NotContains(t, err.Error(), "mounted-secret")

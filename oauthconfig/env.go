@@ -38,15 +38,19 @@ func FromEnv() (*server.Config, error) {
 // FromEnvWithPrefix("MUSTER_OAUTH_"). The prefix is applied verbatim; include
 // the trailing underscore if you want one.
 func FromEnvWithPrefix(prefix string) (*server.Config, error) {
+	return processEnvironment.serverConfig(prefix)
+}
+
+func (env environment) serverConfig(prefix string) (*server.Config, error) {
 	cfg := &server.Config{}
 
-	issuer, err := requireString(prefix + "ISSUER")
+	issuer, err := env.requireString(prefix + "ISSUER")
 	if err != nil {
 		return nil, err
 	}
 	cfg.Issuer = issuer
 
-	allowInsecure, err := optionalBool(prefix+"ALLOW_INSECURE_HTTP", false)
+	allowInsecure, err := env.optionalBool(prefix+"ALLOW_INSECURE_HTTP", false)
 	if err != nil {
 		return nil, err
 	}
@@ -55,27 +59,27 @@ func FromEnvWithPrefix(prefix string) (*server.Config, error) {
 	}
 	cfg.AllowInsecureHTTP = allowInsecure
 
-	cfg.AllowPublicClientRegistration, err = optionalBool(prefix+"ALLOW_PUBLIC_CLIENT_REGISTRATION", false)
+	cfg.AllowPublicClientRegistration, err = env.optionalBool(prefix+"ALLOW_PUBLIC_CLIENT_REGISTRATION", false)
 	if err != nil {
 		return nil, err
 	}
 
-	cfg.TrustProxy, err = optionalBool(prefix+"TRUST_PROXY", false)
+	cfg.TrustProxy, err = env.optionalBool(prefix+"TRUST_PROXY", false)
 	if err != nil {
 		return nil, err
 	}
 
-	if err := loadDurationSecondsIfSet(prefix+"ACCESS_TOKEN_TTL", &cfg.AccessTokenTTL); err != nil {
+	if err := env.loadDurationSecondsIfSet(prefix+"ACCESS_TOKEN_TTL", &cfg.AccessTokenTTL); err != nil {
 		return nil, err
 	}
-	if err := loadDurationSecondsIfSet(prefix+"REFRESH_TOKEN_TTL", &cfg.RefreshTokenTTL); err != nil {
+	if err := env.loadDurationSecondsIfSet(prefix+"REFRESH_TOKEN_TTL", &cfg.RefreshTokenTTL); err != nil {
 		return nil, err
 	}
-	if err := loadPositiveIntIfSet(prefix+"MAX_CLIENTS_PER_IP", &cfg.MaxClientsPerIP); err != nil {
+	if err := env.loadPositiveIntIfSet(prefix+"MAX_CLIENTS_PER_IP", &cfg.MaxClientsPerIP); err != nil {
 		return nil, err
 	}
 
-	if cfg.InitialAccessToken, err = initialAccessToken(prefix); err != nil {
+	if cfg.InitialAccessToken, err = env.initialAccessToken(prefix); err != nil {
 		return nil, err
 	}
 
@@ -84,25 +88,25 @@ func FromEnvWithPrefix(prefix string) (*server.Config, error) {
 	// server.WithEncryptor option at construction. See [NewEncryptorFromEnv]
 	// for the corresponding loader.
 
-	if err := loadSessionIDHMACKey(prefix, cfg); err != nil {
+	if err := env.loadSessionIDHMACKey(prefix, cfg); err != nil {
 		return nil, err
 	}
-	cfg.ForwardedSessionIdentity = server.ForwardedSessionIdentity(os.Getenv(prefix + "FORWARDED_SESSION_IDENTITY"))
+	cfg.ForwardedSessionIdentity = server.ForwardedSessionIdentity(env.get(prefix + "FORWARDED_SESSION_IDENTITY"))
 
 	for _, load := range []func(string, *server.Config) error{
-		loadTrustedAllowlistsFromEnv,
-		loadConsentFromEnv,
-		loadResourceServerFromEnv,
-		loadTokenResponseAndRegistrationFromEnv,
-		loadAccessTokensFromEnv,
-		loadPreRegisteredClientsFromEnv,
+		env.loadTrustedAllowlistsFromEnv,
+		env.loadConsentFromEnv,
+		env.loadResourceServerFromEnv,
+		env.loadTokenResponseAndRegistrationFromEnv,
+		env.loadAccessTokensFromEnv,
+		env.loadPreRegisteredClientsFromEnv,
 	} {
 		if err := load(prefix, cfg); err != nil {
 			return nil, err
 		}
 	}
 
-	allowLoopbackRedirectURIs, err := optionalBool(prefix+"ALLOW_LOCALHOST_REDIRECT_URIS", true)
+	allowLoopbackRedirectURIs, err := env.optionalBool(prefix+"ALLOW_LOCALHOST_REDIRECT_URIS", true)
 	if err != nil {
 		return nil, err
 	}
@@ -116,29 +120,29 @@ func FromEnvWithPrefix(prefix string) (*server.Config, error) {
 
 // loadTokenResponseAndRegistrationFromEnv loads OMIT_ID_TOKEN_IN_TOKEN_RESPONSE and
 // RESTRICT_REGISTRATION_TO_LOOPBACK_REDIRECT_URIS into cfg.
-func loadTokenResponseAndRegistrationFromEnv(prefix string, cfg *server.Config) error {
+func (env environment) loadTokenResponseAndRegistrationFromEnv(prefix string, cfg *server.Config) error {
 	var err error
-	cfg.OmitIDTokenInTokenResponse, err = optionalBool(prefix+"OMIT_ID_TOKEN_IN_TOKEN_RESPONSE", false)
+	cfg.OmitIDTokenInTokenResponse, err = env.optionalBool(prefix+"OMIT_ID_TOKEN_IN_TOKEN_RESPONSE", false)
 	if err != nil {
 		return err
 	}
-	cfg.RestrictRegistrationToLoopbackRedirectURIs, err = optionalBool(prefix+"RESTRICT_REGISTRATION_TO_LOOPBACK_REDIRECT_URIS", false)
+	cfg.RestrictRegistrationToLoopbackRedirectURIs, err = env.optionalBool(prefix+"RESTRICT_REGISTRATION_TO_LOOPBACK_REDIRECT_URIS", false)
 	return err
 }
 
 // loadTrustedAllowlistsFromEnv loads the comma-separated allowlist env vars
 // (TRUSTED_AUDIENCES, TRUSTED_REDIRECT_SCHEMES, TRUSTED_REDIRECT_URIS and the
 // ALLOW_PRIVATE_IP_<OPERATION>_HOSTS lists) into cfg.
-func loadTrustedAllowlistsFromEnv(prefix string, cfg *server.Config) error {
-	loadCSVIfSet(prefix+"TRUSTED_AUDIENCES", &cfg.TrustedAudiences)
+func (env environment) loadTrustedAllowlistsFromEnv(prefix string, cfg *server.Config) error {
+	env.loadCSVIfSet(prefix+"TRUSTED_AUDIENCES", &cfg.TrustedAudiences)
 	if err := dex.ValidateAudiences(cfg.TrustedAudiences); err != nil {
 		return fmt.Errorf("%sTRUSTED_AUDIENCES: %w", prefix, err)
 	}
-	loadCSVIfSet(prefix+"TRUSTED_REDIRECT_SCHEMES", &cfg.TrustedPublicRegistrationSchemes)
-	loadCSVIfSet(prefix+"TRUSTED_REDIRECT_URIS", &cfg.TrustedPublicRegistrationRedirectURIs)
-	loadCSVIfSet(prefix+"ALLOW_PRIVATE_IP_CLIENT_METADATA_HOSTS", &cfg.AllowPrivateIPClientMetadataHosts) //nolint:staticcheck // the deprecated variable keeps working until v2
-	loadCSVIfSet(prefix+"ALLOW_PRIVATE_IP_REDIRECT_URI_HOSTS", &cfg.AllowPrivateIPRedirectURIHosts)
-	loadCSVIfSet(prefix+"ALLOW_PRIVATE_IP_JWKS_HOSTS", &cfg.AllowPrivateIPJWKSHosts)
+	env.loadCSVIfSet(prefix+"TRUSTED_REDIRECT_SCHEMES", &cfg.TrustedPublicRegistrationSchemes)
+	env.loadCSVIfSet(prefix+"TRUSTED_REDIRECT_URIS", &cfg.TrustedPublicRegistrationRedirectURIs)
+	env.loadCSVIfSet(prefix+"ALLOW_PRIVATE_IP_CLIENT_METADATA_HOSTS", &cfg.AllowPrivateIPClientMetadataHosts) //nolint:staticcheck // the deprecated variable keeps working until v2
+	env.loadCSVIfSet(prefix+"ALLOW_PRIVATE_IP_REDIRECT_URI_HOSTS", &cfg.AllowPrivateIPRedirectURIHosts)
+	env.loadCSVIfSet(prefix+"ALLOW_PRIVATE_IP_JWKS_HOSTS", &cfg.AllowPrivateIPJWKSHosts)
 	return nil
 }
 
@@ -146,14 +150,14 @@ func loadTrustedAllowlistsFromEnv(prefix string, cfg *server.Config) error {
 // loadConsentFromEnv reads TRUSTED_CLIENTS, a JSON array of
 // {"client_id": ..., "redirect_uris": [...]} objects, and CONSENT_COOKIE_KEY
 // (or CONSENT_COOKIE_KEY_FILE), a 32-byte key in base64 or hex.
-func loadConsentFromEnv(prefix string, cfg *server.Config) error {
-	if raw := os.Getenv(prefix + "TRUSTED_CLIENTS"); raw != "" {
+func (env environment) loadConsentFromEnv(prefix string, cfg *server.Config) error {
+	if raw := env.get(prefix + "TRUSTED_CLIENTS"); raw != "" {
 		if err := decodeJSON(raw, &cfg.TrustedClients); err != nil {
 			return fmt.Errorf("%sTRUSTED_CLIENTS: %w", prefix, err)
 		}
 	}
 
-	raw, err := optionalSecret(prefix + "CONSENT_COOKIE_KEY")
+	raw, err := env.optionalSecret(prefix + "CONSENT_COOKIE_KEY")
 	if err != nil {
 		return err
 	}
@@ -170,43 +174,43 @@ func loadConsentFromEnv(prefix string, cfg *server.Config) error {
 
 // loadResourceServerFromEnv reads the client metadata, endpoint switch and
 // protected resource variables.
-func loadResourceServerFromEnv(prefix string, cfg *server.Config) error {
-	if err := loadClientMetadataFromEnv(prefix, cfg); err != nil {
+func (env environment) loadResourceServerFromEnv(prefix string, cfg *server.Config) error {
+	if err := env.loadClientMetadataFromEnv(prefix, cfg); err != nil {
 		return err
 	}
-	if err := loadEndpointSwitchesFromEnv(prefix, cfg); err != nil {
+	if err := env.loadEndpointSwitchesFromEnv(prefix, cfg); err != nil {
 		return err
 	}
-	return loadProtectedResourcesFromEnv(prefix, cfg)
+	return env.loadProtectedResourcesFromEnv(prefix, cfg)
 }
 
 // loadClientMetadataFromEnv reads PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS, a JSON array
 // of Client ID Metadata Documents, RESTRICT_CLIENT_METADATA and
 // CLIENT_METADATA_HOSTS. Unknown document fields are ignored, as in a fetched
 // document: a pinned copy of a live document may carry any RFC 7591 field.
-func loadClientMetadataFromEnv(prefix string, configuration *server.Config) error {
-	enabled, err := optionalBool(prefix+"ENABLE_CLIENT_ID_METADATA_DOCUMENTS", false)
+func (env environment) loadClientMetadataFromEnv(prefix string, configuration *server.Config) error {
+	enabled, err := env.optionalBool(prefix+"ENABLE_CLIENT_ID_METADATA_DOCUMENTS", false)
 	if err != nil {
 		return err
 	}
 	configuration.EnableClientIDMetadataDocuments = enabled
 
-	if err := loadPreRegisteredClientIDMetadataDocumentsFromEnv(prefix, configuration); err != nil {
+	if err := env.loadPreRegisteredClientIDMetadataDocumentsFromEnv(prefix, configuration); err != nil {
 		return err
 	}
-	restrict, err := optionalBool(prefix+"RESTRICT_CLIENT_METADATA", false)
+	restrict, err := env.optionalBool(prefix+"RESTRICT_CLIENT_METADATA", false)
 	if err != nil {
 		return err
 	}
 	configuration.RestrictClientMetadata = restrict
-	loadCSVIfSet(prefix+"CLIENT_METADATA_HOSTS", &configuration.ClientMetadataHosts)
+	env.loadCSVIfSet(prefix+"CLIENT_METADATA_HOSTS", &configuration.ClientMetadataHosts)
 	return nil
 }
 
-func loadPreRegisteredClientIDMetadataDocumentsFromEnv(prefix string, configuration *server.Config) error {
+func (env environment) loadPreRegisteredClientIDMetadataDocumentsFromEnv(prefix string, configuration *server.Config) error {
 	name := prefix + "PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS"
 	legacyName := prefix + "PRE_REGISTERED_CLIENT_METADATA"
-	raw, legacyRaw := os.Getenv(name), os.Getenv(legacyName)
+	raw, legacyRaw := env.get(name), env.get(legacyName)
 	if raw != "" && legacyRaw != "" {
 		return fmt.Errorf("%s and %s cannot be combined", name, legacyName)
 	}
@@ -226,8 +230,8 @@ func loadPreRegisteredClientIDMetadataDocumentsFromEnv(prefix string, configurat
 // loadPreRegisteredClientsFromEnv reads PRE_REGISTERED_CLIENTS, a JSON array
 // of RFC 7591 client metadata. Unknown fields are refused: the operator writes
 // these, and a misspelt field would otherwise be dropped silently.
-func loadPreRegisteredClientsFromEnv(prefix string, configuration *server.Config) error {
-	raw := os.Getenv(prefix + "PRE_REGISTERED_CLIENTS")
+func (env environment) loadPreRegisteredClientsFromEnv(prefix string, configuration *server.Config) error {
+	raw := env.get(prefix + "PRE_REGISTERED_CLIENTS")
 	if raw == "" {
 		return nil
 	}
@@ -237,8 +241,8 @@ func loadPreRegisteredClientsFromEnv(prefix string, configuration *server.Config
 	return nil
 }
 
-func loadCSVIfSet(name string, dst *[]string) {
-	if raw := os.Getenv(name); raw != "" {
+func (env environment) loadCSVIfSet(name string, dst *[]string) {
+	if raw := env.get(name); raw != "" {
 		*dst = splitAndTrim(raw, ",")
 	}
 }
@@ -269,8 +273,8 @@ func validateIssuerScheme(issuer string, allowInsecure bool, prefix string) erro
 	return fmt.Errorf("%sISSUER uses http:// but %sALLOW_INSECURE_HTTP is not set; refusing to run an OAuth server over plain HTTP without an explicit opt-in", prefix, prefix)
 }
 
-func loadDurationSecondsIfSet(name string, dst *int64) error {
-	v, err := optionalDurationSeconds(name)
+func (env environment) loadDurationSecondsIfSet(name string, dst *int64) error {
+	v, err := env.optionalDurationSeconds(name)
 	if err != nil {
 		return err
 	}
@@ -280,8 +284,8 @@ func loadDurationSecondsIfSet(name string, dst *int64) error {
 	return nil
 }
 
-func loadPositiveIntIfSet(name string, dst *int) error {
-	v, err := optionalPositiveInt(name)
+func (env environment) loadPositiveIntIfSet(name string, dst *int) error {
+	v, err := env.optionalPositiveInt(name)
 	if err != nil {
 		return err
 	}
@@ -291,8 +295,8 @@ func loadPositiveIntIfSet(name string, dst *int) error {
 	return nil
 }
 
-func loadSessionIDHMACKey(prefix string, cfg *server.Config) error {
-	hmacB64, err := optionalSecret(prefix + "SESSION_ID_HMAC_KEY")
+func (env environment) loadSessionIDHMACKey(prefix string, cfg *server.Config) error {
+	hmacB64, err := env.optionalSecret(prefix + "SESSION_ID_HMAC_KEY")
 	if err != nil {
 		return err
 	}
@@ -326,7 +330,11 @@ func NewEncryptorFromEnv() (*security.Encryptor, error) {
 // NewEncryptorFromEnvWithPrefix is [NewEncryptorFromEnv] with a caller-supplied
 // prefix. See [FromEnvWithPrefix] for the convention.
 func NewEncryptorFromEnvWithPrefix(prefix string) (*security.Encryptor, error) {
-	raw, err := optionalSecret(prefix + "ENCRYPTION_KEY")
+	return processEnvironment.encryptor(prefix)
+}
+
+func (env environment) encryptor(prefix string) (*security.Encryptor, error) {
+	raw, err := env.optionalSecret(prefix + "ENCRYPTION_KEY")
 	if err != nil {
 		return nil, err
 	}
@@ -361,9 +369,9 @@ func decodeSymmetricKey(s string) ([]byte, error) {
 	return key, nil
 }
 
-// requireString returns os.Getenv(name) or an error if empty.
-func requireString(name string) (string, error) {
-	v := os.Getenv(name)
+// requireString returns the value of name, or an error if it is empty.
+func (env environment) requireString(name string) (string, error) {
+	v := env.get(name)
 	if v == "" {
 		return "", fmt.Errorf("required environment variable %s is not set", name)
 	}
@@ -372,8 +380,8 @@ func requireString(name string) (string, error) {
 
 // optionalBool parses truthy/falsy env values. Accepts the strconv.ParseBool
 // set (1/t/T/TRUE/true/True, 0/f/F/FALSE/false/False). Missing → fallback.
-func optionalBool(name string, fallback bool) (bool, error) {
-	v := os.Getenv(name)
+func (env environment) optionalBool(name string, fallback bool) (bool, error) {
+	v := env.get(name)
 	if v == "" {
 		return fallback, nil
 	}
@@ -386,8 +394,8 @@ func optionalBool(name string, fallback bool) (bool, error) {
 
 // optionalDurationSeconds parses a Go duration (e.g. "1h30m") and returns the
 // equivalent whole seconds. Returns 0 when the variable is unset.
-func optionalDurationSeconds(name string) (int64, error) {
-	v := os.Getenv(name)
+func (env environment) optionalDurationSeconds(name string) (int64, error) {
+	v := env.get(name)
 	if v == "" {
 		return 0, nil
 	}
@@ -402,8 +410,8 @@ func optionalDurationSeconds(name string) (int64, error) {
 }
 
 // optionalPositiveInt parses a non-negative integer. Returns 0 when unset.
-func optionalPositiveInt(name string) (int, error) {
-	v := os.Getenv(name)
+func (env environment) optionalPositiveInt(name string) (int, error) {
+	v := env.get(name)
 	if v == "" {
 		return 0, nil
 	}
@@ -425,10 +433,10 @@ func optionalPositiveInt(name string) (int, error) {
 // File mode is checked against [secretFileTooOpen]. Unsafe permissions emit a
 // WARN on [slog.Default]. Set OAUTH_REQUIRE_TIGHT_SECRET_PERMISSIONS=true to
 // upgrade the warning into an error.
-func optionalSecret(name string) (string, error) {
-	if raw := os.Getenv(name + "_FILE"); raw != "" {
+func (env environment) optionalSecret(name string) (string, error) {
+	if raw := env.get(name + "_FILE"); raw != "" {
 		path := filepath.Clean(raw)
-		if err := checkSecretFilePermissions(name, path); err != nil {
+		if err := env.checkSecretFilePermissions(name, path); err != nil {
 			return "", err
 		}
 		b, err := os.ReadFile(path) // #nosec G703 -- the operator's <NAME>_FILE mounted-secret path, read by design
@@ -437,12 +445,12 @@ func optionalSecret(name string) (string, error) {
 		}
 		return strings.TrimSuffix(string(b), "\n"), nil
 	}
-	return os.Getenv(name), nil
+	return env.get(name), nil
 }
 
 // checkSecretFilePermissions warns (or errors, under OAUTH_REQUIRE_TIGHT_SECRET_PERMISSIONS)
 // when a secret file's mode violates [secretFileTooOpen]. CWE-732.
-func checkSecretFilePermissions(name, path string) error {
+func (env environment) checkSecretFilePermissions(name, path string) error {
 	info, err := os.Stat(path) // #nosec G703 -- the operator's <NAME>_FILE mounted-secret path, checked by design
 	if err != nil {
 		// optionalSecret reports file access failures when reading the file.
@@ -452,7 +460,7 @@ func checkSecretFilePermissions(name, path string) error {
 	if !secretFileTooOpen(perm, fileOwnerOf(info), processCredentials()) {
 		return nil
 	}
-	mustFail := strings.EqualFold(os.Getenv("OAUTH_REQUIRE_TIGHT_SECRET_PERMISSIONS"), "true")
+	mustFail := strings.EqualFold(env.get("OAUTH_REQUIRE_TIGHT_SECRET_PERMISSIONS"), "true")
 	if mustFail {
 		return fmt.Errorf("%s_FILE %q has unsafe permissions (mode %#o); restrict to owner-only access or trusted group read access without group/other write permissions", name, path, perm)
 	}
@@ -480,13 +488,13 @@ func splitAndTrim(s, sep string) []string {
 // initialAccessToken reads INITIAL_ACCESS_TOKEN (or its _FILE), else the
 // deprecated REGISTRATION_ACCESS_TOKEN (or its _FILE). Setting the deprecated
 // variable logs a warning even when INITIAL_ACCESS_TOKEN wins.
-func initialAccessToken(prefix string) (string, error) {
+func (env environment) initialAccessToken(prefix string) (string, error) {
 	name, deprecated := prefix+"INITIAL_ACCESS_TOKEN", prefix+"REGISTRATION_ACCESS_TOKEN"
-	token, err := optionalSecret(name)
+	token, err := env.optionalSecret(name)
 	if err != nil {
 		return "", err
 	}
-	if os.Getenv(deprecated) == "" && os.Getenv(deprecated+"_FILE") == "" {
+	if env.get(deprecated) == "" && env.get(deprecated+"_FILE") == "" {
 		return token, nil
 	}
 	if token != "" {
@@ -494,5 +502,5 @@ func initialAccessToken(prefix string) (string, error) {
 		return token, nil
 	}
 	slog.Default().Warn("DEPRECATED: "+deprecated+" is set; set "+name+" (RFC 7591 initial access token) instead", "replacement", name)
-	return optionalSecret(deprecated)
+	return env.optionalSecret(deprecated)
 }

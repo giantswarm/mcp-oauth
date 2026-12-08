@@ -15,7 +15,7 @@ func TestStorageConfigFromEnvUsername(t *testing.T) {
 			t.Setenv(prefix+"VALKEY_PASSWORD_FILE", "")
 			for _, username := range []string{"service", ""} {
 				t.Setenv(prefix+"VALKEY_USERNAME", username)
-				configuration, err := storageConfigFromEnv(prefix)
+				configuration, err := processEnvironment.storageConfigFromEnv(prefix)
 				require.NoError(t, err)
 				require.Equal(t, username, configuration.Username)
 				require.Equal(t, "test-password", configuration.Password)
