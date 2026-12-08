@@ -81,7 +81,7 @@ func TestIdentityFlow_ReturnsTheSubjectAndGrantsNothing(t *testing.T) {
 	srv.sessionCreationHandler = func(_ context.Context, _, _ string, _ *oauth2.Token) { sessions++ }
 
 	code := flow.signIn(t, srv, store)
-	subject, err := srv.RedeemIdentityCode(t.Context(), code, flow.returnURL, flow.verifier)
+	subject, err := srv.ExchangeIdentityCode(t.Context(), code, flow.returnURL, flow.verifier)
 
 	require.NoError(t, err)
 	require.Equal(t, testMockUserID, subject)
@@ -95,18 +95,18 @@ func TestIdentityFlow_ReturnsTheSubjectAndGrantsNothing(t *testing.T) {
 	require.Zero(t, sessions)
 }
 
-func TestIdentityFlow_CodeIsRedeemedOnce(t *testing.T) {
+func TestIdentityFlow_CodeIsExchangedOnce(t *testing.T) {
 	srv, store, flow := setupIdentityTestServer(t)
 	code := flow.signIn(t, srv, store)
 
-	_, err := srv.RedeemIdentityCode(t.Context(), code, flow.returnURL, flow.verifier)
+	_, err := srv.ExchangeIdentityCode(t.Context(), code, flow.returnURL, flow.verifier)
 	require.NoError(t, err)
-	_, err = srv.RedeemIdentityCode(t.Context(), code, flow.returnURL, flow.verifier)
+	_, err = srv.ExchangeIdentityCode(t.Context(), code, flow.returnURL, flow.verifier)
 	require.ErrorIs(t, err, ErrInvalidIdentityCode)
 }
 
-func TestIdentityFlow_RedeemRefusals(t *testing.T) {
-	for name, redeem := range map[string]func(*identityFlow) (*url.URL, string){
+func TestIdentityFlow_ExchangeRefusals(t *testing.T) {
+	for name, exchange := range map[string]func(*identityFlow) (*url.URL, string){
 		"wrong PKCE verifier": func(f *identityFlow) (*url.URL, string) {
 			return f.returnURL, testutil.GenerateRandomString(testPKCEVerifierLength)
 		},
@@ -117,9 +117,9 @@ func TestIdentityFlow_RedeemRefusals(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			srv, store, flow := setupIdentityTestServer(t)
 			code := flow.signIn(t, srv, store)
-			returnURL, verifier := redeem(flow)
+			returnURL, verifier := exchange(flow)
 
-			_, err := srv.RedeemIdentityCode(t.Context(), code, returnURL, verifier)
+			_, err := srv.ExchangeIdentityCode(t.Context(), code, returnURL, verifier)
 
 			require.ErrorIs(t, err, ErrInvalidIdentityCode)
 		})
@@ -169,7 +169,7 @@ func TestIdentityFlow_ReusedCodeRevokesNothing(t *testing.T) {
 	require.NotContains(t, logs.String(), "authorization_code_reuse")
 }
 
-func TestIdentityFlow_IssueAndRedeemAreAudited(t *testing.T) {
+func TestIdentityFlow_IssueAndExchangeAreAudited(t *testing.T) {
 	srv, store, flow := setupIdentityTestServer(t)
 	logger, logs := captureLogger()
 	srv.Auditor = security.NewAuditor(logger, true)
@@ -177,10 +177,10 @@ func TestIdentityFlow_IssueAndRedeemAreAudited(t *testing.T) {
 	code := flow.signIn(t, srv, store)
 	require.True(t, containsAuditEvent(logs.String(), security.EventIdentityCodeIssued), logs.String())
 
-	_, err := srv.RedeemIdentityCode(t.Context(), code, flow.returnURL, flow.verifier)
+	_, err := srv.ExchangeIdentityCode(t.Context(), code, flow.returnURL, flow.verifier)
 
 	require.NoError(t, err)
-	require.True(t, containsAuditEvent(logs.String(), security.EventIdentityCodeRedeemed), logs.String())
+	require.True(t, containsAuditEvent(logs.String(), security.EventIdentityCodeExchanged), logs.String())
 	require.Contains(t, logs.String(), helpers.HashForLogging(testMockUserID))
 	require.Equal(t, 2, strings.Count(logs.String(), "return_url:"+testIdentityReturnURL), logs.String())
 }
@@ -209,7 +209,7 @@ func TestIdentityFlow_CodeLifetime(t *testing.T) {
 }
 
 // A client's authorization code is not an identity code.
-func TestIdentityFlow_RedeemRefusesAnAuthorizationCode(t *testing.T) {
+func TestIdentityFlow_ExchangeRefusesAnAuthorizationCode(t *testing.T) {
 	const clientRedirect = "https://example.com/callback"
 	srv, store, _ := setupFlowTestServer(t)
 	client, _, err := srv.RegisterClient(t.Context(), "Test Client", ClientTypePublic, "",
@@ -224,7 +224,7 @@ func TestIdentityFlow_RedeemRefusesAnAuthorizationCode(t *testing.T) {
 	code, _, err := srv.HandleProviderCallback(t.Context(), authState.ProviderState, "provider-code")
 	require.NoError(t, err)
 
-	_, err = srv.RedeemIdentityCode(t.Context(), code.Code, mustParseURL(t, clientRedirect), flow.verifier)
+	_, err = srv.ExchangeIdentityCode(t.Context(), code.Code, mustParseURL(t, clientRedirect), flow.verifier)
 
 	require.ErrorIs(t, err, ErrInvalidIdentityCode)
 }

@@ -690,7 +690,7 @@ type AuthorizationState struct {
 	Nonce string
 	// IdentityOnly marks a flow started by Server.StartIdentityFlow: its
 	// callback stores no provider token and issues a code only
-	// Server.RedeemIdentityCode accepts.
+	// Server.ExchangeIdentityCode accepts.
 	IdentityOnly bool
 	CreatedAt    time.Time
 	ExpiresAt    time.Time

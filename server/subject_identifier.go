@@ -35,17 +35,24 @@ func (s *Server) SubjectIdentifier(user *providers.UserInfo) (providers.SubjectI
 	return providers.SubjectIdentifier{Issuer: issuer, Subject: user.ID}, nil
 }
 
-// RedeemIdentity is RedeemIdentityCode naming the person as the account they
-// signed in with at the provider, the same SubjectIdentifier a token of that
-// account names.
-func (s *Server) RedeemIdentity(ctx context.Context, code string, returnURL *url.URL, codeVerifier string) (providers.SubjectIdentifier, error) {
+// ExchangeIdentity is ExchangeIdentityCode naming the account that signed in
+// at the provider, the same SubjectIdentifier a token of that account names.
+func (s *Server) ExchangeIdentity(ctx context.Context, code string, returnURL *url.URL, codeVerifier string) (providers.SubjectIdentifier, error) {
 	issuer := providers.IssuerOf(s.provider)
 	if issuer == "" {
 		return providers.SubjectIdentifier{}, ErrNoSubjectIdentifier
 	}
-	subject, err := s.RedeemIdentityCode(ctx, code, returnURL, codeVerifier)
+	subject, err := s.ExchangeIdentityCode(ctx, code, returnURL, codeVerifier)
 	if err != nil {
 		return providers.SubjectIdentifier{}, err
 	}
 	return providers.SubjectIdentifier{Issuer: issuer, Subject: subject}, nil
+}
+
+// RedeemIdentity is the former name of ExchangeIdentity.
+//
+// Deprecated: Use ExchangeIdentity. This method will be removed in a future
+// major version.
+func (s *Server) RedeemIdentity(ctx context.Context, code string, returnURL *url.URL, codeVerifier string) (providers.SubjectIdentifier, error) {
+	return s.ExchangeIdentity(ctx, code, returnURL, codeVerifier)
 }

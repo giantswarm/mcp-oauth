@@ -45,8 +45,15 @@ const (
 	// identity flow issues an identity code
 	EventIdentityCodeIssued = "identity_code_issued"
 
-	// EventIdentityCodeRedeemed is logged when Server.RedeemIdentityCode
+	// EventIdentityCodeExchanged is logged when Server.ExchangeIdentityCode
 	// accepts an identity code and returns its subject
+	EventIdentityCodeExchanged = "identity_code_exchanged"
+
+	// EventIdentityCodeRedeemed is the former name of
+	// EventIdentityCodeExchanged. Nothing logs it any more.
+	//
+	// Deprecated: Use EventIdentityCodeExchanged. This constant will be removed
+	// in a future major version.
 	EventIdentityCodeRedeemed = "identity_code_redeemed"
 
 	// Client registration events

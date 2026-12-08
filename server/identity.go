@@ -19,10 +19,10 @@ import (
 const identityScope = "openid"
 
 // identityCodeTTL bounds an identity code's lifetime (or AuthorizationCodeTTL
-// when shorter): the return URL redeems it as soon as the browser lands.
+// when shorter): the return URL exchanges it as soon as the browser lands.
 const identityCodeTTL = 60 * time.Second
 
-// ErrInvalidIdentityCode is returned by RedeemIdentityCode for a code that is
+// ErrInvalidIdentityCode is returned by ExchangeIdentityCode for a code that is
 // unknown, expired, already used, not an identity code, bound to another
 // return URL, or presented with the wrong PKCE verifier.
 var ErrInvalidIdentityCode = errors.New("invalid identity code")
@@ -51,13 +51,13 @@ func WithIdentityConnector(connectorID string) IdentityFlowOption {
 // who the person in the browser is. Unlike StartAuthorizationFlow it grants
 // nothing: the provider callback stores no provider token, runs no
 // SessionCreationHandler, and issues a code that ExchangeAuthorizationCode
-// refuses and only RedeemIdentityCode accepts.
+// refuses and only ExchangeIdentityCode accepts.
 //
 // The browser is sent to the returned provider URL. After the provider
 // callback it lands on returnURL with code, state (clientState) and iss, as a
 // client's redirect URI does. returnURL must be on the issuer's origin, so the
 // flow cannot report an identity to another site. codeChallenge is an S256
-// PKCE challenge whose verifier the caller keeps for RedeemIdentityCode.
+// PKCE challenge whose verifier the caller keeps for ExchangeIdentityCode.
 func (s *Server) StartIdentityFlow(ctx context.Context, returnURL *url.URL, codeChallenge, clientState string, opts ...IdentityFlowOption) (string, error) {
 	if err := s.requireAuthorizationServer(); err != nil {
 		return "", err
@@ -116,36 +116,36 @@ func (s *Server) StartIdentityFlow(ctx context.Context, returnURL *url.URL, code
 	return s.provider.AuthorizationURL(providerState, providerCodeChallenge, PKCEMethodS256, []string{identityScope}, authOpts), nil
 }
 
-// RedeemIdentityCode consumes a code issued by an identity flow and returns
-// the subject of the person who signed in: the provider's user ID, as
+// ExchangeIdentityCode consumes a code issued by an identity flow and returns
+// the subject of the account that signed in: the provider's user ID, as
 // UserInfo.ID of a regular sign-in. returnURL and codeVerifier must be the
-// flow's. A code is redeemed once.
-func (s *Server) RedeemIdentityCode(ctx context.Context, code string, returnURL *url.URL, codeVerifier string) (string, error) {
+// flow's. A code is accepted once.
+func (s *Server) ExchangeIdentityCode(ctx context.Context, code string, returnURL *url.URL, codeVerifier string) (string, error) {
 	authCode, err := s.flowStore.AtomicCheckAndMarkAuthCodeUsed(ctx, code)
 	if err != nil {
 		if storage.IsTransientError(err) {
 			return "", s.storageUnavailable(ctx, "check identity code", "", "", err)
 		}
-		s.logIdentityRedeemFailure(ctx, "invalid_identity_code: "+err.Error(), code)
+		s.logIdentityExchangeFailure(ctx, "invalid_identity_code: "+err.Error(), code)
 		return "", ErrInvalidIdentityCode
 	}
 	defer func() { _ = s.flowStore.DeleteAuthorizationCode(ctx, code) }()
 
 	switch {
 	case !authCode.IdentityOnly:
-		s.logIdentityRedeemFailure(ctx, "not_an_identity_code", code)
+		s.logIdentityExchangeFailure(ctx, "not_an_identity_code", code)
 		return "", ErrInvalidIdentityCode
 	case returnURL == nil || authCode.RedirectURI != returnURL.String():
-		s.logIdentityRedeemFailure(ctx, "return_url_mismatch", code)
+		s.logIdentityExchangeFailure(ctx, "return_url_mismatch", code)
 		return "", ErrInvalidIdentityCode
 	case authCode.CodeChallenge == "":
-		s.logIdentityRedeemFailure(ctx, "missing_code_challenge", code)
+		s.logIdentityExchangeFailure(ctx, "missing_code_challenge", code)
 		return "", ErrInvalidIdentityCode
 	}
 	if err := s.validatePKCEWithAudit(ctx, authCode, "", codeVerifier, nil); err != nil {
 		return "", ErrInvalidIdentityCode
 	}
-	s.logIdentityCodeEvent(ctx, security.EventIdentityCodeRedeemed, authCode)
+	s.logIdentityCodeEvent(ctx, security.EventIdentityCodeExchanged, authCode)
 	return authCode.UserID, nil
 }
 
@@ -177,9 +177,17 @@ func (s *Server) logIdentityCodeEvent(ctx context.Context, eventType string, aut
 	}
 }
 
-func (s *Server) logIdentityRedeemFailure(ctx context.Context, reason, code string) {
+func (s *Server) logIdentityExchangeFailure(ctx context.Context, reason, code string) {
 	s.Logger.Warn("Identity code rejected", logKeyReason, reason, "code_prefix", helpers.SafeTruncate(code, 8))
 	if s.Auditor != nil {
 		s.Auditor.LogAuthFailure(ctx, "", "", "", reason)
 	}
+}
+
+// RedeemIdentityCode is the former name of ExchangeIdentityCode.
+//
+// Deprecated: Use ExchangeIdentityCode. This method will be removed in a
+// future major version.
+func (s *Server) RedeemIdentityCode(ctx context.Context, code string, returnURL *url.URL, codeVerifier string) (string, error) {
+	return s.ExchangeIdentityCode(ctx, code, returnURL, codeVerifier)
 }

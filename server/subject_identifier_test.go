@@ -57,16 +57,29 @@ func TestSubjectIdentifier_Refusals(t *testing.T) {
 	})
 }
 
-func TestIdentityFlow_RedeemIdentityNamesTheAccountAtTheProvider(t *testing.T) {
+func TestIdentityFlow_ExchangeIdentityNamesTheAccountAtTheProvider(t *testing.T) {
 	srv, store, flow := setupIdentityTestServer(t)
 	provider := srv.provider.(interface{ IssuerURL() string })
 	code := flow.signIn(t, srv, store)
 
-	identity, err := srv.RedeemIdentity(t.Context(), code, flow.returnURL, flow.verifier)
+	identity, err := srv.ExchangeIdentity(t.Context(), code, flow.returnURL, flow.verifier)
 
 	require.NoError(t, err)
 	require.Equal(t, providers.SubjectIdentifier{Issuer: provider.IssuerURL(), Subject: testMockUserID}, identity)
 	same, err := srv.SubjectIdentifier(&providers.UserInfo{ID: testMockUserID, Issuer: provider.IssuerURL(), TokenSource: providers.TokenSourceTrustedIssuer})
 	require.NoError(t, err)
 	require.Equal(t, same, identity, "a sign-in and a forwarded token of one account name it alike")
+}
+
+func TestIdentityFlow_DeprecatedRedeemNamesStillExchange(t *testing.T) {
+	srv, store, flow := setupIdentityTestServer(t)
+	code := flow.signIn(t, srv, store)
+	identity, err := srv.RedeemIdentity(t.Context(), code, flow.returnURL, flow.verifier) //nolint:staticcheck // the deprecated name must keep working
+	require.NoError(t, err)
+	require.Equal(t, testMockUserID, identity.Subject)
+
+	code = flow.signIn(t, srv, store)
+	subject, err := srv.RedeemIdentityCode(t.Context(), code, flow.returnURL, flow.verifier) //nolint:staticcheck // the deprecated name must keep working
+	require.NoError(t, err)
+	require.Equal(t, testMockUserID, subject)
 }
