@@ -532,7 +532,7 @@ type Config struct {
 	// Native clients without registration-token support can use this exemption
 	// when registering custom-scheme callbacks. It does not authenticate the
 	// application: any requester can submit a matching URI, and OS scheme
-	// ownership is not verified. PKCE protects authorization-code redemption.
+	// ownership is not verified. PKCE protects the authorization code exchange.
 	// See docs/security.md for Cursor compatibility and the CIMD alternative.
 	//
 	// Scheme matching is case-insensitive (per RFC 3986 Section 3.1).

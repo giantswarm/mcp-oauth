@@ -342,7 +342,7 @@ Custom URI scheme protection varies by platform:
 | Android | Unverified for private-use schemes | App Links verify claimed HTTPS links, not private-use schemes such as `cursor://` |
 | Linux | Weak | Depends on desktop environment configuration |
 
-**Because platform protection varies, PKCE enforcement is critical.** The library always requires PKCE; plain challenges are disabled by default (`AllowPKCEPlain=false`). This protects code redemption, not the identity displayed to the user.
+**Because platform protection varies, PKCE enforcement is critical.** The library always requires PKCE; plain challenges are disabled by default (`AllowPKCEPlain=false`). This protects the code exchange, not the identity displayed to the user.
 
 **Automatic Security Filtering:**
 
