@@ -70,7 +70,10 @@ type Store struct {
 
 	// Per-user provider-refresh single-flight lock
 	// (storage.ProviderRefreshLockStore). See refresh_lock.go.
-	providerRefreshLocks map[string]providerRefreshLock // user ID -> held lock
+	providerRefreshLocks refreshLocks[string] // user ID -> held lock
+
+	// Third-party grants (thirdparty.GrantStore). See thirdparty_grant.go.
+	thirdPartyGrants *thirdPartyGrantStore
 
 	// Refresh token tracking (for rotation and security)
 	refreshTokens        map[string]string              // refresh token -> user ID
@@ -186,7 +189,8 @@ func New(opts ...Option) *Store {
 		userProviderTokens:         make(map[string]*oauth2.Token),
 		providerTokenRefs:          make(map[string]string),
 		providerTokenRefExpiries:   make(map[string]time.Time),
-		providerRefreshLocks:       make(map[string]providerRefreshLock),
+		providerRefreshLocks:       make(refreshLocks[string]),
+		thirdPartyGrants:           newThirdPartyGrantStore(),
 		refreshTokens:              make(map[string]string),
 		refreshTokenExpiries:       make(map[string]time.Time),
 		refreshTokenFamilies:       make(map[string]*RefreshTokenFamily),
@@ -1356,6 +1360,7 @@ func (s *Store) cleanup() {
 	cleaned += s.cleanupExpiredProviderTokenRefs()
 	cleaned += s.cleanupExpiredUserProviderTokens()
 	cleaned += s.cleanupExpiredProviderRefreshLocks()
+	cleaned += s.thirdPartyGrants.cleanup()
 	cleaned += s.cleanupOrphanedMetadata()
 	if r := s.revokedJTIs.Load(); r != nil {
 		// revokedJTIs has its own lock; safe to call while holding s.mu

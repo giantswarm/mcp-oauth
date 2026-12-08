@@ -41,42 +41,55 @@ func (s *Store) AcquireProviderRefreshLock(ctx context.Context, userID string, t
 	if err = validateInputLength(userID); err != nil {
 		return "", false, err
 	}
+	lockValue, acquired, err = s.acquireLock(op.ctx, s.providerRefreshLockKey(userID), ttl)
+	if err != nil {
+		return "", false, fmt.Errorf("failed to acquire provider refresh lock: %w", err)
+	}
+	return lockValue, acquired, nil
+}
 
+// acquireLock takes the lock at key with one SET NX PX, so no GET+SET race
+// exists, and returns the random value that releases it.
+func (s *Store) acquireLock(ctx context.Context, key string, ttl time.Duration) (string, bool, error) {
 	// 128-bit random hex token identifying this one lock acquisition,
 	// enabling the owner-only compare-and-delete release.
-	lockValue, err = helpers.RandomHexToken(16)
+	lockValue, err := helpers.RandomHexToken(16)
 	if err != nil {
 		return "", false, fmt.Errorf("failed to generate lock value: %w", err)
 	}
 
 	millis := max(ttl.Milliseconds(), 1)
-	err = s.client.Do(
-		op.ctx,
-		s.client.B().Set().Key(s.providerRefreshLockKey(userID)).Value(lockValue).Nx().PxMilliseconds(millis).Build(),
-	).Error()
+	err = s.client.Do(ctx, s.client.B().Set().Key(key).Value(lockValue).Nx().PxMilliseconds(millis).Build()).Error()
 	if err == nil {
 		return lockValue, true, nil
 	}
 	if vk.IsValkeyNil(err) {
 		// SET NX returned nil — the lock is held by another owner.
-		err = nil
 		return "", false, nil
 	}
-	return "", false, fmt.Errorf("failed to acquire provider refresh lock: %w", err)
+	return "", false, err
 }
 
-// luaScriptReleaseRefreshLock deletes the lock key only when its value still
-// matches the caller's (owner-only compare-and-delete). GET+compare+DEL must
-// be one atomic script: a non-atomic sequence could delete a successor's lock
-// acquired between the compare and the delete.
+// luaScriptCompareAndDelete deletes a key only when its value still matches
+// the caller's. GET+compare+DEL must be one atomic script: a non-atomic
+// sequence could delete a value written between the compare and the delete,
+// such as a successor's lock.
 //
-// KEYS[1] = lock key, ARGV[1] = the caller's lock value.
-const luaScriptReleaseRefreshLock = `
+// KEYS[1] = key, ARGV[1] = the expected value. Returns 1 when deleted.
+const luaScriptCompareAndDelete = `
 if redis.call('GET', KEYS[1]) == ARGV[1] then
     return redis.call('DEL', KEYS[1])
 end
 return 0
 `
+
+// compareAndDelete runs luaScriptCompareAndDelete.
+func (s *Store) compareAndDelete(ctx context.Context, key, expected string) (bool, error) {
+	deleted, err := s.client.Do(ctx,
+		s.client.B().Eval().Script(luaScriptCompareAndDelete).Numkeys(1).Key(key).Arg(expected).Build(),
+	).AsInt64()
+	return deleted == 1, err
+}
 
 // ReleaseProviderRefreshLock releases the lock iff lockValue matches the
 // current holder (storage.ProviderRefreshLockStore). A mismatched, expired,
@@ -85,15 +98,7 @@ func (s *Store) ReleaseProviderRefreshLock(ctx context.Context, userID, lockValu
 	op := s.startTracedOp(ctx, "release_provider_refresh_lock")
 	defer op.end(&err)
 
-	err = s.client.Do(
-		op.ctx,
-		s.client.B().Eval().Script(luaScriptReleaseRefreshLock).
-			Numkeys(1).
-			Key(s.providerRefreshLockKey(userID)).
-			Arg(lockValue).
-			Build(),
-	).Error()
-	if err != nil {
+	if _, err = s.compareAndDelete(op.ctx, s.providerRefreshLockKey(userID), lockValue); err != nil {
 		return fmt.Errorf("failed to release provider refresh lock: %w", err)
 	}
 	return nil
