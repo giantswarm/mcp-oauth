@@ -142,7 +142,7 @@ needing overlap can construct a `requeststate.Sealer` with
 
 A server that holds a person's grant as the client of a third-party
 authorization server, such as GitHub, seals each grant with a key derived from
-`OAUTH_ENCRYPTION_KEY` (`security.DeriveThirdPartyGrantKey`, HKDF-SHA256).
+`OAUTH_ENCRYPTION_KEY` (`security.ThirdPartyGrantKey`, HKDF-SHA256).
 `oauthconfig.NewThirdPartyGrantKeyRingFromEnv` returns that key as a
 `security.KeyRing`, and refuses to start without an encryption key.
 
@@ -158,8 +158,15 @@ encryption key must not end them. To rotate:
 
 Each derived key carries a one-byte key ID. When the keys derived from the two
 encryption keys share an ID (one rotation in 256), the loader refuses to start
-and asks for another new key. Only third-party grants honour the previous key;
-stored tokens and `requestState` are short-lived and do not.
+and asks for another new key.
+
+Only third-party grants read the previous key. Everything else that
+`OAUTH_ENCRYPTION_KEY` protects still ends with the rotation:
+
+- stored provider tokens can no longer be decrypted, so people sign in again;
+- consent cookies and `requestState` in flight no longer open;
+- when no explicit key is configured, the derived JWT access token signing key
+  and the client assertion signing keys change.
 
 **Protected resources and accepted tokens**
 

@@ -199,13 +199,13 @@ func NewEncryptor(key []byte) (*Encryptor, error) {
 	}, nil
 }
 
-// DeriveThirdPartyGrantKey returns the key that seals the grants a server
+// ThirdPartyGrantKey returns the key that seals the grants a server
 // holds as the client of a third-party authorization server, derived from
 // encryptionKey with HKDF-SHA256. Every replica sharing encryptionKey derives
 // the same key, and deriving it from the previous encryption key too keeps
 // grants sealed before a rotation readable. encryptionKey must be 32 bytes
 // and pass [ValidateKeyEntropy].
-func DeriveThirdPartyGrantKey(encryptionKey []byte) (Key, error) {
+func ThirdPartyGrantKey(encryptionKey []byte) (Key, error) {
 	if err := validateKeySize(encryptionKey); err != nil {
 		return Key{}, fmt.Errorf("encryption key: %w", err)
 	}

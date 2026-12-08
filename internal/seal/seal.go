@@ -5,8 +5,11 @@
 // A sealed value is formatVersion || kid || nonce || ciphertext. The caller's
 // additional data binds the value to its context, such as the identity it
 // belongs to: it is authenticated together with the header but not stored,
-// so Open needs the same additional data. Callers that share a ring separate
-// their purposes in the additional data.
+// so Open needs the same additional data.
+//
+// A ring serves one purpose. Each purpose gets its own key, derived with its
+// own HKDF label in package security, so a value sealed for one purpose never
+// opens as another whatever its additional data.
 package seal
 
 import (

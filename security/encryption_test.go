@@ -771,7 +771,7 @@ func TestDerivedKeysArePinned(t *testing.T) {
 	require.NoError(t, err)
 	clientSecretEncryptionKey, err := ClientSecretEncryptionKey("registration-access-token", issuer, "client-1")
 	require.NoError(t, err)
-	thirdPartyGrantKey, err := DeriveThirdPartyGrantKey([]byte(encryptionKey))
+	thirdPartyGrantKey, err := ThirdPartyGrantKey([]byte(encryptionKey))
 	require.NoError(t, err)
 
 	for info, tc := range map[string]struct {
@@ -791,12 +791,12 @@ func TestDerivedKeysArePinned(t *testing.T) {
 	require.Equal(t, KeyID(thirdPartyGrantKey.Secret), thirdPartyGrantKey.ID)
 }
 
-func TestDeriveThirdPartyGrantKey(t *testing.T) {
+func TestThirdPartyGrantKey(t *testing.T) {
 	encryptionKey, err := GenerateKey()
 	require.NoError(t, err)
-	key, err := DeriveThirdPartyGrantKey(encryptionKey)
+	key, err := ThirdPartyGrantKey(encryptionKey)
 	require.NoError(t, err)
-	again, err := DeriveThirdPartyGrantKey(encryptionKey)
+	again, err := ThirdPartyGrantKey(encryptionKey)
 	require.NoError(t, err)
 	require.Equal(t, key, again, "replicas sharing the encryption key derive the same key")
 	require.NotEqual(t, encryptionKey, key.Secret, "the encryption key itself never seals a grant")
@@ -804,9 +804,9 @@ func TestDeriveThirdPartyGrantKey(t *testing.T) {
 	require.True(t, ok)
 	require.NotEqual(t, requestStateKey.Secret, key.Secret, "each purpose has its own key")
 
-	_, err = DeriveThirdPartyGrantKey(nil)
+	_, err = ThirdPartyGrantKey(nil)
 	require.Error(t, err, "no grant key without an encryption key")
-	_, err = DeriveThirdPartyGrantKey(make([]byte, 32))
+	_, err = ThirdPartyGrantKey(make([]byte, 32))
 	require.Error(t, err, "a low-entropy encryption key is refused")
 }
 

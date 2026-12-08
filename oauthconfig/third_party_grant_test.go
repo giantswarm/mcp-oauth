@@ -26,7 +26,7 @@ func grantKeyID(t *testing.T, keyB64 string) byte {
 	t.Helper()
 	secret, err := base64.StdEncoding.DecodeString(keyB64)
 	require.NoError(t, err)
-	key, err := security.DeriveThirdPartyGrantKey(secret)
+	key, err := security.ThirdPartyGrantKey(secret)
 	require.NoError(t, err)
 	return key.ID
 }

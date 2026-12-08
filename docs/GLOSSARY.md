@@ -19,7 +19,7 @@ This library's name, not a specification's, for the authorization code `Server.S
 _Avoid_: Authorization code, ID token.
 
 **Third-party grant**:
-A resource owner's authorization of this server as the OAuth client of another authorization server, such as GitHub, with the tokens it issued. The server holds it, keyed by the resource owner's `iss_sub` (RFC 9493) and the client. The term follows OAuth Grant Management.
+The authorization a resource owner gave this server as the OAuth client of a third-party authorization server, such as GitHub, and the tokens issued under it. The server stores those tokens, sealed and keyed by the resource owner's `iss_sub` (RFC 9493) and the client. "Third-party" is MCP's term for the authorization server an MCP server is a client of, reached through URL mode elicitation; "grant" is the OAuth Grant Management term for what the authorization server records, which the server refers to but does not hold.
 _Avoid_: Connection, connector token, authorization grant.
 
 **Client ID Metadata Document**:

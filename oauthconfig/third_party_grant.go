@@ -10,13 +10,14 @@ import (
 // NewThirdPartyGrantKeyRingFromEnv returns the key ring that seals the grants
 // a server holds as the client of a third-party authorization server. Its
 // active key is derived from OAUTH_ENCRYPTION_KEY
-// ([security.DeriveThirdPartyGrantKey]). OAUTH_ENCRYPTION_PREVIOUS_KEY, when
+// ([security.ThirdPartyGrantKey]). OAUTH_ENCRYPTION_PREVIOUS_KEY, when
 // set, adds the key derived from the encryption key in use before a
 // rotation, so grants sealed with it still open. Both accept a _FILE variant.
 //
-// Only third-party grants honour OAUTH_ENCRYPTION_PREVIOUS_KEY: grants live
-// as long as their refresh tokens, months at GitHub, while every other value
-// sealed with a key derived from OAUTH_ENCRYPTION_KEY is short-lived.
+// Only this loader reads OAUTH_ENCRYPTION_PREVIOUS_KEY, because a grant lives
+// as long as its refresh token, months at GitHub, and losing it means the
+// person connects again. Everything else OAUTH_ENCRYPTION_KEY protects, such
+// as stored provider tokens, still ends when the key changes.
 //
 // An unset encryption key is an error: a grant is never stored unsealed.
 func NewThirdPartyGrantKeyRingFromEnv() (security.KeyRing, error) {
@@ -62,7 +63,7 @@ func thirdPartyGrantKey(name string) (*security.Key, []byte, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", name, err)
 	}
-	key, err := security.DeriveThirdPartyGrantKey(secret)
+	key, err := security.ThirdPartyGrantKey(secret)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", name, err)
 	}
