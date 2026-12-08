@@ -14,6 +14,14 @@ _Avoid_: Client authentication assertion, access token.
 Presenting a single-use code with its PKCE code verifier to get what the code stands for: tokens at the token endpoint (RFC 6749 section 3, OAuth 2.1 section 1.3.1) or, for an identity code, the subject that signed in.
 _Avoid_: Code redemption.
 
+**Issue**:
+What an authorization server or IdP does when it creates a token or an authorization code and gives it to a client (RFC 6749 sections 4.1.2 and 5.1, RFC 8693 section 2.2). A client, or this server acting as one, obtains tokens from another issuer (RFC 6749 section 1.5). Random values this server creates, such as nonces and keys, are generated.
+_Avoid_: Mint.
+
+**Refresh token rotation**:
+Issuing a new refresh token with every refresh response; the previous refresh token is invalidated (RFC 9700 section 4.14.2).
+_Avoid_: Burn.
+
 **Identity code**:
 This library's name, not a specification's, for the authorization code `Server.StartIdentityFlow` issues to a return URL on the issuer's origin. It grants nothing: the token endpoint refuses it, and `Server.ExchangeIdentityCode` exchanges it for the subject of the account that signed in.
 _Avoid_: Authorization code, ID token.

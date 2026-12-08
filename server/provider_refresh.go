@@ -283,7 +283,7 @@ func (s *Server) refreshSharedProviderToken(ctx context.Context, upts providerTo
 // This is the coordinated refresh's ONE detach point: once the provider is
 // asked to rotate the credential, aborting on caller cancellation would risk
 // a rotation that completed upstream with a result nobody stored — every
-// sibling session would be stranded on the burned single-use refresh token.
+// sibling session would be stranded on the invalidated single-use refresh token.
 // The detached work is re-bounded by the provider-refresh timeout so it can
 // neither run unbounded nor outlive the refresh lock's TTL.
 func (s *Server) refreshAndStoreSharedProviderToken(ctx context.Context, upts providerTokenEntryStore, userID string, shared *oauth2.Token) (*oauth2.Token, error) {
