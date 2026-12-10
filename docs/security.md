@@ -174,7 +174,7 @@ srv, err := server.New(provider, tokenStore, clientStore, flowStore, config, log
 )
 ```
 
-The cache keeps a SHA-256 of client ID and secret in memory, never in storage. Enable it only where client secrets are high-entropy, as the ones `/register` generates are (256 bits). A client whose secret is cached keeps authenticating while its source is limited. Behind a proxy, set `TrustProxy` so the failure budget is per client rather than one budget for the proxy.
+The cache keeps a SHA-256 of client ID and secret in memory, never in storage. A secret shorter than 32 characters (`server.MinCachedClientSecretLength`) is never cached and is checked with bcrypt every time: it may be human-chosen, and its SHA-256 would be cheaper to brute-force than its bcrypt hash. The secrets `/register` generates are 43 characters (256 bits). A client whose secret is cached keeps authenticating while its source is limited. Behind a proxy, set `TrustProxy` so the failure budget is per client rather than one budget for the proxy.
 
 ### Client Registration Rate Limiting
 

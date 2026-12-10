@@ -147,13 +147,13 @@ func TestACachedSecretExpires(t *testing.T) {
 
 func TestAFullCacheChecksNewSecretsAgain(t *testing.T) {
 	cache := newClientSecretCache(time.Minute, 1)
-	cache.remember("a", "secret-a", "hash-a")
-	cache.remember("b", "secret-b", "hash-b")
+	cache.remember("a", checkedSecret, "hash-a")
+	cache.remember("b", rotatedSecret, "hash-b")
 
-	if _, ok := cache.matched("b", "secret-b"); ok {
+	if _, ok := cache.matched("b", rotatedSecret); ok {
 		t.Error("an entry beyond maxEntries was cached")
 	}
-	if hash, ok := cache.matched("a", "secret-a"); !ok || hash != "hash-a" {
+	if hash, ok := cache.matched("a", checkedSecret); !ok || hash != "hash-a" {
 		t.Errorf("matched(a) = %q, %v; want hash-a, true", hash, ok)
 	}
 }
@@ -190,5 +190,24 @@ func TestWithoutTheFailureLimitNoSourceIsLimited(t *testing.T) {
 	}
 	if srv.ClientSecretChecksLimited("10.0.0.1") {
 		t.Error("limited without WithClientSecretFailureLimit")
+	}
+}
+
+func TestAShortSecretIsCheckedEveryTime(t *testing.T) {
+	const short = "only-twenty-chars-xx"
+	srv, store := newCheckedServer(t, WithClientSecretCache(0, 0))
+	ctx := context.Background()
+	if _, err := srv.EnsureConfidentialClient(ctx, checkedClientID, short, []string{"openid"}); err != nil {
+		t.Fatalf("EnsureConfidentialClient: %v", err)
+	}
+	before := store.checks.Load()
+
+	for range 2 {
+		if err := srv.ValidateClientCredentials(ctx, checkedClientID, short); err != nil {
+			t.Fatalf("ValidateClientCredentials: %v", err)
+		}
+	}
+	if got := store.checks.Load() - before; got != 2 {
+		t.Errorf("bcrypt checks = %d, want 2", got)
 	}
 }

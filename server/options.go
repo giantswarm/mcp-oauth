@@ -48,9 +48,9 @@ func WithSecurityEventRateLimiter(rl *security.RateLimiter) Option {
 // memory only, at most maxEntries. Zero values take
 // DefaultClientSecretCacheTTL and DefaultClientSecretCacheEntries.
 //
-// Enable it only where client secrets are high-entropy, as the secrets this
-// server generates are: a SHA-256 of a short, human-chosen secret in memory is
-// cheaper to brute-force than its bcrypt hash.
+// Secrets shorter than MinCachedClientSecretLength are never cached: a SHA-256
+// of a short, human-chosen secret in memory is cheaper to brute-force than its
+// bcrypt hash. The secrets this server generates are long enough.
 func WithClientSecretCache(ttl time.Duration, maxEntries int) Option {
 	return func(s *Server) { s.clientSecretCache = newClientSecretCache(ttl, maxEntries) }
 }

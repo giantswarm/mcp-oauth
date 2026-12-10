@@ -38,13 +38,19 @@ const (
 	DefaultClientSecretFailureBurst = 10
 	// clientSecretFailureSources bounds the sources the failure budget tracks.
 	clientSecretFailureSources = 10000
+	// MinCachedClientSecretLength is the shortest secret the cache keeps. A
+	// shorter one may be human-chosen, and its SHA-256 in memory would be
+	// cheaper to brute-force than its bcrypt hash: it is checked every time.
+	// Generated secrets are 43 characters (32 random bytes, base64url).
+	MinCachedClientSecretLength = 32
 )
 
 // clientSecretCache remembers secrets that passed a bcrypt check. An entry is
 // keyed by a SHA-256 of client ID and secret, never the secret, and holds the
 // stored hash the secret matched: a hit counts only while the client's stored
 // hash is still that one, so a rotated or deleted secret is not accepted from
-// the cache. Only successful checks are cached.
+// the cache. Only successful checks of secrets of at least
+// MinCachedClientSecretLength characters are cached.
 type clientSecretCache struct {
 	mu         sync.Mutex
 	ttl        time.Duration
@@ -100,6 +106,9 @@ func (c *clientSecretCache) matched(clientID, clientSecret string) (string, bool
 }
 
 func (c *clientSecretCache) remember(clientID, clientSecret, hash string) {
+	if len(clientSecret) < MinCachedClientSecretLength {
+		return
+	}
 	key := clientSecretCacheKey(clientID, clientSecret)
 	now := c.now()
 	c.mu.Lock()
