@@ -2,7 +2,9 @@ package handler
 
 import (
 	"context"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net/http"
@@ -520,36 +522,75 @@ func (h *Handler) validateConfidentialClient(r *http.Request, client *storage.Cl
 	if cached, err := h.cachedClientSecret(ctx, client.ClientID, candidates); err != nil || cached {
 		return err
 	}
-	return h.checkClientSecret(r, client.ClientID, secret, post, len(candidates), clientIP)
+	return h.checkClientSecret(r, client.ClientID, secret, post, candidates, clientIP)
 }
 
 // checkClientSecret runs the bcrypt check of a client's secret within the
 // source's budget of failed checks (server.WithClientSecretFailureLimit):
-// checks is how many bcrypt runs the request may take.
-func (h *Handler) checkClientSecret(r *http.Request, clientID, secret string, post bool, checks int, clientIP string) error {
+// checks is how many bcrypt runs the request may take. Identical checks in
+// flight at once (same source, client and secret) share one run, so a burst of
+// requests with a secret the cache does not hold yet costs one bcrypt and one
+// reservation, not one each.
+func (h *Handler) checkClientSecret(r *http.Request, clientID, secret string, post bool, candidates []string, clientIP string) error {
 	ctx := r.Context()
-	done, ok := h.server.BeginClientSecretChecks(security.RateLimitBucket(clientIP), clientID, checks)
-	if !ok {
+	source := security.RateLimitBucket(clientIP)
+	key := clientSecretCheckKey(source, clientID, post, candidates)
+	result, _, _ := h.secretChecks.Do(key, func() (any, error) {
+		// The run outlives a caller that gives up, since others may share it.
+		runCtx := context.WithoutCancel(ctx)
+		done, ok := h.server.BeginClientSecretChecks(source, clientID, len(candidates))
+		if !ok {
+			return errClientSecretChecksLimited, nil
+		}
+		var err error
+		if post {
+			err = h.server.ValidateClientCredentials(runCtx, clientID, secret)
+		} else {
+			err = h.validateBasicClientSecret(runCtx, r, clientID)
+		}
+		done(err != nil && !errors.Is(err, server.ErrStorageUnavailable))
+		return err, nil
+	})
+	err, _ := result.(error)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, errClientSecretChecksLimited):
 		h.logAuthFailure(ctx, clientID, clientIP, "client_secret_checks_limited", "Client authentication refused after repeated failures")
 		return oauth.NewError(constants.ErrorCodeRateLimitExceeded, "Too many failed client authentications; retry later", http.StatusTooManyRequests)
-	}
-
-	var err error
-	if post {
-		err = h.server.ValidateClientCredentials(ctx, clientID, secret)
-	} else {
-		err = h.validateBasicClientSecret(ctx, r, clientID)
-	}
-	unavailable := errors.Is(err, server.ErrStorageUnavailable)
-	done(err != nil && !unavailable)
-	if err != nil {
-		if unavailable {
-			return err
-		}
+	case errors.Is(err, server.ErrStorageUnavailable):
+		return err
+	default:
 		h.logAuthFailure(ctx, clientID, clientIP, "client_authentication_failed", "Client authentication failed")
 		return oauth.ErrInvalidClient("Client authentication failed")
 	}
-	return nil
+}
+
+// errClientSecretChecksLimited is a shared check's answer when its source has
+// spent its budget of failed checks.
+var errClientSecretChecksLimited = errors.New("client secret checks limited")
+
+// clientSecretCheckKey identifies a secret check for sharing it among requests
+// in flight: a SHA-256 of its length-prefixed fields, never the secret.
+func clientSecretCheckKey(source, clientID string, post bool, candidates []string) string {
+	sum := sha256.New()
+	field := func(v string) {
+		var length [8]byte
+		binary.BigEndian.PutUint64(length[:], uint64(len(v)))
+		sum.Write(length[:])
+		sum.Write([]byte(v))
+	}
+	field(source)
+	field(clientID)
+	if post {
+		field("post")
+	} else {
+		field("basic")
+	}
+	for _, candidate := range candidates {
+		field(candidate)
+	}
+	return string(sum.Sum(nil))
 }
 
 // basicSecretCandidates are the spellings of the Basic Authorization secret

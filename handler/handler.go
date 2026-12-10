@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/giantswarm/mcp-oauth/instrumentation"
 	"github.com/giantswarm/mcp-oauth/internal/constants"
@@ -58,6 +59,9 @@ type Handler struct {
 
 	consent     *consentCookies
 	crossOrigin *http.CrossOriginProtection
+
+	// secretChecks shares identical client secret checks in flight.
+	secretChecks singleflight.Group
 }
 
 // NewHandler creates a new HTTP handler

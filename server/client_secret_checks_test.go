@@ -26,8 +26,8 @@ func (c *countingClientStore) ValidateClientSecret(ctx context.Context, clientID
 
 const (
 	checkedClientID = "broker-client"
-	checkedSecret   = "kB7rQ2xN9vLm4TzW8pYc1HdF6sJg3EaU0oRiVnXtZqM"
-	rotatedSecret   = "Pq4Lx8Wn2Rc7Vb1Ms5Ty9Kd3Hf6Jg0ZaUeNoIpXwSrE"
+	checkedSecret   = "kB7rQ2xN9vLm4TzW8pYc1HdF6sJg3EaU0oRiVnXtZqM" // gitleaks:allow
+	rotatedSecret   = "Pq4Lx8Wn2Rc7Vb1Ms5Ty9Kd3Hf6Jg0ZaUeNoIpXwSrE" // gitleaks:allow
 )
 
 func newCheckedServer(t *testing.T, opts ...Option) (*Server, *countingClientStore) {
@@ -237,6 +237,49 @@ func TestAChargeCoversEveryCheckOfARequest(t *testing.T) {
 	done(true)
 	if _, ok := srv.BeginClientSecretChecks("10.0.0.1", "a", 2); ok {
 		t.Error("two more checks passed a budget of one")
+	}
+	if _, ok := srv.BeginClientSecretChecks("10.0.0.1", "a", 1); !ok {
+		t.Error("the one check left is refused")
+	}
+}
+
+func TestOverlappingRefusalsAndLateSuccessesRefundExactly(t *testing.T) {
+	srv, _ := newCheckedServer(t, WithClientSecretFailureLimit(0.001, 2))
+	first, ok := srv.BeginClientSecretChecks("10.0.0.1", "a", 1)
+	if !ok {
+		t.Fatal("first check refused")
+	}
+	second, ok := srv.BeginClientSecretChecks("10.0.0.1", "a", 1)
+	if !ok {
+		t.Fatal("second check refused")
+	}
+	for range 3 {
+		if _, ok := srv.BeginClientSecretChecks("10.0.0.1", "a", 1); ok {
+			t.Fatal("a third check passed a budget of two in flight")
+		}
+	}
+
+	second(false)
+	first(false)
+
+	for i := range 2 {
+		done, ok := srv.BeginClientSecretChecks("10.0.0.1", "a", 1)
+		if !ok {
+			t.Fatalf("check %d refused after two successes", i)
+		}
+		done(true)
+	}
+}
+
+func TestAReservationIsCappedAtTheBurst(t *testing.T) {
+	srv, _ := newCheckedServer(t, WithClientSecretFailureLimit(0.001, 1))
+	done, ok := srv.BeginClientSecretChecks("10.0.0.1", "a", 2)
+	if !ok {
+		t.Fatal("two checks refused by a burst of one")
+	}
+	done(false)
+	if _, ok := srv.BeginClientSecretChecks("10.0.0.1", "a", 2); !ok {
+		t.Error("refused after a success refunded the burst")
 	}
 }
 

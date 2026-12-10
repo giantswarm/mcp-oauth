@@ -4,11 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
-	"errors"
 	"sync"
 	"time"
-
-	"golang.org/x/time/rate"
 
 	"github.com/giantswarm/mcp-oauth/storage"
 )
@@ -18,11 +15,6 @@ import (
 // pays it every time, and a burst of such requests, or of wrong secrets, can
 // exhaust a small CPU quota. The cache and the failure budget below bound that
 // cost; both are off unless enabled with their Option.
-
-// ErrClientSecretChecksLimited is the answer to a client secret check that
-// was not run: its source has used its failure budget and the secret is not
-// one already checked. The caller answers 429.
-var ErrClientSecretChecksLimited = errors.New("client secret checks from this source are limited after repeated failures")
 
 const (
 	// DefaultClientSecretCacheTTL is how long a checked secret is accepted
@@ -131,18 +123,21 @@ func (c *clientSecretCache) remember(clientID, clientSecret, hash string) {
 }
 
 // clientSecretFailures is a token bucket of failed secret checks per source
-// and client. A key whose bucket is empty gets no new bcrypt checks until it
-// refills.
+// and client. A check takes a token before it runs and gives it back when it
+// passes, so only failed checks spend the budget and concurrent checks cannot
+// overspend it. A key whose bucket is empty gets no new bcrypt checks until it
+// refills. All buckets are guarded by mu, so a refund is exact.
 type clientSecretFailures struct {
-	mu      sync.Mutex
-	limit   rate.Limit
-	burst   int
-	now     func() time.Time
-	sources map[string]*failureBucket
+	mu        sync.Mutex
+	perSecond float64
+	burst     int
+	now       func() time.Time
+	sources   map[string]*failureBucket
 }
 
 type failureBucket struct {
-	limiter  *rate.Limiter
+	tokens   float64
+	updated  time.Time
 	lastSeen time.Time
 }
 
@@ -154,42 +149,51 @@ func newClientSecretFailures(perSecond float64, burst int) *clientSecretFailures
 		burst = DefaultClientSecretFailureBurst
 	}
 	return &clientSecretFailures{
-		limit:   rate.Limit(perSecond),
-		burst:   burst,
-		now:     time.Now,
-		sources: make(map[string]*failureBucket),
+		perSecond: perSecond,
+		burst:     burst,
+		now:       time.Now,
+		sources:   make(map[string]*failureBucket),
 	}
 }
 
-// begin reserves checks failed-check tokens of key's bucket, before the
-// checks run, so concurrent requests cannot all pass an unspent budget. It is
-// false, and nothing is reserved, when the bucket cannot cover them now. The
-// returned done gives the tokens back unless the checks failed.
+// refill adds the tokens earned since the bucket was last updated, up to burst.
+func (f *clientSecretFailures) refill(b *failureBucket, now time.Time) {
+	if elapsed := now.Sub(b.updated).Seconds(); elapsed > 0 {
+		b.tokens = min(float64(f.burst), b.tokens+elapsed*f.perSecond)
+		b.updated = now
+	}
+}
+
+// begin takes checks tokens of key's bucket, at most the burst, before the
+// checks run. It is false, and nothing is taken, when the bucket cannot cover
+// them now. The returned done gives the tokens back unless the checks failed.
 func (f *clientSecretFailures) begin(key string, checks int) (done func(failed bool), ok bool) {
+	n := float64(min(max(checks, 1), f.burst))
 	now := f.now()
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	bucket, found := f.sources[key]
 	if !found {
 		if len(f.sources) >= clientSecretFailureSources {
 			f.dropIdle(now)
 		}
-		bucket = &failureBucket{limiter: rate.NewLimiter(f.limit, f.burst)}
+		bucket = &failureBucket{tokens: float64(f.burst), updated: now}
 		f.sources[key] = bucket
 	}
 	bucket.lastSeen = now
-	f.mu.Unlock()
-
-	reservation := bucket.limiter.ReserveN(now, checks)
-	if !reservation.OK() || reservation.DelayFrom(now) > 0 {
-		reservation.CancelAt(now)
+	f.refill(bucket, now)
+	if bucket.tokens < n {
 		return nil, false
 	}
-	// The refund is made at the reservation's own time: a Reservation
-	// cancelled after its time to act gives nothing back.
+	bucket.tokens -= n
 	return func(failed bool) {
-		if !failed {
-			reservation.CancelAt(now)
+		if failed {
+			return
 		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.refill(bucket, f.now())
+		bucket.tokens = min(float64(f.burst), bucket.tokens+n)
 	}, true
 }
 
@@ -199,7 +203,8 @@ func (f *clientSecretFailures) dropIdle(now time.Time) {
 	var oldest string
 	var oldestSeen time.Time
 	for source, bucket := range f.sources {
-		if bucket.limiter.TokensAt(now) >= float64(f.burst) {
+		f.refill(bucket, now)
+		if bucket.tokens >= float64(f.burst) {
 			delete(f.sources, source)
 			continue
 		}
@@ -214,8 +219,10 @@ func (f *clientSecretFailures) dropIdle(now time.Time) {
 
 // BeginClientSecretChecks reserves checks bcrypt checks of clientID's secret
 // from source (a rate-limit bucket of the client IP) against their budget of
-// failed checks (WithClientSecretFailureLimit). It is false when that budget
-// is spent: the caller refuses the request without checking. Otherwise the
+// failed checks (WithClientSecretFailureLimit), at most the budget's burst, so
+// a request that may check two spellings of one secret is never refused by a
+// burst of one. It is false when that budget is spent: the caller refuses the
+// request without checking. Otherwise the
 // caller runs the checks and calls done with whether they failed; only failed
 // checks are spent. The budget is per source and client, so failures against
 // one client do not refuse another's checks. Without the option it is always
