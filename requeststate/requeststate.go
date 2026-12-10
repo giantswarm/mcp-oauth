@@ -55,8 +55,10 @@ var (
 	// for another user, client, actor or request or with a key the ring
 	// does not hold.
 	ErrInvalid = errors.New("requeststate: invalid state")
-	// ErrExpired is an authentic value past its expiry.
-	ErrExpired = errors.New("requeststate: expired state")
+	// ErrExpired is an authentic value past its expiry. It reports Expired()
+	// true, so a caller that does not import this package can tell a lapsed
+	// value from an invalid one by behaviour, as with os.IsTimeout.
+	ErrExpired error = expiredError{}
 	// ErrIncompleteIdentity means the validated user is absent or lacks an
 	// Issuer or ID. Client identity is checked separately.
 	ErrIncompleteIdentity = errors.New("requeststate: a validated user with Issuer and ID is required")
@@ -158,3 +160,10 @@ func binding(user *providers.UserInfo, request string) []byte {
 	}
 	return ad
 }
+
+type expiredError struct{}
+
+func (expiredError) Error() string { return "requeststate: expired state" }
+
+// Expired reports that the value lapsed.
+func (expiredError) Expired() bool { return true }
