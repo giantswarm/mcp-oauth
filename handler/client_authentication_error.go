@@ -59,6 +59,9 @@ func (h *Handler) writeEndpointClientAuthenticationError(w http.ResponseWriter, 
 		h.recordTokenFailure(r.Context(), grant, code)
 	}
 	h.recordHTTPMetrics(r.Context(), endpoint, http.MethodPost, status, started)
+	if status == http.StatusTooManyRequests {
+		w.Header().Set("Retry-After", "1")
+	}
 	h.writeError(w, code, description, status)
 }
 

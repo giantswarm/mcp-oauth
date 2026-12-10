@@ -86,6 +86,8 @@ type Server struct {
 	RateLimiter                   *security.RateLimiter                   // IP-based rate limiter
 	UserRateLimiter               *security.RateLimiter                   // User-based rate limiter (authenticated requests)
 	SecurityEventRateLimiter      *security.RateLimiter                   // Rate limiter for security event logging (DoS prevention)
+	clientSecretCache             *clientSecretCache                      // Checked client secrets (WithClientSecretCache)
+	clientSecretFailures          *clientSecretFailures                   // Failed client secret checks per source (WithClientSecretFailureLimit)
 	ClientRegistrationRateLimiter *security.ClientRegistrationRateLimiter // Time-windowed rate limiter for client registrations
 	Instrumentation               *instrumentation.Instrumentation        // OpenTelemetry instrumentation
 	tracer                        trace.Tracer                            // OpenTelemetry tracer for server operations

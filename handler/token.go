@@ -2,7 +2,10 @@ package handler
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net/http"
@@ -507,29 +510,130 @@ func (h *Handler) validateConfidentialClient(r *http.Request, client *storage.Cl
 		return oauth.ErrInvalidClient("Client authentication required")
 	}
 
-	var err error
-	if r.PostForm.Get("client_secret") != "" {
-		if client.TokenEndpointAuthMethod != "client_secret_post" {
-			h.logAuthFailure(ctx, client.ClientID, clientIP, "client_authentication_method_mismatch", "Client authentication failed")
-			return oauth.ErrInvalidClient("Client authentication failed")
-		}
-		err = h.server.ValidateClientCredentials(ctx, client.ClientID, secret)
-	} else {
-		if client.TokenEndpointAuthMethod == "client_secret_post" {
-			h.logAuthFailure(ctx, client.ClientID, clientIP, "client_authentication_method_mismatch", "Client authentication failed")
-			return oauth.ErrInvalidClient("Client authentication failed")
-		}
-		err = h.validateBasicClientSecret(ctx, r, client.ClientID)
-	}
-	if err != nil {
-		if errors.Is(err, server.ErrStorageUnavailable) {
-			return err
-		}
-		h.logAuthFailure(ctx, client.ClientID, clientIP, "client_authentication_failed", "Client authentication failed")
+	post := r.PostForm.Get("client_secret") != ""
+	if post != (client.TokenEndpointAuthMethod == "client_secret_post") {
+		h.logAuthFailure(ctx, client.ClientID, clientIP, "client_authentication_method_mismatch", "Client authentication failed")
 		return oauth.ErrInvalidClient("Client authentication failed")
 	}
+	candidates := []string{secret}
+	if !post {
+		candidates = basicSecretCandidates(r)
+	}
+	// A cached secret passes without bcrypt, and so without spending budget.
+	if cached, err := h.cachedClientSecret(ctx, client.ClientID, candidates); err != nil || cached {
+		return err
+	}
+	return h.checkClientSecret(r, client, secret, post, candidates, clientIP)
+}
 
-	return nil
+// checkClientSecret runs the bcrypt check of a client's secret within the
+// source's budget of failed checks (server.WithClientSecretFailureLimit):
+// candidates are the spellings the request may check. Identical checks in
+// flight at once share one run: same source, client, secret and the stored
+// hash the request read, so a request that starts after a rotation never joins
+// a check of the hash it replaced. A burst of requests with a secret the cache
+// does not hold yet costs one bcrypt and one reservation, not one each.
+func (h *Handler) checkClientSecret(r *http.Request, client *storage.Client, secret string, post bool, candidates []string, clientIP string) error {
+	ctx := r.Context()
+	clientID := client.ClientID
+	source := security.RateLimitBucket(clientIP)
+	key := h.clientSecretCheckKey(source, clientID, client.ClientSecretHash, post, candidates)
+	results := h.secretChecks.DoChan(key, func() (any, error) {
+		// The run outlives a caller that gives up, since others may share it,
+		// but not clientSecretCheckTimeout.
+		runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), clientSecretCheckTimeout)
+		defer cancel()
+		done, ok := h.server.BeginClientSecretChecks(source, clientID, len(candidates))
+		if !ok {
+			return errClientSecretChecksLimited, nil
+		}
+		var err error
+		if post {
+			err = h.server.ValidateClientCredentials(runCtx, clientID, secret)
+		} else {
+			err = h.validateBasicClientSecret(runCtx, r, clientID)
+		}
+		done(err != nil && !errors.Is(err, server.ErrStorageUnavailable))
+		return err, nil
+	})
+	if h.secretCheckWaiting != nil {
+		h.secretCheckWaiting()
+	}
+	var err error
+	select {
+	case result := <-results:
+		err, _ = result.Val.(error)
+	case <-ctx.Done():
+		// This request stops waiting; the shared run goes on for the others.
+		return fmt.Errorf("%w: %w", server.ErrStorageUnavailable, ctx.Err())
+	}
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, errClientSecretChecksLimited):
+		h.logAuthFailure(ctx, clientID, clientIP, "client_secret_checks_limited", "Client authentication refused after repeated failures")
+		return oauth.NewError(constants.ErrorCodeRateLimitExceeded, "Too many failed client authentications; retry later", http.StatusTooManyRequests)
+	case errors.Is(err, server.ErrStorageUnavailable):
+		return err
+	default:
+		h.logAuthFailure(ctx, clientID, clientIP, "client_authentication_failed", "Client authentication failed")
+		return oauth.ErrInvalidClient("Client authentication failed")
+	}
+}
+
+// clientSecretCheckTimeout bounds a shared secret check: its callers may have
+// gone, and a client store need not bound its own calls.
+const clientSecretCheckTimeout = 10 * time.Second
+
+// errClientSecretChecksLimited is a shared check's answer when its source has
+// spent its budget of failed checks.
+var errClientSecretChecksLimited = errors.New("client secret checks limited")
+
+// clientSecretCheckKey identifies a secret check for sharing it among requests
+// in flight: an HMAC-SHA256 of its length-prefixed fields under the handler's
+// random key, never the secret.
+func (h *Handler) clientSecretCheckKey(source, clientID, storedHash string, post bool, candidates []string) string {
+	sum := hmac.New(sha256.New, h.secretCheckKey[:])
+	field := func(v string) {
+		var length [8]byte
+		binary.BigEndian.PutUint64(length[:], uint64(len(v)))
+		sum.Write(length[:])
+		sum.Write([]byte(v))
+	}
+	field(source)
+	field(clientID)
+	field(storedHash)
+	if post {
+		field("post")
+	} else {
+		field("basic")
+	}
+	for _, candidate := range candidates {
+		field(candidate)
+	}
+	return string(sum.Sum(nil))
+}
+
+// basicSecretCandidates are the spellings of the Basic Authorization secret
+// validateBasicClientSecret accepts: form-decoded, and as sent.
+func basicSecretCandidates(r *http.Request) []string {
+	_, sent, _ := r.BasicAuth()
+	if decoded := formDecode(sent); decoded != sent {
+		return []string{decoded, sent}
+	}
+	return []string{sent}
+}
+
+// cachedClientSecret reports whether one of candidates is a cached, current
+// secret of clientID (see server.WithClientSecretCache).
+func (h *Handler) cachedClientSecret(ctx context.Context, clientID string, candidates []string) (bool, error) {
+	for _, candidate := range candidates {
+		cached, err := h.server.ValidateCachedClientCredentials(ctx, clientID, candidate)
+		if err != nil || cached {
+			return cached, err
+		}
+	}
+	return false, nil
 }
 
 func (h *Handler) validatePublicClientMetadata(ctx context.Context, client *storage.Client, clientIP string) error {

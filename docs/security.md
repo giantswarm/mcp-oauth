@@ -159,6 +159,29 @@ srv, err := server.New(provider, tokenStore, clientStore, flowStore, config, log
 )
 ```
 
+### Client Secret Checks
+
+A confidential client's secret is checked with bcrypt, tens of milliseconds of CPU each time. Two options bound that cost on `/token`, `/revoke` and `/introspect`; both are off by default:
+
+```go
+srv, err := server.New(provider, tokenStore, clientStore, flowStore, config, logger,
+    // Accept a secret that passed again without bcrypt for 5 minutes,
+    // while the client's stored hash is unchanged: after a rotation or deletion, the
+    // next request is checked against the new hash (a request already running is not).
+    server.WithClientSecretCache(5*time.Minute, 1024),
+    // Per source IP (IPv6 by /64) and client: 1 failed check a second, 10 at once;
+    // past that, that client's secrets that are not cached are refused from that
+    // source with 429 (Retry-After: 1) before bcrypt runs.
+    server.WithClientSecretFailureLimit(1, 10),
+)
+```
+
+The cache keeps an HMAC-SHA256 of client ID and secret in memory, never in storage, under a random key made at startup and never stored: a copy of the cache alone cannot test guesses. Whoever reads the whole process's memory has the key too, and the HMAC is a fast verifier to them, so cache only secrets with high entropy: generated ones, such as the 43-character (256-bit) secrets `/register` and `EnsureConfidentialClient` callers create with `openssl rand -base64 32`. A secret shorter than 32 characters (`server.MinCachedClientSecretLength`) is never cached and is checked with bcrypt every time, but length alone does not prove entropy: do not enable the cache for clients whose secrets people choose. A cache hit is faster than a check, so timing tells whether a complete secret is cached; it tells nothing about a secret's prefix.
+
+A check takes budget before bcrypt runs and gives it back when it passes, so only failures spend it and concurrent requests cannot overspend it. A request that may check two spellings of a Basic secret takes two, at most the burst. Identical checks in flight at once share one bcrypt run and one reservation, so a burst of valid requests with a secret not yet cached costs one check. Checks are identical when source, client, secret and the client's stored hash at the start of the request are the same: a request that starts after a rotation never joins a check of the hash it replaced. A shared check runs for at most 10 seconds, and a request whose context ends stops waiting for it with `ErrStorageUnavailable`; the check goes on for the others. A client whose secret is cached keeps authenticating while it is limited, and failures against one client never refuse another.
+
+Behind a proxy without `TrustProxy`, every request has the proxy's address. An attacker who knows a client ID can then keep that client's budget spent, and its checks of secrets not cached are refused for everyone, including after the cache entry expires or the secret rotates. Set `TrustProxy` where the proxy can be trusted, and enable the failure limit only where that trade-off is acceptable.
+
 ### Client Registration Rate Limiting
 
 Prevent resource exhaustion through registration/deletion cycles:

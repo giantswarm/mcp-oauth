@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"crypto/rand"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/giantswarm/mcp-oauth/instrumentation"
 	"github.com/giantswarm/mcp-oauth/internal/constants"
@@ -58,6 +60,14 @@ type Handler struct {
 
 	consent     *consentCookies
 	crossOrigin *http.CrossOriginProtection
+
+	// secretChecks shares identical client secret checks in flight, keyed by
+	// an HMAC under secretCheckKey, random and never stored.
+	secretChecks   singleflight.Group
+	secretCheckKey [32]byte
+	// secretCheckWaiting, when set, runs as a request starts waiting for a
+	// secret check: tests use it to know that requests share one.
+	secretCheckWaiting func()
 }
 
 // NewHandler creates a new HTTP handler
@@ -71,6 +81,7 @@ func New(server *server.Server, logger *slog.Logger) *Handler {
 		logger: logger,
 	}
 
+	_, _ = rand.Read(h.secretCheckKey[:]) // never fails: crypto/rand panics instead
 	h.tracer = server.Instrumentation.Tracer("http")
 	h.consent = newConsentCookies(server.Config)
 	h.crossOrigin = http.NewCrossOriginProtection()
