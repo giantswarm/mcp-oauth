@@ -3,6 +3,7 @@ package requeststate
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -106,7 +107,15 @@ func TestOpenExpired(t *testing.T) {
 		time.Sleep(time.Second)
 		_, err = s.Open(alice(), request, sealed)
 		require.ErrorIs(t, err, ErrExpired)
+		var lapsed interface{ Expired() bool }
+		require.ErrorAs(t, err, &lapsed)
+		require.True(t, lapsed.Expired())
 	})
+}
+
+func TestInvalidIsNotExpired(t *testing.T) {
+	var lapsed interface{ Expired() bool }
+	require.False(t, errors.As(ErrInvalid, &lapsed))
 }
 
 func TestRotation(t *testing.T) {
