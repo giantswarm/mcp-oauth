@@ -294,10 +294,26 @@ func (s *Server) trackClientIPAndLog(ctx context.Context, client *storage.Client
 // ValidateClientCredentials checks a confidential client's secret. Rejected
 // credentials are storage.ErrInvalidClientCredentials; a store that did not
 // answer is ErrStorageUnavailable, never a rejection.
+//
+// With WithClientSecretCache, a secret that passed is accepted again without
+// bcrypt while the client's stored hash is the one it matched.
 func (s *Server) ValidateClientCredentials(ctx context.Context, clientID, clientSecret string) error {
+	if cached, err := s.ValidateCachedClientCredentials(ctx, clientID, clientSecret); err != nil || cached {
+		return err
+	}
+	// The hash read before and after the check is the one the store checked
+	// against when both are the same: bcrypt salts every hash, so a rotation
+	// in between changes it. Only then is the secret cached.
+	var before string
+	if s.clientSecretCache != nil {
+		before = s.storedClientSecretHash(ctx, clientID)
+	}
 	err := s.clientStore.ValidateClientSecret(ctx, clientID, clientSecret)
 	if storage.IsTransientError(err) {
 		return s.storageUnavailable(ctx, "validate client credentials", clientID, "", err)
+	}
+	if err == nil && before != "" && s.storedClientSecretHash(ctx, clientID) == before {
+		s.clientSecretCache.remember(clientID, clientSecret, before)
 	}
 	return err
 }

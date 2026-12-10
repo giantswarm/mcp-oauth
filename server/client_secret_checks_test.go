@@ -1,0 +1,194 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/giantswarm/mcp-oauth/providers/mock"
+	"github.com/giantswarm/mcp-oauth/storage"
+	"github.com/giantswarm/mcp-oauth/storage/memory"
+)
+
+// countingClientStore counts the bcrypt checks the store runs.
+type countingClientStore struct {
+	*memory.Store
+	checks atomic.Int32
+}
+
+func (c *countingClientStore) ValidateClientSecret(ctx context.Context, clientID, clientSecret string) error {
+	c.checks.Add(1)
+	return c.Store.ValidateClientSecret(ctx, clientID, clientSecret)
+}
+
+const (
+	checkedClientID = "broker-client"
+	checkedSecret   = "kB7rQ2xN9vLm4TzW8pYc1HdF6sJg3EaU0oRiVnXtZqM"
+	rotatedSecret   = "Pq4Lx8Wn2Rc7Vb1Ms5Ty9Kd3Hf6Jg0ZaUeNoIpXwSrE"
+)
+
+func newCheckedServer(t *testing.T, opts ...Option) (*Server, *countingClientStore) {
+	t.Helper()
+	mem := memory.New()
+	store := &countingClientStore{Store: mem}
+	srv, err := New(mock.NewProvider(), mem, store, mem, &Config{Issuer: "https://oauth.example.com"}, nil, opts...)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
+	if _, err := srv.EnsureConfidentialClient(context.Background(), checkedClientID, checkedSecret, []string{"openid"}); err != nil {
+		t.Fatalf("EnsureConfidentialClient: %v", err)
+	}
+	return srv, store
+}
+
+func TestACheckedSecretIsAcceptedAgainWithoutBcrypt(t *testing.T) {
+	srv, store := newCheckedServer(t, WithClientSecretCache(0, 0))
+	ctx := context.Background()
+
+	for range 3 {
+		if err := srv.ValidateClientCredentials(ctx, checkedClientID, checkedSecret); err != nil {
+			t.Fatalf("ValidateClientCredentials: %v", err)
+		}
+	}
+	if got := store.checks.Load(); got != 1 {
+		t.Errorf("bcrypt checks = %d, want 1", got)
+	}
+}
+
+func TestWithoutTheCacheEverySecretIsChecked(t *testing.T) {
+	srv, store := newCheckedServer(t)
+	ctx := context.Background()
+
+	for range 3 {
+		if err := srv.ValidateClientCredentials(ctx, checkedClientID, checkedSecret); err != nil {
+			t.Fatalf("ValidateClientCredentials: %v", err)
+		}
+	}
+	if got := store.checks.Load(); got != 3 {
+		t.Errorf("bcrypt checks = %d, want 3", got)
+	}
+}
+
+func TestAWrongSecretIsNeverCached(t *testing.T) {
+	srv, store := newCheckedServer(t, WithClientSecretCache(0, 0))
+	ctx := context.Background()
+
+	for range 2 {
+		err := srv.ValidateClientCredentials(ctx, checkedClientID, "wrong")
+		if !errors.Is(err, storage.ErrInvalidClientCredentials) {
+			t.Fatalf("err = %v, want ErrInvalidClientCredentials", err)
+		}
+	}
+	if got := store.checks.Load(); got != 2 {
+		t.Errorf("bcrypt checks = %d, want 2", got)
+	}
+}
+
+func TestARotatedSecretIsNotAcceptedFromTheCache(t *testing.T) {
+	srv, _ := newCheckedServer(t, WithClientSecretCache(0, 0))
+	ctx := context.Background()
+	if err := srv.ValidateClientCredentials(ctx, checkedClientID, checkedSecret); err != nil {
+		t.Fatalf("ValidateClientCredentials: %v", err)
+	}
+
+	if _, err := srv.EnsureConfidentialClient(ctx, checkedClientID, rotatedSecret, []string{"openid"}); err != nil {
+		t.Fatalf("rotate: %v", err)
+	}
+
+	if err := srv.ValidateClientCredentials(ctx, checkedClientID, checkedSecret); !errors.Is(err, storage.ErrInvalidClientCredentials) {
+		t.Errorf("old secret after rotation: err = %v, want ErrInvalidClientCredentials", err)
+	}
+	if err := srv.ValidateClientCredentials(ctx, checkedClientID, rotatedSecret); err != nil {
+		t.Errorf("new secret after rotation: %v", err)
+	}
+}
+
+func TestADeletedClientIsNotAcceptedFromTheCache(t *testing.T) {
+	srv, _ := newCheckedServer(t, WithClientSecretCache(0, 0))
+	ctx := context.Background()
+	if err := srv.ValidateClientCredentials(ctx, checkedClientID, checkedSecret); err != nil {
+		t.Fatalf("ValidateClientCredentials: %v", err)
+	}
+
+	if err := srv.DeleteClient(ctx, checkedClientID); err != nil {
+		t.Fatalf("DeleteClient: %v", err)
+	}
+
+	cached, err := srv.ValidateCachedClientCredentials(ctx, checkedClientID, checkedSecret)
+	if err != nil || cached {
+		t.Errorf("cached = %v, err = %v; want false, nil", cached, err)
+	}
+	if err := srv.ValidateClientCredentials(ctx, checkedClientID, checkedSecret); err == nil {
+		t.Error("deleted client authenticated")
+	}
+}
+
+func TestACachedSecretExpires(t *testing.T) {
+	srv, store := newCheckedServer(t, WithClientSecretCache(time.Minute, 0))
+	now := time.Now()
+	srv.clientSecretCache.now = func() time.Time { return now }
+	ctx := context.Background()
+	if err := srv.ValidateClientCredentials(ctx, checkedClientID, checkedSecret); err != nil {
+		t.Fatalf("ValidateClientCredentials: %v", err)
+	}
+
+	now = now.Add(time.Minute)
+
+	if err := srv.ValidateClientCredentials(ctx, checkedClientID, checkedSecret); err != nil {
+		t.Fatalf("ValidateClientCredentials after expiry: %v", err)
+	}
+	if got := store.checks.Load(); got != 2 {
+		t.Errorf("bcrypt checks = %d, want 2", got)
+	}
+}
+
+func TestAFullCacheChecksNewSecretsAgain(t *testing.T) {
+	cache := newClientSecretCache(time.Minute, 1)
+	cache.remember("a", "secret-a", "hash-a")
+	cache.remember("b", "secret-b", "hash-b")
+
+	if _, ok := cache.matched("b", "secret-b"); ok {
+		t.Error("an entry beyond maxEntries was cached")
+	}
+	if hash, ok := cache.matched("a", "secret-a"); !ok || hash != "hash-a" {
+		t.Errorf("matched(a) = %q, %v; want hash-a, true", hash, ok)
+	}
+}
+
+func TestASourceIsLimitedAfterItsFailureBurstAndRecovers(t *testing.T) {
+	srv, _ := newCheckedServer(t, WithClientSecretFailureLimit(1, 3))
+	now := time.Now()
+	srv.clientSecretFailures.now = func() time.Time { return now }
+
+	for i := range 3 {
+		if srv.ClientSecretChecksLimited("10.0.0.1") {
+			t.Fatalf("limited after %d failures, want after 3", i)
+		}
+		srv.RecordClientSecretFailure("10.0.0.1")
+	}
+	if !srv.ClientSecretChecksLimited("10.0.0.1") {
+		t.Fatal("not limited after 3 failures")
+	}
+	if srv.ClientSecretChecksLimited("10.0.0.2") {
+		t.Error("another source is limited")
+	}
+
+	now = now.Add(time.Second)
+
+	if srv.ClientSecretChecksLimited("10.0.0.1") {
+		t.Error("still limited after the budget refilled one check")
+	}
+}
+
+func TestWithoutTheFailureLimitNoSourceIsLimited(t *testing.T) {
+	srv, _ := newCheckedServer(t)
+	for range 100 {
+		srv.RecordClientSecretFailure("10.0.0.1")
+	}
+	if srv.ClientSecretChecksLimited("10.0.0.1") {
+		t.Error("limited without WithClientSecretFailureLimit")
+	}
+}

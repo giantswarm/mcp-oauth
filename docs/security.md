@@ -159,6 +159,23 @@ srv, err := server.New(provider, tokenStore, clientStore, flowStore, config, log
 )
 ```
 
+### Client Secret Checks
+
+A confidential client's secret is checked with bcrypt, tens of milliseconds of CPU each time. Two options bound that cost on `/token`, `/revoke` and `/introspect`; both are off by default:
+
+```go
+srv, err := server.New(provider, tokenStore, clientStore, flowStore, config, logger,
+    // Accept a secret that passed again without bcrypt for 5 minutes,
+    // while the client's stored hash is unchanged (rotation and deletion apply at once).
+    server.WithClientSecretCache(5*time.Minute, 1024),
+    // Per source IP (IPv6 by /64): 1 failed check a second, 10 at once; past that,
+    // secrets that are not cached are refused with 429 before bcrypt runs.
+    server.WithClientSecretFailureLimit(1, 10),
+)
+```
+
+The cache keeps a SHA-256 of client ID and secret in memory, never in storage. Enable it only where client secrets are high-entropy, as the ones `/register` generates are (256 bits). A client whose secret is cached keeps authenticating while its source is limited. Behind a proxy, set `TrustProxy` so the failure budget is per client rather than one budget for the proxy.
+
 ### Client Registration Rate Limiting
 
 Prevent resource exhaustion through registration/deletion cycles:

@@ -379,6 +379,11 @@ func formDecode(value string) string {
 func (h *Handler) validateBasicClientSecret(ctx context.Context, r *http.Request, clientID string) error {
 	_, sent, _ := r.BasicAuth()
 	decoded := formDecode(sent)
+	// A cached spelling passes without bcrypt; otherwise a client that sends
+	// its secret unencoded would pay a failed check of the decoded one first.
+	if cached, err := h.cachedClientSecret(ctx, clientID, basicSecretCandidates(r)); err != nil || cached {
+		return err
+	}
 	err := h.server.ValidateClientCredentials(ctx, clientID, decoded)
 	if decoded == sent || !errors.Is(err, storage.ErrInvalidClientCredentials) {
 		return err
@@ -507,29 +512,69 @@ func (h *Handler) validateConfidentialClient(r *http.Request, client *storage.Cl
 		return oauth.ErrInvalidClient("Client authentication required")
 	}
 
+	post := r.PostForm.Get("client_secret") != ""
+	if post != (client.TokenEndpointAuthMethod == "client_secret_post") {
+		h.logAuthFailure(ctx, client.ClientID, clientIP, "client_authentication_method_mismatch", "Client authentication failed")
+		return oauth.ErrInvalidClient("Client authentication failed")
+	}
+	candidates := []string{secret}
+	if !post {
+		candidates = basicSecretCandidates(r)
+	}
+	if h.server.ClientSecretChecksLimited(security.RateLimitBucket(clientIP)) {
+		return h.authenticateLimitedSource(ctx, client.ClientID, candidates, clientIP)
+	}
+
 	var err error
-	if r.PostForm.Get("client_secret") != "" {
-		if client.TokenEndpointAuthMethod != "client_secret_post" {
-			h.logAuthFailure(ctx, client.ClientID, clientIP, "client_authentication_method_mismatch", "Client authentication failed")
-			return oauth.ErrInvalidClient("Client authentication failed")
-		}
+	if post {
 		err = h.server.ValidateClientCredentials(ctx, client.ClientID, secret)
 	} else {
-		if client.TokenEndpointAuthMethod == "client_secret_post" {
-			h.logAuthFailure(ctx, client.ClientID, clientIP, "client_authentication_method_mismatch", "Client authentication failed")
-			return oauth.ErrInvalidClient("Client authentication failed")
-		}
 		err = h.validateBasicClientSecret(ctx, r, client.ClientID)
 	}
 	if err != nil {
 		if errors.Is(err, server.ErrStorageUnavailable) {
 			return err
 		}
+		h.server.RecordClientSecretFailure(security.RateLimitBucket(clientIP))
 		h.logAuthFailure(ctx, client.ClientID, clientIP, "client_authentication_failed", "Client authentication failed")
 		return oauth.ErrInvalidClient("Client authentication failed")
 	}
 
 	return nil
+}
+
+// authenticateLimitedSource authenticates a client from a source that has used
+// its budget of failed secret checks: only a cached secret passes, and no
+// bcrypt check runs.
+func (h *Handler) authenticateLimitedSource(ctx context.Context, clientID string, candidates []string, clientIP string) error {
+	cached, err := h.cachedClientSecret(ctx, clientID, candidates)
+	if err != nil || cached {
+		return err
+	}
+	h.logAuthFailure(ctx, clientID, clientIP, "client_secret_checks_limited", "Client authentication refused after repeated failures")
+	return oauth.NewError(constants.ErrorCodeRateLimitExceeded, "Too many failed client authentications; retry later", http.StatusTooManyRequests)
+}
+
+// basicSecretCandidates are the spellings of the Basic Authorization secret
+// validateBasicClientSecret accepts: form-decoded, and as sent.
+func basicSecretCandidates(r *http.Request) []string {
+	_, sent, _ := r.BasicAuth()
+	if decoded := formDecode(sent); decoded != sent {
+		return []string{decoded, sent}
+	}
+	return []string{sent}
+}
+
+// cachedClientSecret reports whether one of candidates is a cached, current
+// secret of clientID (see server.WithClientSecretCache).
+func (h *Handler) cachedClientSecret(ctx context.Context, clientID string, candidates []string) (bool, error) {
+	for _, candidate := range candidates {
+		cached, err := h.server.ValidateCachedClientCredentials(ctx, clientID, candidate)
+		if err != nil || cached {
+			return cached, err
+		}
+	}
+	return false, nil
 }
 
 func (h *Handler) validatePublicClientMetadata(ctx context.Context, client *storage.Client, clientIP string) error {

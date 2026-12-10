@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"net"
+	"time"
 
 	"github.com/giantswarm/mcp-oauth/instrumentation"
 	"github.com/giantswarm/mcp-oauth/security"
@@ -38,6 +39,30 @@ func WithUserRateLimiter(rl *security.RateLimiter) Option {
 // repeated failures (e.g. a malformed-token attack against /oauth/token).
 func WithSecurityEventRateLimiter(rl *security.RateLimiter) Option {
 	return func(s *Server) { s.SecurityEventRateLimiter = rl }
+}
+
+// WithClientSecretCache accepts a confidential client's secret that passed
+// its bcrypt check again without bcrypt for ttl, while the client's stored
+// hash is unchanged: a rotated or deleted secret is not accepted from the
+// cache. Entries are keyed by a SHA-256 of client ID and secret and kept in
+// memory only, at most maxEntries. Zero values take
+// DefaultClientSecretCacheTTL and DefaultClientSecretCacheEntries.
+//
+// Enable it only where client secrets are high-entropy, as the secrets this
+// server generates are: a SHA-256 of a short, human-chosen secret in memory is
+// cheaper to brute-force than its bcrypt hash.
+func WithClientSecretCache(ttl time.Duration, maxEntries int) Option {
+	return func(s *Server) { s.clientSecretCache = newClientSecretCache(ttl, maxEntries) }
+}
+
+// WithClientSecretFailureLimit bounds the bcrypt work failed client secret
+// checks cause: each source (the client IP) may fail perSecond checks a
+// second, burst at once; past that, its checks of secrets that are not cached
+// are refused with 429 until the budget refills. Zero values take
+// DefaultClientSecretFailureRate and DefaultClientSecretFailureBurst. Behind a
+// proxy, set TrustProxy so sources are the clients, not the proxy.
+func WithClientSecretFailureLimit(perSecond float64, burst int) Option {
+	return func(s *Server) { s.clientSecretFailures = newClientSecretFailures(perSecond, burst) }
 }
 
 // WithClientRegistrationRateLimiter sets the time-windowed rate limiter
