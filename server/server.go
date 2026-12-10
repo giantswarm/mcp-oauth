@@ -21,6 +21,7 @@ import (
 	"github.com/giantswarm/mcp-oauth/internal/privateaddr"
 	"github.com/giantswarm/mcp-oauth/providers"
 	"github.com/giantswarm/mcp-oauth/providers/oidc"
+	"github.com/giantswarm/mcp-oauth/refresh"
 	"github.com/giantswarm/mcp-oauth/security"
 	"github.com/giantswarm/mcp-oauth/storage"
 )
@@ -105,8 +106,10 @@ type Server struct {
 	tokenPairs                    sync.Map                                // Maps client access token -> client refresh token for paired updates
 	tokenPairsByRefresh           sync.Map                                // Maps client refresh token -> client access token for pair cleanup
 	refreshGroup                  singleflight.Group                      // Deduplicates concurrent provider token refreshes per access token (legacy copy-per-token layout)
-	providerRefreshGroup          singleflight.Group                      // Coalesces same-pod coordinated provider refreshes per user ID (unified layout; the per-user lock arbitrates cross-pod)
-	refreshSessionGroup           singleflight.Group                      // Deduplicates concurrent RefreshSession calls per family ID
+	providerTokensOnce            sync.Once                               // Builds providerTokens on first use
+	providerTokens                *refresh.Coordinator[providerTokenKey, *oauth2.Token]
+	providerTokensErr             error
+	refreshSessionGroup           singleflight.Group // Deduplicates concurrent RefreshSession calls per family ID
 	// subjectValidators is the registry for RFC 8693 token-exchange validators,
 	// keyed by subject_token_type URN.
 	subjectValidators map[string]SubjectTokenValidator

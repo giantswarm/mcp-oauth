@@ -2,30 +2,9 @@ package server
 
 import (
 	"context"
-	"crypto/sha256"
-	"fmt"
-
-	"golang.org/x/oauth2"
 
 	"github.com/giantswarm/mcp-oauth/storage"
 )
-
-type legacyProviderTokenEntry struct {
-	store   storage.TokenStore
-	tokenID string
-}
-
-func (entry legacyProviderTokenEntry) GetUserProviderToken(ctx context.Context, _ string) (*oauth2.Token, error) {
-	return entry.store.GetToken(ctx, entry.tokenID)
-}
-
-func (entry legacyProviderTokenEntry) SaveUserProviderToken(ctx context.Context, _ string, providerToken *oauth2.Token) error {
-	return entry.store.SaveToken(ctx, entry.tokenID, providerToken)
-}
-
-func (entry legacyProviderTokenEntry) key() string {
-	return fmt.Sprintf("legacy:%x", sha256.Sum256([]byte(entry.tokenID)))
-}
 
 // discardTokenPair removes staged credentials without revoking the shared
 // provider grant or the session's existing token family.

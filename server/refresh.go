@@ -319,8 +319,7 @@ func (s *Server) refreshProviderTokenForGrant(ctx context.Context, userID, refre
 	if _, ok := s.providerRefreshLocker(); !ok {
 		return nil, errors.New("legacy token grants require storage.ProviderRefreshLockStore")
 	}
-	entry := legacyProviderTokenEntry{store: s.tokenStore, tokenID: refreshToken}
-	return s.refreshProviderTokenEntry(ctx, entry, entry.key(), observed)
+	return s.coordinatedProviderToken(ctx, providerTokenKey{legacyTokenID: refreshToken}, observed)
 }
 
 // storeRefreshedProviderToken points the freshly issued tokens at the user's

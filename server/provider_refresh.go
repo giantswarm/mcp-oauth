@@ -2,42 +2,35 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"golang.org/x/oauth2"
 
+	"github.com/giantswarm/mcp-oauth/internal/helpers"
+	"github.com/giantswarm/mcp-oauth/refresh"
 	"github.com/giantswarm/mcp-oauth/storage"
 )
 
-// Coordinated refresh of the shared per-user provider token — the
-// single-flight half of the rotation-race fix (giantswarm/giantswarm#37164
-// root cause 2). Providers such as dex rotate refresh tokens on first use, so
-// at most ONE refresh per user may reach the provider per rotation window;
-// everyone else must adopt the winner's freshly-written shared entry
-// (storage.UserProviderTokenStore) without ever calling the provider.
-//
-// Two dedup layers, one per topology level:
-//
-//   - Same pod: a per-user singleflight group (Server.providerRefreshGroup)
-//     coalesces every concurrent caller in this process into ONE coordinator
-//     run, so N goroutines cost one lock acquisition and one poll loop
-//     instead of N.
-//   - Cross pod: the per-user lock (storage.ProviderRefreshLockStore) is the
-//     arbiter between processes when the backend is Valkey, covering the
-//     multi-replica topology.
+// Coordinated refresh of the provider token: providers such as Dex rotate
+// refresh tokens on first use, so every session of a user, on every replica,
+// goes through one refresh.Coordinator. It sends at most one refresh request
+// per refresh token and lets everyone else adopt the stored result. The
+// refresh lock (storage.ProviderRefreshLockStore) coordinates replicas when
+// the backend provides it.
 
 const (
-	// providerRefreshWaitTimeout bounds the whole coordinated refresh: the
-	// winner's provider call and any loser's wait for the winner's write-back.
-	// Sized to the provider HTTP timeout (providers/oidc.DefaultHTTPTimeout).
+	// providerRefreshWaitTimeout bounds a caller's wait for a usable provider
+	// token, and the refresh request and write-back once sent. Sized to the
+	// provider HTTP timeout (providers/oidc.DefaultHTTPTimeout).
 	providerRefreshWaitTimeout = 10 * time.Second
 
-	// providerRefreshLockTTL is the refresh lock's self-expiry: the
-	// provider-refresh timeout plus a generous margin, so a crashed holder's
-	// lock always outlives a live holder's slowest legitimate refresh yet
-	// still auto-expires and self-heals.
+	// providerRefreshLockTTL is the refresh lock's lifetime: it outlives a
+	// live holder's refresh request and write-back, which end before it,
+	// and still expires when a holder stops.
 	providerRefreshLockTTL = providerRefreshWaitTimeout + 15*time.Second
 
 	// providerRefreshPollInterval is how often a session that lost the race
@@ -100,16 +93,14 @@ func isContextError(err error) bool {
 }
 
 // coordinatedRefreshByIssuedToken resolves the user behind an issued token
-// (access or refresh) and refreshes that user's shared provider entry through
-// the per-user single-flight coordinator. It is the entry point for the
-// validation-time refresh paths, which hold an issued token rather than a
-// user ID.
+// (access or refresh) and returns that user's usable provider token through
+// the coordinator. It is the entry point for the validation-time refresh
+// paths, which hold an issued token rather than a user ID.
 //
 // The caller MUST have already established that the backend is unified (upts
-// non-nil). refreshUserProviderToken persists the rotated token to the shared
-// entry under the lock, so callers MUST NOT write it back themselves — a
-// second unlocked write could clobber a token a sibling session just rotated
-// in, reintroducing the very race this fixes.
+// non-nil). The coordinator stores the rotated token, so callers MUST NOT
+// write it back themselves: a second write outside the lock could overwrite
+// a token another session just rotated in.
 func (s *Server) coordinatedRefreshByIssuedToken(ctx context.Context, upts storage.UserProviderTokenStore, issuedToken string, observed *oauth2.Token) (*oauth2.Token, error) {
 	userID, err := upts.GetProviderTokenRef(ctx, issuedToken)
 	if err != nil {
@@ -118,197 +109,164 @@ func (s *Server) coordinatedRefreshByIssuedToken(ctx context.Context, upts stora
 	return s.refreshUserProviderToken(ctx, userID, observed)
 }
 
-// refreshUserProviderToken refreshes the user's shared provider token with
-// per-user single-flight coordination and double-checked locking:
-//
-//	coalesce same-pod callers (singleflight) → acquire the cross-pod lock →
-//	re-read the shared entry → already fresh? adopt it (no provider call) :
-//	refresh the provider ONCE → write back to the shared entry → release.
-//
-// Same-pod coalescing: all concurrent callers for one user in this process
-// share ONE coordinator run (Server.providerRefreshGroup) instead of each
-// acquiring/polling the backend independently. The per-user lock remains the
-// cross-pod arbiter; singleflight only deduplicates within the process.
-//
-// Cancellation: every caller waits on its OWN context and returns the context
-// error promptly when cancelled — it never keeps polling on behalf of a
-// request that already went away. The shared run executes under its LEADER's
-// context; when the leader goes away mid-run the run aborts with a context
-// error and surviving callers transparently start (or join) a fresh run, so
-// one cancelled caller can never poison the result for its siblings. Only
-// the provider round-trip plus its write-back are detached from caller
-// cancellation (see refreshAndStoreSharedProviderToken).
-//
-// observed is the provider token the caller read before deciding a refresh
-// was needed; it feeds the freshness check (see isProviderTokenFresh). The
-// returned token is always the shared entry's current (fresh) value.
+// refreshUserProviderToken returns the user's usable provider token from the
+// shared entry, sending at most one refresh request across the user's
+// sessions and the server's replicas. observed is the provider token the
+// caller read before deciding a refresh was needed; it feeds
+// isProviderTokenFresh. The returned token is the shared entry's current
+// value.
 func (s *Server) refreshUserProviderToken(ctx context.Context, userID string, observed *oauth2.Token) (*oauth2.Token, error) {
-	upts, unified := s.userProviderTokenStore()
-	if !unified {
+	if _, unified := s.userProviderTokenStore(); !unified {
 		return nil, fmt.Errorf("coordinated provider refresh requires a storage.UserProviderTokenStore backend")
 	}
-	return s.refreshProviderTokenEntry(ctx, upts, userID, observed)
+	return s.coordinatedProviderToken(ctx, providerTokenKey{userID: userID}, observed)
 }
 
-type providerTokenEntryStore interface {
-	GetUserProviderToken(context.Context, string) (*oauth2.Token, error)
-	SaveUserProviderToken(context.Context, string, *oauth2.Token) error
-}
-
-func (s *Server) refreshProviderTokenEntry(ctx context.Context, upts providerTokenEntryStore, userID string, observed *oauth2.Token) (*oauth2.Token, error) {
-	// Bound this caller's total wait — the winner's provider call and any
-	// loser's wait for the winner's write-back, across singleflight re-joins.
-	ctx, cancel := context.WithTimeout(ctx, providerRefreshWaitTimeout)
-	defer cancel()
-
-	for {
-		ch := s.providerRefreshGroup.DoChan(userID, func() (any, error) {
-			return s.coordinateProviderRefresh(ctx, upts, userID, observed)
-		})
-
-		select {
-		case res := <-ch:
-			if res.Err != nil {
-				if isContextError(res.Err) && !errors.Is(res.Err, ErrStorageUnavailable) && ctx.Err() == nil {
-					// The run died with its leader's cancellation/deadline,
-					// not ours — retry: the next iteration starts a fresh
-					// run (or joins one a sibling already started). A store
-					// operation that hit its own deadline also reads as a
-					// context error but is a storage failure every caller
-					// shares; it is returned, not retried.
-					continue
-				}
-				return nil, res.Err
-			}
-			token, ok := res.Val.(*oauth2.Token)
-			if !ok || token == nil {
-				return nil, fmt.Errorf("coordinated provider refresh returned no token")
-			}
-			return token, nil
-		case <-ctx.Done():
-			// This caller is done waiting. The shared run is bound to its
-			// leader's context: once past the detach point (the provider call
-			// + write-back) it completes regardless, but before that it dies
-			// with its leader and any surviving sibling starts a fresh run
-			// via the retry loop above.
-			return nil, fmt.Errorf("gave up waiting for in-flight provider refresh: %w", ctx.Err())
-		}
+// coordinatedProviderToken runs key through the provider token coordinator
+// and reports a storage failure it met once, as storageUnavailable.
+func (s *Server) coordinatedProviderToken(ctx context.Context, key providerTokenKey, observed *oauth2.Token) (*oauth2.Token, error) {
+	coordinator, err := s.providerTokenCoordinator()
+	if err != nil {
+		return nil, err
 	}
-}
-
-// coordinateProviderRefresh is the shared, singleflight-deduped coordinator
-// run: acquire the per-user cross-pod lock and refresh, or poll the shared
-// entry until the holder's write-back makes it fresh. It runs under the
-// singleflight leader's (bounded) context; every caller's own cancellation is
-// handled by the select in refreshUserProviderToken.
-//
-// Backends without storage.ProviderRefreshLockStore fall back to an
-// uncoordinated refresh + write-back (pre-coordination behavior) — still
-// deduplicated within the process by the singleflight above.
-func (s *Server) coordinateProviderRefresh(ctx context.Context, upts providerTokenEntryStore, userID string, observed *oauth2.Token) (*oauth2.Token, error) {
-	locker, coordinated := s.providerRefreshLocker()
-	if !coordinated {
-		s.Logger.Debug("Storage backend has no provider refresh lock, refreshing uncoordinated", "user_id", userID)
-		return s.refreshSharedProviderToken(ctx, upts, userID, observed)
+	token, err := coordinator.Token(ctx, key, observed)
+	var storeErr *providerTokenStorageError
+	if errors.As(err, &storeErr) {
+		return nil, s.storageUnavailable(ctx, storeErr.operation, "", key.String(), storeErr.err)
 	}
-
-	for {
-		lockValue, acquired, err := locker.AcquireProviderRefreshLock(ctx, userID, providerRefreshLockTTL)
-		if err != nil {
-			return nil, s.storageUnavailable(ctx, "acquire provider refresh lock", "", userID, err)
-		}
-		if acquired {
-			return s.refreshSharedProviderTokenLocked(ctx, upts, locker, userID, lockValue, observed)
-		}
-
-		// A refresh is in-flight elsewhere (another pod or a stale holder):
-		// wait-and-reread. The winner's write-back makes the shared entry
-		// fresh; adopt it without ever calling the provider.
-		if shared, getErr := upts.GetUserProviderToken(ctx, userID); getErr == nil && s.isProviderTokenFresh(shared, observed) {
-			s.Logger.Debug("Adopted provider token refreshed by a concurrent session", "user_id", userID)
-			return shared, nil
-		}
-
-		select {
-		case <-ctx.Done():
-			return nil, fmt.Errorf("gave up waiting for in-flight provider refresh: %w", ctx.Err())
-		case <-time.After(providerRefreshPollInterval):
-		}
+	if err != nil {
+		return nil, err
 	}
+	if token == nil {
+		return nil, errors.New("coordinated provider refresh returned no token")
+	}
+	return token, nil
 }
 
-// refreshSharedProviderTokenLocked is the winner's half of the double-checked
-// lock: it delegates to refreshSharedProviderToken (re-read under the lock,
-// adopt when already fresh, otherwise refresh the provider once and write
-// back) and guarantees the lock is released on every path (owner-only,
-// detached from ctx cancellation); a crashed holder is covered by the lock
-// TTL.
-func (s *Server) refreshSharedProviderTokenLocked(ctx context.Context, upts providerTokenEntryStore, locker storage.ProviderRefreshLockStore, userID, lockValue string, observed *oauth2.Token) (*oauth2.Token, error) {
-	defer func() {
-		if err := locker.ReleaseProviderRefreshLock(context.WithoutCancel(ctx), userID, lockValue); err != nil {
-			s.Logger.Warn("Failed to release provider refresh lock", "user_id", userID, logKeyError, err)
+// providerTokenCoordinator returns the server's provider token coordinator,
+// built on first use from the token store.
+func (s *Server) providerTokenCoordinator() (*refresh.Coordinator[providerTokenKey, *oauth2.Token], error) {
+	s.providerTokensOnce.Do(func() {
+		cfg := refresh.Config[providerTokenKey, *oauth2.Token]{
+			Store:        providerTokenStore{server: s},
+			Refresh:      s.sendProviderRefreshRequest,
+			Usable:       s.isProviderTokenFresh,
+			WaitTimeout:  providerRefreshWaitTimeout,
+			LockTTL:      providerRefreshLockTTL,
+			PollInterval: providerRefreshPollInterval,
+			Logger:       s.Logger,
 		}
-	}()
-	return s.refreshSharedProviderToken(ctx, upts, userID, observed)
+		if locker, ok := s.providerRefreshLocker(); ok {
+			cfg.Locker = providerRefreshLock{locker: locker}
+		}
+		s.providerTokens, s.providerTokensErr = refresh.New(cfg)
+	})
+	return s.providerTokens, s.providerTokensErr
 }
 
-// refreshSharedProviderToken is the double-checked refresh body: re-read the
-// shared entry, adopt it when a concurrent session already refreshed it,
-// otherwise refresh the provider once and write the rotated token back so
-// every sibling session sees it. It runs under the per-user lock via
-// refreshSharedProviderTokenLocked, or bare as the uncoordinated fallback for
-// backends without a refresh lock.
-func (s *Server) refreshSharedProviderToken(ctx context.Context, upts providerTokenEntryStore, userID string, observed *oauth2.Token) (*oauth2.Token, error) {
-	shared, err := upts.GetUserProviderToken(ctx, userID)
+// sendProviderRefreshRequest sends the refresh request for the stored
+// provider token. RFC 6749 section 5.1: the previous refresh token is carried
+// forward when the provider omits a new one, since an empty refresh token on
+// the shared entry would break every session of the user.
+func (s *Server) sendProviderRefreshRequest(ctx context.Context, _ providerTokenKey, stored *oauth2.Token) (*oauth2.Token, error) {
+	if stored == nil || stored.RefreshToken == "" {
+		return nil, errors.New("shared provider token for user has no refresh token")
+	}
+	next, err := s.provider.RefreshToken(ctx, stored.RefreshToken)
+	if err != nil {
+		return nil, fmt.Errorf("failed to refresh token with provider: %w", err)
+	}
+	return preserveRefreshToken(next, stored.RefreshToken), nil
+}
+
+// providerTokenKey names one provider token entry: the user's shared entry,
+// or in the legacy layout the copy stored under one issued token.
+type providerTokenKey struct {
+	userID        string
+	legacyTokenID string
+}
+
+// String keys the in-process run and the refresh lock.
+func (k providerTokenKey) String() string {
+	if k.legacyTokenID != "" {
+		return fmt.Sprintf("legacy:%x", sha256.Sum256([]byte(k.legacyTokenID)))
+	}
+	return k.userID
+}
+
+// LogValue keeps the user ID and issued tokens out of logs.
+func (k providerTokenKey) LogValue() slog.Value {
+	return slog.StringValue(helpers.HashForLogging(k.String()))
+}
+
+// providerTokenStorageError is a storage failure the coordinator met,
+// reported once by coordinatedProviderToken.
+type providerTokenStorageError struct {
+	operation string
+	err       error
+}
+
+func (e *providerTokenStorageError) Error() string { return e.operation + ": " + e.err.Error() }
+func (e *providerTokenStorageError) Unwrap() error { return e.err }
+
+// providerTokenStore reads and writes provider token entries for the
+// coordinator. It saves unconditionally: the refresh lock is the only guard
+// against a concurrent write.
+type providerTokenStore struct{ server *Server }
+
+func (p providerTokenStore) Load(ctx context.Context, key providerTokenKey) (*oauth2.Token, error) {
+	token, err := p.load(ctx, key)
 	if storage.IsTransientError(err) {
-		return nil, s.storageUnavailable(ctx, "read shared provider token", "", userID, err)
+		return nil, &providerTokenStorageError{operation: "read shared provider token", err: err}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to read shared provider token: %w", err)
 	}
-	if s.isProviderTokenFresh(shared, observed) {
-		// Double-check hit: someone refreshed between the caller's read and
-		// this re-read. Adopt — the provider is NOT called.
-		s.Logger.Debug("Shared provider token already fresh, skipping provider refresh", "user_id", userID)
-		return shared, nil
-	}
-	return s.refreshAndStoreSharedProviderToken(ctx, upts, userID, shared)
+	return token, nil
 }
 
-// refreshAndStoreSharedProviderToken performs the actual provider round-trip
-// and persists the rotated token as the user's shared entry. The write-back
-// MUST succeed before the token is returned: a rotated token that
-// siblings cannot see would strand them on the invalidated refresh token.
-//
-// This is the coordinated refresh's ONE detach point: once the provider is
-// asked to rotate the credential, aborting on caller cancellation would risk
-// a rotation that completed upstream with a result nobody stored — every
-// sibling session would be stranded on the invalidated single-use refresh token.
-// The detached work is re-bounded by the provider-refresh timeout so it can
-// neither run unbounded nor outlive the refresh lock's TTL.
-func (s *Server) refreshAndStoreSharedProviderToken(ctx context.Context, upts providerTokenEntryStore, userID string, shared *oauth2.Token) (*oauth2.Token, error) {
-	if shared.RefreshToken == "" {
-		return nil, fmt.Errorf("shared provider token for user has no refresh token")
+func (p providerTokenStore) load(ctx context.Context, key providerTokenKey) (*oauth2.Token, error) {
+	if key.legacyTokenID != "" {
+		return p.server.tokenStore.GetToken(ctx, key.legacyTokenID)
 	}
+	upts, unified := p.server.userProviderTokenStore()
+	if !unified {
+		return nil, errors.New("token store has no shared provider token entries")
+	}
+	return upts.GetUserProviderToken(ctx, key.userID)
+}
 
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), providerRefreshWaitTimeout)
-	defer cancel()
+func (p providerTokenStore) Save(ctx context.Context, key providerTokenKey, _, next *oauth2.Token) (*oauth2.Token, error) {
+	if err := p.save(ctx, key, next); err != nil {
+		return nil, &providerTokenStorageError{operation: "save refreshed provider token", err: err}
+	}
+	return next, nil
+}
 
-	newToken, err := s.provider.RefreshToken(ctx, shared.RefreshToken)
+func (p providerTokenStore) save(ctx context.Context, key providerTokenKey, next *oauth2.Token) error {
+	if key.legacyTokenID != "" {
+		return p.server.tokenStore.SaveToken(ctx, key.legacyTokenID, next)
+	}
+	upts, unified := p.server.userProviderTokenStore()
+	if !unified {
+		return errors.New("token store has no shared provider token entries")
+	}
+	return upts.SaveUserProviderToken(ctx, key.userID, next)
+}
+
+// providerRefreshLock is the storage refresh lock, keyed by the key's String.
+type providerRefreshLock struct {
+	locker storage.ProviderRefreshLockStore
+}
+
+func (l providerRefreshLock) Acquire(ctx context.Context, key providerTokenKey, ttl time.Duration) (string, bool, error) {
+	lockValue, acquired, err := l.locker.AcquireProviderRefreshLock(ctx, key.String(), ttl)
 	if err != nil {
-		return nil, fmt.Errorf("failed to refresh token with provider: %w", err)
+		return "", false, &providerTokenStorageError{operation: "acquire provider refresh lock", err: err}
 	}
+	return lockValue, acquired, nil
+}
 
-	// RFC 6749 §5.1: carry the previous refresh token forward when the
-	// provider omits it — an empty refresh token on the shared entry would
-	// break every one of the user's sessions.
-	newToken = preserveRefreshToken(newToken, shared.RefreshToken)
-
-	if err := upts.SaveUserProviderToken(ctx, userID, newToken); err != nil {
-		return nil, s.storageUnavailable(ctx, "save refreshed provider token", "", userID, err)
-	}
-
-	s.Logger.Debug("Provider token refreshed and written to shared entry",
-		"user_id", userID, "new_expiry", newToken.Expiry)
-	return newToken, nil
+func (l providerRefreshLock) Release(ctx context.Context, key providerTokenKey, lockValue string) error {
+	return l.locker.ReleaseProviderRefreshLock(ctx, key.String(), lockValue)
 }

@@ -1086,7 +1086,7 @@ func (s *Server) mergedLoginProviderToken(ctx context.Context, upts storage.User
 // or when the lock stays busy past loginProviderTokenLockWait, it logs and
 // returns locked=false — an interactive login must never fail or hang on
 // lock contention. The release is owner-only and detached from ctx
-// cancellation, mirroring refreshSharedProviderTokenLocked.
+// cancellation, as refresh.Coordinator releases its lock.
 func (s *Server) acquireProviderRefreshLockForLogin(ctx context.Context, userID string) (release func(), locked bool) {
 	noop := func() {}
 
