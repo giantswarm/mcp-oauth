@@ -65,6 +65,9 @@ type Handler struct {
 	// an HMAC under secretCheckKey, random and never stored.
 	secretChecks   singleflight.Group
 	secretCheckKey [32]byte
+	// secretCheckWaiting, when set, runs as a request starts waiting for a
+	// secret check: tests use it to know that requests share one.
+	secretCheckWaiting func()
 }
 
 // NewHandler creates a new HTTP handler

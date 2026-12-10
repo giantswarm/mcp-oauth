@@ -523,22 +523,26 @@ func (h *Handler) validateConfidentialClient(r *http.Request, client *storage.Cl
 	if cached, err := h.cachedClientSecret(ctx, client.ClientID, candidates); err != nil || cached {
 		return err
 	}
-	return h.checkClientSecret(r, client.ClientID, secret, post, candidates, clientIP)
+	return h.checkClientSecret(r, client, secret, post, candidates, clientIP)
 }
 
 // checkClientSecret runs the bcrypt check of a client's secret within the
 // source's budget of failed checks (server.WithClientSecretFailureLimit):
-// checks is how many bcrypt runs the request may take. Identical checks in
-// flight at once (same source, client and secret) share one run, so a burst of
-// requests with a secret the cache does not hold yet costs one bcrypt and one
-// reservation, not one each.
-func (h *Handler) checkClientSecret(r *http.Request, clientID, secret string, post bool, candidates []string, clientIP string) error {
+// candidates are the spellings the request may check. Identical checks in
+// flight at once share one run: same source, client, secret and the stored
+// hash the request read, so a request that starts after a rotation never joins
+// a check of the hash it replaced. A burst of requests with a secret the cache
+// does not hold yet costs one bcrypt and one reservation, not one each.
+func (h *Handler) checkClientSecret(r *http.Request, client *storage.Client, secret string, post bool, candidates []string, clientIP string) error {
 	ctx := r.Context()
+	clientID := client.ClientID
 	source := security.RateLimitBucket(clientIP)
-	key := h.clientSecretCheckKey(source, clientID, post, candidates)
-	result, _, _ := h.secretChecks.Do(key, func() (any, error) {
-		// The run outlives a caller that gives up, since others may share it.
-		runCtx := context.WithoutCancel(ctx)
+	key := h.clientSecretCheckKey(source, clientID, client.ClientSecretHash, post, candidates)
+	results := h.secretChecks.DoChan(key, func() (any, error) {
+		// The run outlives a caller that gives up, since others may share it,
+		// but not clientSecretCheckTimeout.
+		runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), clientSecretCheckTimeout)
+		defer cancel()
 		done, ok := h.server.BeginClientSecretChecks(source, clientID, len(candidates))
 		if !ok {
 			return errClientSecretChecksLimited, nil
@@ -552,7 +556,17 @@ func (h *Handler) checkClientSecret(r *http.Request, clientID, secret string, po
 		done(err != nil && !errors.Is(err, server.ErrStorageUnavailable))
 		return err, nil
 	})
-	err, _ := result.(error)
+	if h.secretCheckWaiting != nil {
+		h.secretCheckWaiting()
+	}
+	var err error
+	select {
+	case result := <-results:
+		err, _ = result.Val.(error)
+	case <-ctx.Done():
+		// This request stops waiting; the shared run goes on for the others.
+		return fmt.Errorf("%w: %w", server.ErrStorageUnavailable, ctx.Err())
+	}
 	switch {
 	case err == nil:
 		return nil
@@ -567,6 +581,10 @@ func (h *Handler) checkClientSecret(r *http.Request, clientID, secret string, po
 	}
 }
 
+// clientSecretCheckTimeout bounds a shared secret check: its callers may have
+// gone, and a client store need not bound its own calls.
+const clientSecretCheckTimeout = 10 * time.Second
+
 // errClientSecretChecksLimited is a shared check's answer when its source has
 // spent its budget of failed checks.
 var errClientSecretChecksLimited = errors.New("client secret checks limited")
@@ -574,7 +592,7 @@ var errClientSecretChecksLimited = errors.New("client secret checks limited")
 // clientSecretCheckKey identifies a secret check for sharing it among requests
 // in flight: an HMAC-SHA256 of its length-prefixed fields under the handler's
 // random key, never the secret.
-func (h *Handler) clientSecretCheckKey(source, clientID string, post bool, candidates []string) string {
+func (h *Handler) clientSecretCheckKey(source, clientID, storedHash string, post bool, candidates []string) string {
 	sum := hmac.New(sha256.New, h.secretCheckKey[:])
 	field := func(v string) {
 		var length [8]byte
@@ -584,6 +602,7 @@ func (h *Handler) clientSecretCheckKey(source, clientID string, post bool, candi
 	}
 	field(source)
 	field(clientID)
+	field(storedHash)
 	if post {
 		field("post")
 	} else {

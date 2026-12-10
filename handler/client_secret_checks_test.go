@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -101,21 +103,108 @@ func TestAnEncodedBasicSecretAuthenticatesWithABurstOfOne(t *testing.T) {
 	}
 }
 
-func TestAColdBurstOfValidRequestsSharesItsChecks(t *testing.T) {
-	h, clientID, secret := setupSecretChecksHandlerWith(t,
-		server.WithClientSecretCache(0, 0),
-		server.WithClientSecretFailureLimit(0.001, 2),
-	)
-	var wg sync.WaitGroup
-	errs := make([]error, 22)
-	for i := range errs {
-		wg.Go(func() { errs[i] = authenticateBasic(t, h, clientID, secret) })
+// heldClientStore holds the first bcrypt check, after it ran, until release
+// is closed, and counts the checks.
+type heldClientStore struct {
+	*memory.Store
+	checks  atomic.Int32
+	held    atomic.Bool
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (c *heldClientStore) ValidateClientSecret(ctx context.Context, clientID, clientSecret string) error {
+	c.checks.Add(1)
+	err := c.Store.ValidateClientSecret(ctx, clientID, clientSecret)
+	if c.held.CompareAndSwap(false, true) {
+		close(c.entered)
+		<-c.release
 	}
+	return err
+}
+
+const heldClientID, heldSecret = "held-client", "kB7rQ2xN9vLm4TzW8pYc1HdF6sJg3EaU0oRiVnXtZqM" // gitleaks:allow
+
+// setupHeldHandler is a handler whose first secret check is held, and a
+// channel that receives each time a request starts waiting for a check.
+func setupHeldHandler(t *testing.T) (*Handler, *heldClientStore, chan struct{}) {
+	t.Helper()
+	mem := memory.New()
+	t.Cleanup(mem.Stop)
+	store := &heldClientStore{Store: mem, entered: make(chan struct{}), release: make(chan struct{})}
+	srv, err := server.New(mock.NewProvider(), mem, store, mem, &server.Config{Issuer: testIssuer}, nil,
+		server.WithClientSecretCache(0, 0), server.WithClientSecretFailureLimit(0.001, 2))
+	require.NoError(t, err)
+	_, err = srv.EnsureConfidentialClient(t.Context(), heldClientID, heldSecret, []string{"mcp"})
+	require.NoError(t, err)
+	h := New(srv, nil)
+	waiting := make(chan struct{}, 64)
+	h.secretCheckWaiting = func() { waiting <- struct{}{} }
+	return h, store, waiting
+}
+
+func authenticateBasicIn(t *testing.T, ctx context.Context, h *Handler, clientID, secret string) error {
+	t.Helper()
+	request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/oauth/token", http.NoBody)
+	request.SetBasicAuth(clientID, secret)
+	require.NoError(t, request.ParseForm())
+	_, err := h.authenticateClient(request, clientID, checksSource)
+	return err
+}
+
+func TestAColdBurstOfValidRequestsSharesOneCheck(t *testing.T) {
+	h, store, waiting := setupHeldHandler(t)
+	errs := make([]error, 22)
+	var wg sync.WaitGroup
+	for i := range errs {
+		wg.Go(func() { errs[i] = authenticateBasic(t, h, heldClientID, heldSecret) })
+	}
+	for range errs {
+		<-waiting
+	}
+	<-store.entered
+	close(store.release)
 	wg.Wait()
 
 	for i, err := range errs {
 		require.NoError(t, err, "request %d", i)
 	}
+	require.Equal(t, int32(1), store.checks.Load(), "bcrypt checks for 22 overlapping requests")
+}
+
+func TestARequestAfterARotationDoesNotJoinTheOldCheck(t *testing.T) {
+	h, store, waiting := setupHeldHandler(t)
+	old := make(chan error, 1)
+	go func() { old <- authenticateBasic(t, h, heldClientID, heldSecret) }()
+	<-waiting
+	<-store.entered // the old secret has passed against the old hash and is held
+
+	_, err := h.server.EnsureConfidentialClient(t.Context(), heldClientID, "Pq4Lx8Wn2Rc7Vb1Ms5Ty9Kd3Hf6Jg0ZaUeNoIpXwSrE", []string{"mcp"}) // gitleaks:allow
+	require.NoError(t, err)
+	late := make(chan error, 1)
+	go func() { late <- authenticateBasic(t, h, heldClientID, heldSecret) }()
+	<-waiting // the late request is waiting: on its own check, or on the held one
+	close(store.release)
+
+	require.Equal(t, http.StatusUnauthorized, statusOf(<-late), "the old secret, sent after the rotation")
+	require.NoError(t, <-old, "the check that started before the rotation")
+}
+
+func TestAWaiterLeavesWhenItsRequestIsCancelled(t *testing.T) {
+	h, store, waiting := setupHeldHandler(t)
+	first := make(chan error, 1)
+	go func() { first <- authenticateBasic(t, h, heldClientID, heldSecret) }()
+	<-waiting
+	<-store.entered
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	err := authenticateBasicIn(t, ctx, h, heldClientID, heldSecret)
+
+	require.ErrorIs(t, err, server.ErrStorageUnavailable)
+	require.ErrorIs(t, err, context.Canceled)
+	close(store.release)
+	require.NoError(t, <-first, "the shared check goes on for the request still waiting")
 }
 
 func TestARefusedCheckAnswers429WithRetryAfter(t *testing.T) {
