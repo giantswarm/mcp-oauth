@@ -1,10 +1,13 @@
 package handler
 
 import (
+	"bytes"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +17,7 @@ import (
 
 	oauth "github.com/giantswarm/mcp-oauth"
 	"github.com/giantswarm/mcp-oauth/providers/mock"
+	"github.com/giantswarm/mcp-oauth/security"
 	"github.com/giantswarm/mcp-oauth/server"
 	"github.com/giantswarm/mcp-oauth/storage/memory"
 )
@@ -128,4 +132,61 @@ func TestARefusedCheckAnswers429WithRetryAfter(t *testing.T) {
 	require.Equal(t, http.StatusTooManyRequests, recorder.Code)
 	require.Equal(t, "1", recorder.Header().Get("Retry-After"))
 	require.Contains(t, recorder.Body.String(), "rate_limit_exceeded")
+}
+
+func TestAnAuthMethodChangedAfterCachingIsEnforced(t *testing.T) {
+	h, clientID, secret := setupSecretChecksHandler(t)
+	require.NoError(t, authenticateBasic(t, h, clientID, secret))
+	client, err := h.server.GetClient(t.Context(), clientID)
+	require.NoError(t, err)
+	changed := *client
+	changed.TokenEndpointAuthMethod = "client_secret_post"
+	require.NoError(t, h.server.UpdateClientRegistration(t.Context(), &changed, client))
+
+	require.Equal(t, http.StatusUnauthorized, statusOf(authenticateBasic(t, h, clientID, secret)), "a cached secret sent with the old method")
+}
+
+func TestBothBasicSpellingsHitTheCacheWhileLimited(t *testing.T) {
+	h, _, _ := setupSecretChecksHandlerWith(t, server.WithClientSecretCache(0, 0), server.WithClientSecretFailureLimit(0.001, 2))
+	const clientID, secret = "spelling-client", "x+y/z=0123456789abcdefghijklmnopqrstuv" // gitleaks:allow
+	_, err := h.server.EnsureConfidentialClient(t.Context(), clientID, secret, []string{"mcp"})
+	require.NoError(t, err)
+	encoded, raw := url.QueryEscape(secret), secret
+	require.NoError(t, authenticateBasic(t, h, clientID, encoded))
+	require.NoError(t, authenticateBasic(t, h, clientID, raw))
+	require.Error(t, authenticateBasic(t, h, clientID, "wrong"))
+	require.Error(t, authenticateBasic(t, h, clientID, "wrong"))
+	require.Equal(t, http.StatusTooManyRequests, statusOf(authenticateBasic(t, h, clientID, "wrong")))
+
+	require.NoError(t, authenticateBasic(t, h, clientID, encoded), "the encoded spelling from the cache")
+	require.NoError(t, authenticateBasic(t, h, clientID, raw), "the spelling as sent from the cache")
+}
+
+func TestTheRevocationEndpointAnswers429AndAuditsIt(t *testing.T) {
+	h, clientID, _ := setupSecretChecksHandler(t)
+	var audit bytes.Buffer
+	h.server.Auditor = security.NewAuditor(slog.New(slog.NewJSONHandler(&audit, nil)), true)
+	revoke := func() *httptest.ResponseRecorder {
+		form := url.Values{"token": {"unknown"}}
+		request := httptest.NewRequest(http.MethodPost, server.EndpointPathRevoke, strings.NewReader(form.Encode()))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		request.SetBasicAuth(clientID, "wrong")
+		response := httptest.NewRecorder()
+		h.ServeTokenRevocation(response, request)
+		return response
+	}
+	for range 3 {
+		require.Equal(t, http.StatusUnauthorized, revoke().Code)
+	}
+	audit.Reset()
+
+	response := revoke()
+
+	require.Equal(t, http.StatusTooManyRequests, response.Code)
+	require.Equal(t, "1", response.Header().Get("Retry-After"))
+	reasons := []any{}
+	for _, event := range auditEvents(t, &audit) {
+		reasons = append(reasons, event["details"].(map[string]any)["reason"])
+	}
+	require.Contains(t, reasons, "client_secret_checks_limited")
 }

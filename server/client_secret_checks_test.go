@@ -17,11 +17,26 @@ import (
 type countingClientStore struct {
 	*memory.Store
 	checks atomic.Int32
+	// afterCheck runs after each bcrypt check, before its result returns.
+	afterCheck func()
+	// getClientFails makes GetClient answer a transient error.
+	getClientFails atomic.Bool
 }
 
 func (c *countingClientStore) ValidateClientSecret(ctx context.Context, clientID, clientSecret string) error {
 	c.checks.Add(1)
-	return c.Store.ValidateClientSecret(ctx, clientID, clientSecret)
+	err := c.Store.ValidateClientSecret(ctx, clientID, clientSecret)
+	if c.afterCheck != nil {
+		c.afterCheck()
+	}
+	return err
+}
+
+func (c *countingClientStore) GetClient(ctx context.Context, clientID string) (*storage.Client, error) {
+	if c.getClientFails.Load() {
+		return nil, errors.New("store unreachable")
+	}
+	return c.Store.GetClient(ctx, clientID)
 }
 
 const (
@@ -124,6 +139,71 @@ func TestADeletedClientIsNotAcceptedFromTheCache(t *testing.T) {
 	}
 	if err := srv.ValidateClientCredentials(ctx, checkedClientID, checkedSecret); err == nil {
 		t.Error("deleted client authenticated")
+	}
+}
+
+func TestASecretRotatedDuringItsCheckIsNotCached(t *testing.T) {
+	srv, store := newCheckedServer(t, WithClientSecretCache(0, 0))
+	ctx := context.Background()
+	store.afterCheck = func() {
+		store.afterCheck = nil
+		if _, err := srv.EnsureConfidentialClient(ctx, checkedClientID, rotatedSecret, []string{"openid"}); err != nil {
+			t.Errorf("rotate: %v", err)
+		}
+	}
+
+	if err := srv.ValidateClientCredentials(ctx, checkedClientID, checkedSecret); err != nil {
+		t.Fatalf("the check that raced the rotation: %v", err)
+	}
+
+	if cached, _ := srv.ValidateCachedClientCredentials(ctx, checkedClientID, checkedSecret); cached {
+		t.Error("a secret rotated during its check was cached")
+	}
+	if err := srv.ValidateClientCredentials(ctx, checkedClientID, checkedSecret); !errors.Is(err, storage.ErrInvalidClientCredentials) {
+		t.Errorf("old secret after the rotation: err = %v, want ErrInvalidClientCredentials", err)
+	}
+}
+
+func TestAClientMadePublicIsNotAcceptedFromTheCache(t *testing.T) {
+	for name, change := range map[string]func(*storage.Client){
+		"public with its hash kept": func(c *storage.Client) { c.ClientType = storage.ClientTypePublic },
+		"hash cleared":              func(c *storage.Client) { c.ClientSecretHash = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, store := newCheckedServer(t, WithClientSecretCache(0, 0))
+			ctx := context.Background()
+			if err := srv.ValidateClientCredentials(ctx, checkedClientID, checkedSecret); err != nil {
+				t.Fatalf("ValidateClientCredentials: %v", err)
+			}
+			client, err := store.Store.GetClient(ctx, checkedClientID)
+			if err != nil {
+				t.Fatalf("GetClient: %v", err)
+			}
+			changed := *client
+			change(&changed)
+			if err := store.SaveClient(ctx, &changed); err != nil {
+				t.Fatalf("SaveClient: %v", err)
+			}
+
+			if cached, err := srv.ValidateCachedClientCredentials(ctx, checkedClientID, checkedSecret); err != nil || cached {
+				t.Errorf("cached = %v, err = %v; want false, nil", cached, err)
+			}
+		})
+	}
+}
+
+func TestACacheHitWhoseStoreFailsIsStorageUnavailable(t *testing.T) {
+	srv, store := newCheckedServer(t, WithClientSecretCache(0, 0))
+	ctx := context.Background()
+	if err := srv.ValidateClientCredentials(ctx, checkedClientID, checkedSecret); err != nil {
+		t.Fatalf("ValidateClientCredentials: %v", err)
+	}
+	store.getClientFails.Store(true)
+
+	cached, err := srv.ValidateCachedClientCredentials(ctx, checkedClientID, checkedSecret)
+
+	if cached || !errors.Is(err, ErrStorageUnavailable) {
+		t.Errorf("cached = %v, err = %v; want false, ErrStorageUnavailable", cached, err)
 	}
 }
 
