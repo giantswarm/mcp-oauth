@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -158,38 +159,95 @@ func TestAFullCacheChecksNewSecretsAgain(t *testing.T) {
 	}
 }
 
-func TestASourceIsLimitedAfterItsFailureBurstAndRecovers(t *testing.T) {
+func failChecks(t *testing.T, srv *Server, source, clientID string, n int) {
+	t.Helper()
+	for i := range n {
+		done, ok := srv.BeginClientSecretChecks(source, clientID, 1)
+		if !ok {
+			t.Fatalf("refused after %d failures, want after %d", i, n)
+		}
+		done(true)
+	}
+}
+
+func TestAClientIsRefusedFromASourceAfterItsFailureBurstAndRecovers(t *testing.T) {
 	srv, _ := newCheckedServer(t, WithClientSecretFailureLimit(1, 3))
 	now := time.Now()
 	srv.clientSecretFailures.now = func() time.Time { return now }
 
-	for i := range 3 {
-		if srv.ClientSecretChecksLimited("10.0.0.1") {
-			t.Fatalf("limited after %d failures, want after 3", i)
-		}
-		srv.RecordClientSecretFailure("10.0.0.1")
+	failChecks(t, srv, "10.0.0.1", "a", 3)
+
+	if _, ok := srv.BeginClientSecretChecks("10.0.0.1", "a", 1); ok {
+		t.Fatal("not refused after 3 failures")
 	}
-	if !srv.ClientSecretChecksLimited("10.0.0.1") {
-		t.Fatal("not limited after 3 failures")
+	if _, ok := srv.BeginClientSecretChecks("10.0.0.1", "b", 1); !ok {
+		t.Error("another client from the same source is refused")
 	}
-	if srv.ClientSecretChecksLimited("10.0.0.2") {
-		t.Error("another source is limited")
+	if _, ok := srv.BeginClientSecretChecks("10.0.0.2", "a", 1); !ok {
+		t.Error("the same client from another source is refused")
 	}
 
 	now = now.Add(time.Second)
 
-	if srv.ClientSecretChecksLimited("10.0.0.1") {
-		t.Error("still limited after the budget refilled one check")
+	if _, ok := srv.BeginClientSecretChecks("10.0.0.1", "a", 1); !ok {
+		t.Error("still refused after the budget refilled one check")
 	}
 }
 
-func TestWithoutTheFailureLimitNoSourceIsLimited(t *testing.T) {
+func TestSuccessfulChecksSpendNoBudget(t *testing.T) {
+	srv, _ := newCheckedServer(t, WithClientSecretFailureLimit(1, 3))
+	for i := range 20 {
+		done, ok := srv.BeginClientSecretChecks("10.0.0.1", "a", 1)
+		if !ok {
+			t.Fatalf("successful check %d refused", i)
+		}
+		done(false)
+	}
+}
+
+func TestConcurrentChecksCannotOverspendTheBudget(t *testing.T) {
+	srv, _ := newCheckedServer(t, WithClientSecretFailureLimit(0.001, 3))
+	var started atomic.Int32
+	var wg sync.WaitGroup
+	release := make(chan struct{})
+	for range 50 {
+		wg.Go(func() {
+			done, ok := srv.BeginClientSecretChecks("10.0.0.1", "a", 1)
+			if !ok {
+				return
+			}
+			started.Add(1)
+			<-release
+			done(true)
+		})
+	}
+	close(release)
+	wg.Wait()
+	if got := started.Load(); got != 3 {
+		t.Errorf("checks started = %d, want 3", got)
+	}
+}
+
+func TestAChargeCoversEveryCheckOfARequest(t *testing.T) {
+	srv, _ := newCheckedServer(t, WithClientSecretFailureLimit(0.001, 3))
+	done, ok := srv.BeginClientSecretChecks("10.0.0.1", "a", 2)
+	if !ok {
+		t.Fatal("first two checks refused")
+	}
+	done(true)
+	if _, ok := srv.BeginClientSecretChecks("10.0.0.1", "a", 2); ok {
+		t.Error("two more checks passed a budget of one")
+	}
+}
+
+func TestWithoutTheFailureLimitNothingIsRefused(t *testing.T) {
 	srv, _ := newCheckedServer(t)
 	for range 100 {
-		srv.RecordClientSecretFailure("10.0.0.1")
-	}
-	if srv.ClientSecretChecksLimited("10.0.0.1") {
-		t.Error("limited without WithClientSecretFailureLimit")
+		done, ok := srv.BeginClientSecretChecks("10.0.0.1", "a", 1)
+		if !ok {
+			t.Fatal("refused without WithClientSecretFailureLimit")
+		}
+		done(true)
 	}
 }
 

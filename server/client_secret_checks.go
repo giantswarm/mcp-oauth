@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"sync"
 	"time"
@@ -81,8 +82,10 @@ func newClientSecretCache(ttl time.Duration, maxEntries int) *clientSecretCache 
 
 func clientSecretCacheKey(clientID, clientSecret string) [sha256.Size]byte {
 	h := sha256.New()
+	var length [8]byte
+	binary.BigEndian.PutUint64(length[:], uint64(len(clientID)))
+	h.Write(length[:])
 	h.Write([]byte(clientID))
-	h.Write([]byte{0})
 	h.Write([]byte(clientSecret))
 	var key [sha256.Size]byte
 	copy(key[:], h.Sum(nil))
@@ -127,8 +130,9 @@ func (c *clientSecretCache) remember(clientID, clientSecret, hash string) {
 	c.entries[key] = cachedClientSecret{hash: hash, expires: now.Add(c.ttl)}
 }
 
-// clientSecretFailures is a token bucket of failed secret checks per source.
-// A source whose bucket is empty gets no new bcrypt checks until it refills.
+// clientSecretFailures is a token bucket of failed secret checks per source
+// and client. A key whose bucket is empty gets no new bcrypt checks until it
+// refills.
 type clientSecretFailures struct {
 	mu      sync.Mutex
 	limit   rate.Limit
@@ -157,30 +161,36 @@ func newClientSecretFailures(perSecond float64, burst int) *clientSecretFailures
 	}
 }
 
-func (f *clientSecretFailures) exhausted(source string) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	bucket, ok := f.sources[source]
-	if !ok {
-		return false
-	}
-	return bucket.limiter.TokensAt(f.now()) < 1
-}
-
-func (f *clientSecretFailures) record(source string) {
+// begin reserves checks failed-check tokens of key's bucket, before the
+// checks run, so concurrent requests cannot all pass an unspent budget. It is
+// false, and nothing is reserved, when the bucket cannot cover them now. The
+// returned done gives the tokens back unless the checks failed.
+func (f *clientSecretFailures) begin(key string, checks int) (done func(failed bool), ok bool) {
 	now := f.now()
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	bucket, ok := f.sources[source]
-	if !ok {
+	bucket, found := f.sources[key]
+	if !found {
 		if len(f.sources) >= clientSecretFailureSources {
 			f.dropIdle(now)
 		}
 		bucket = &failureBucket{limiter: rate.NewLimiter(f.limit, f.burst)}
-		f.sources[source] = bucket
+		f.sources[key] = bucket
 	}
 	bucket.lastSeen = now
-	bucket.limiter.AllowN(now, 1)
+	f.mu.Unlock()
+
+	reservation := bucket.limiter.ReserveN(now, checks)
+	if !reservation.OK() || reservation.DelayFrom(now) > 0 {
+		reservation.CancelAt(now)
+		return nil, false
+	}
+	// The refund is made at the reservation's own time: a Reservation
+	// cancelled after its time to act gives nothing back.
+	return func(failed bool) {
+		if !failed {
+			reservation.CancelAt(now)
+		}
+	}, true
 }
 
 // dropIdle forgets sources whose bucket has refilled, or, when every source is
@@ -202,18 +212,19 @@ func (f *clientSecretFailures) dropIdle(now time.Time) {
 	}
 }
 
-// ClientSecretChecksLimited reports whether source has used its budget of
-// failed client secret checks. A limited source still authenticates with a
-// secret that is cached (see ValidateCachedClientCredentials).
-func (s *Server) ClientSecretChecksLimited(source string) bool {
-	return s.clientSecretFailures != nil && s.clientSecretFailures.exhausted(source)
-}
-
-// RecordClientSecretFailure spends one failed check of source's budget.
-func (s *Server) RecordClientSecretFailure(source string) {
-	if s.clientSecretFailures != nil {
-		s.clientSecretFailures.record(source)
+// BeginClientSecretChecks reserves checks bcrypt checks of clientID's secret
+// from source (a rate-limit bucket of the client IP) against their budget of
+// failed checks (WithClientSecretFailureLimit). It is false when that budget
+// is spent: the caller refuses the request without checking. Otherwise the
+// caller runs the checks and calls done with whether they failed; only failed
+// checks are spent. The budget is per source and client, so failures against
+// one client do not refuse another's checks. Without the option it is always
+// true.
+func (s *Server) BeginClientSecretChecks(source, clientID string, checks int) (done func(failed bool), ok bool) {
+	if s.clientSecretFailures == nil {
+		return func(bool) {}, true
 	}
+	return s.clientSecretFailures.begin(source+"\x00"+clientID, checks)
 }
 
 // ValidateCachedClientCredentials reports whether clientSecret is a cached,

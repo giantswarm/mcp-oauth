@@ -56,9 +56,10 @@ func WithClientSecretCache(ttl time.Duration, maxEntries int) Option {
 }
 
 // WithClientSecretFailureLimit bounds the bcrypt work failed client secret
-// checks cause: each source (the client IP) may fail perSecond checks a
-// second, burst at once; past that, its checks of secrets that are not cached
-// are refused with 429 until the budget refills. Zero values take
+// checks cause: each source (the client IP) may fail perSecond checks of one
+// client's secret a second, burst at once; past that, its checks of that
+// client's secrets that are not cached are refused with 429 until the budget
+// refills. Zero values take
 // DefaultClientSecretFailureRate and DefaultClientSecretFailureBurst. Behind a
 // proxy, set TrustProxy so sources are the clients, not the proxy.
 func WithClientSecretFailureLimit(perSecond float64, burst int) Option {

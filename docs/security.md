@@ -168,13 +168,14 @@ srv, err := server.New(provider, tokenStore, clientStore, flowStore, config, log
     // Accept a secret that passed again without bcrypt for 5 minutes,
     // while the client's stored hash is unchanged (rotation and deletion apply at once).
     server.WithClientSecretCache(5*time.Minute, 1024),
-    // Per source IP (IPv6 by /64): 1 failed check a second, 10 at once; past that,
-    // secrets that are not cached are refused with 429 before bcrypt runs.
+    // Per source IP (IPv6 by /64) and client: 1 failed check a second, 10 at once;
+    // past that, that client's secrets that are not cached are refused from that
+    // source with 429 (Retry-After: 1) before bcrypt runs.
     server.WithClientSecretFailureLimit(1, 10),
 )
 ```
 
-The cache keeps a SHA-256 of client ID and secret in memory, never in storage. A secret shorter than 32 characters (`server.MinCachedClientSecretLength`) is never cached and is checked with bcrypt every time: it may be human-chosen, and its SHA-256 would be cheaper to brute-force than its bcrypt hash. The secrets `/register` generates are 43 characters (256 bits). A client whose secret is cached keeps authenticating while its source is limited. Behind a proxy, set `TrustProxy` so the failure budget is per client rather than one budget for the proxy.
+The cache keeps a SHA-256 of client ID and secret in memory, never in storage. A secret shorter than 32 characters (`server.MinCachedClientSecretLength`) is never cached and is checked with bcrypt every time: it may be human-chosen, and its SHA-256 would be cheaper to brute-force than its bcrypt hash. The secrets `/register` generates are 43 characters (256 bits). Budget is reserved before bcrypt runs and given back when the check passes, so concurrent requests cannot overspend it, and a request that may check two spellings of a Basic secret reserves two. A client whose secret is cached keeps authenticating while it is limited, and failures against one client never refuse another. Behind a proxy without `TrustProxy`, every request has the proxy's address, so an attacker who knows a client ID can refuse that client's uncached checks for everyone until the budget refills; set `TrustProxy` where the proxy can be trusted.
 
 ### Client Registration Rate Limiting
 

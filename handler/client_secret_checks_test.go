@@ -64,7 +64,18 @@ func TestACachedSecretStillAuthenticatesFromALimitedSource(t *testing.T) {
 	for range 3 {
 		require.Error(t, authenticateBasic(t, h, clientID, "wrong"))
 	}
-	require.True(t, h.server.ClientSecretChecksLimited(checksSource))
+	require.Equal(t, http.StatusTooManyRequests, statusOf(authenticateBasic(t, h, clientID, "wrong")))
 
 	require.NoError(t, authenticateBasic(t, h, clientID, secret))
+}
+
+func TestFailuresAgainstOneClientDoNotRefuseAnother(t *testing.T) {
+	h, clientID, _ := setupSecretChecksHandler(t)
+	other, otherSecret, err := h.server.RegisterClient(t.Context(), "other-client", "confidential", "client_secret_basic", []string{"testapp://callback"}, []string{"mcp"}, "192.0.2.1", 10)
+	require.NoError(t, err)
+	for range 4 {
+		require.Error(t, authenticateBasic(t, h, clientID, "wrong"))
+	}
+
+	require.NoError(t, authenticateBasic(t, h, other.ClientID, otherSecret))
 }

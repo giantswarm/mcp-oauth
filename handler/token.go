@@ -379,11 +379,6 @@ func formDecode(value string) string {
 func (h *Handler) validateBasicClientSecret(ctx context.Context, r *http.Request, clientID string) error {
 	_, sent, _ := r.BasicAuth()
 	decoded := formDecode(sent)
-	// A cached spelling passes without bcrypt; otherwise a client that sends
-	// its secret unencoded would pay a failed check of the decoded one first.
-	if cached, err := h.cachedClientSecret(ctx, clientID, basicSecretCandidates(r)); err != nil || cached {
-		return err
-	}
 	err := h.server.ValidateClientCredentials(ctx, clientID, decoded)
 	if decoded == sent || !errors.Is(err, storage.ErrInvalidClientCredentials) {
 		return err
@@ -521,38 +516,40 @@ func (h *Handler) validateConfidentialClient(r *http.Request, client *storage.Cl
 	if !post {
 		candidates = basicSecretCandidates(r)
 	}
-	if h.server.ClientSecretChecksLimited(security.RateLimitBucket(clientIP)) {
-		return h.authenticateLimitedSource(ctx, client.ClientID, candidates, clientIP)
+	// A cached secret passes without bcrypt, and so without spending budget.
+	if cached, err := h.cachedClientSecret(ctx, client.ClientID, candidates); err != nil || cached {
+		return err
+	}
+	return h.checkClientSecret(r, client.ClientID, secret, post, len(candidates), clientIP)
+}
+
+// checkClientSecret runs the bcrypt check of a client's secret within the
+// source's budget of failed checks (server.WithClientSecretFailureLimit):
+// checks is how many bcrypt runs the request may take.
+func (h *Handler) checkClientSecret(r *http.Request, clientID, secret string, post bool, checks int, clientIP string) error {
+	ctx := r.Context()
+	done, ok := h.server.BeginClientSecretChecks(security.RateLimitBucket(clientIP), clientID, checks)
+	if !ok {
+		h.logAuthFailure(ctx, clientID, clientIP, "client_secret_checks_limited", "Client authentication refused after repeated failures")
+		return oauth.NewError(constants.ErrorCodeRateLimitExceeded, "Too many failed client authentications; retry later", http.StatusTooManyRequests)
 	}
 
 	var err error
 	if post {
-		err = h.server.ValidateClientCredentials(ctx, client.ClientID, secret)
+		err = h.server.ValidateClientCredentials(ctx, clientID, secret)
 	} else {
-		err = h.validateBasicClientSecret(ctx, r, client.ClientID)
+		err = h.validateBasicClientSecret(ctx, r, clientID)
 	}
+	unavailable := errors.Is(err, server.ErrStorageUnavailable)
+	done(err != nil && !unavailable)
 	if err != nil {
-		if errors.Is(err, server.ErrStorageUnavailable) {
+		if unavailable {
 			return err
 		}
-		h.server.RecordClientSecretFailure(security.RateLimitBucket(clientIP))
-		h.logAuthFailure(ctx, client.ClientID, clientIP, "client_authentication_failed", "Client authentication failed")
+		h.logAuthFailure(ctx, clientID, clientIP, "client_authentication_failed", "Client authentication failed")
 		return oauth.ErrInvalidClient("Client authentication failed")
 	}
-
 	return nil
-}
-
-// authenticateLimitedSource authenticates a client from a source that has used
-// its budget of failed secret checks: only a cached secret passes, and no
-// bcrypt check runs.
-func (h *Handler) authenticateLimitedSource(ctx context.Context, clientID string, candidates []string, clientIP string) error {
-	cached, err := h.cachedClientSecret(ctx, clientID, candidates)
-	if err != nil || cached {
-		return err
-	}
-	h.logAuthFailure(ctx, clientID, clientIP, "client_secret_checks_limited", "Client authentication refused after repeated failures")
-	return oauth.NewError(constants.ErrorCodeRateLimitExceeded, "Too many failed client authentications; retry later", http.StatusTooManyRequests)
 }
 
 // basicSecretCandidates are the spellings of the Basic Authorization secret
