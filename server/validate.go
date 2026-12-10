@@ -124,7 +124,7 @@ func (s *Server) updateProviderTokenMappings(ctx context.Context, accessToken st
 // The coordinator waits under the CALLER's ctx: a cancelled request stops
 // waiting promptly instead of polling out the refresh window, while the
 // winner's provider round-trip and write-back are detached inside the
-// coordinator (refresh.Coordinator), so one cancelled request
+// coordinator, so one cancelled request
 // can neither abort nor poison the refresh the user's other sessions adopt.
 //
 // Legacy layout: a direct provider refresh, coalesced per access token so

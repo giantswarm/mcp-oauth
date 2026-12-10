@@ -120,7 +120,7 @@ const (
 
 func newCoordinator(t *testing.T, store *memStore, locker *memLocker, refresh func(context.Context, testKey, string) (string, error)) *Coordinator[testKey, string] {
 	t.Helper()
-	cfg := Config[testKey, string]{
+	config := Config[testKey, string]{
 		Store:        store,
 		Refresh:      refresh,
 		Usable:       func(stored, observed string) bool { return stored != "" && stored != observed },
@@ -129,9 +129,9 @@ func newCoordinator(t *testing.T, store *memStore, locker *memLocker, refresh fu
 		PollInterval: testPoll,
 	}
 	if locker != nil {
-		cfg.Locker = locker
+		config.Locker = locker
 	}
-	c, err := New(cfg)
+	c, err := New(config)
 	require.NoError(t, err)
 	return c
 }
@@ -385,14 +385,128 @@ func TestNew_RefusesInvalidConfig(t *testing.T) {
 		{"lock ttl not above wait timeout", func(c *Config[testKey, string]) { c.LockTTL = c.WaitTimeout }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := valid()
-			tc.mutate(&cfg)
-			_, err := New(cfg)
+			config := valid()
+			tc.mutate(&config)
+			_, err := New(config)
 			require.Error(t, err)
 		})
 	}
 
-	cfg := valid()
-	_, err := New(cfg)
+	config := valid()
+	_, err := New(config)
 	require.NoError(t, err)
+}
+
+type delayedLocker struct {
+	*memLocker
+	delay time.Duration
+}
+
+func (l delayedLocker) Acquire(ctx context.Context, key testKey, ttl time.Duration) (string, bool, error) {
+	value, acquired, err := l.memLocker.Acquire(ctx, key, ttl)
+	if acquired {
+		time.Sleep(l.delay)
+	}
+	return value, acquired, err
+}
+
+func TestToken_AcquisitionLatencyCountsAgainstLockTTL(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		locker := delayedLocker{memLocker: newMemLocker(), delay: 2 * time.Second}
+		var deadline time.Time
+		coordinator, err := New(Config[testKey, string]{
+			Store:  newMemStore("key", "old"),
+			Locker: locker,
+			Refresh: func(ctx context.Context, _ testKey, _ string) (string, error) {
+				deadline, _ = ctx.Deadline()
+				return "new", nil
+			},
+			Usable:       func(stored, observed string) bool { return stored != observed },
+			WaitTimeout:  10 * time.Second,
+			LockTTL:      11 * time.Second,
+			PollInterval: testPoll,
+		})
+		require.NoError(t, err)
+		_, err = coordinator.Token(t.Context(), "key", "old")
+		require.NoError(t, err)
+		require.True(t, deadline.Before(locker.acquiredAt.Add(11*time.Second)))
+	})
+}
+
+func TestToken_CancelledBeforeRefreshSendsNoRequest(t *testing.T) {
+	for _, duringLoad := range []bool{false, true} {
+		t.Run(map[bool]string{false: "before entry", true: "during load"}[duringLoad], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				store := newMemStore("key", "old")
+				var calls atomic.Int32
+				coordinator := newCoordinator(t, store, newMemLocker(), countingRefresh(&calls, "new"))
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if duringLoad {
+					store.loadDelay = 2 * time.Second
+					go func() {
+						time.Sleep(time.Second)
+						cancel()
+					}()
+				} else {
+					cancel()
+				}
+				_, err := coordinator.Token(ctx, "key", "old")
+				require.ErrorIs(t, err, context.Canceled)
+				time.Sleep(3 * time.Second)
+				synctest.Wait()
+				require.Zero(t, calls.Load())
+				require.Zero(t, store.saves.Load())
+			})
+		})
+	}
+}
+
+func TestToken_LoadPastLockDeadlineSendsNoRequest(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := newMemStore("key", "old")
+		store.loadDelay = 9950 * time.Millisecond
+		var calls atomic.Int32
+		coordinator := newCoordinator(t, store, newMemLocker(), countingRefresh(&calls, "new"))
+		coordinator.config.LockTTL = 11 * time.Second
+		_, err := coordinator.Token(t.Context(), "key", "old")
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		synctest.Wait()
+		require.Zero(t, calls.Load())
+	})
+}
+
+func TestToken_StoreFailureWhileLockBusyIsReturned(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := newMemStore("key", "old")
+		store.loadErr = errors.New("store unavailable")
+		locker := newMemLocker()
+		locker.holdElsewhere("key", testTTL)
+		var calls atomic.Int32
+		coordinator := newCoordinator(t, store, locker, countingRefresh(&calls, "unused"))
+		_, err := coordinator.Token(t.Context(), "key", "old")
+		require.ErrorIs(t, err, store.loadErr)
+		require.Zero(t, calls.Load())
+	})
+}
+
+type nilStore struct{}
+
+func (nilStore) Load(context.Context, testKey) (any, error) { return nil, nil }
+func (nilStore) Save(_ context.Context, _ testKey, _, next any) (any, error) {
+	return next, nil
+}
+
+func TestToken_NilInterfaceValue(t *testing.T) {
+	coordinator, err := New(Config[testKey, any]{
+		Store:        nilStore{},
+		Refresh:      func(context.Context, testKey, any) (any, error) { return nil, nil },
+		Usable:       func(any, any) bool { return true },
+		WaitTimeout:  testWait,
+		PollInterval: testPoll,
+	})
+	require.NoError(t, err)
+	value, err := coordinator.Token(t.Context(), "key", nil)
+	require.NoError(t, err)
+	require.Nil(t, value)
 }

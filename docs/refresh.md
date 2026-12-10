@@ -1,74 +1,77 @@
-# Coordinated refresh
+# Refresh coordination
 
-The `refresh` package returns a usable token for a key while sending at most
-one refresh request ([RFC 6749 §6](https://www.rfc-editor.org/rfc/rfc6749#section-6))
-per refresh token, across every caller and replica that shares its store and
-lock. mcp-oauth uses it for the provider token of each user; a server holding
-other tokens as an OAuth client, such as a third-party grant, can use it too.
+`internal/refresh` coordinates refresh requests for tokens held by an OAuth
+client. The server uses it for provider tokens in the shared per-user layout
+and the legacy per-issued-token layout. It is an internal helper for reuse
+within mcp-oauth, including third-party token management.
 
-## Why
+## Protocol semantics
 
-An authorization server that rotates refresh tokens accepts each one once.
-The client must replace the old refresh token with the new one
-(RFC 6749 §6), and an authorization server that detects reuse revokes the
-grant ([RFC 9700 §4.14.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2)).
-All sessions and replicas of a server are one client, so they must not send
-the same refresh token twice, and a new refresh token must be stored before
-anyone uses it: a refresh response nobody stored leaves the client holding
-only an invalidated refresh token (OAuth 2.1 §4.3.3). GitHub App user tokens
-work this way, and so does Dex unless `expiry.refreshTokens.reuseInterval`
-is set.
+[RFC 6749 section 6](https://www.rfc-editor.org/rfc/rfc6749.html#section-6)
+defines the refresh request. An authorization server may return a replacement
+refresh token; the client must discard the old refresh token and use the new
+one. When the response omits a refresh token, the provider adapter retains the
+previous one. The coordinator does not construct token requests or implement
+client authentication; those remain the provider's responsibility.
 
-## Use
+[RFC 9700 section 4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2)
+describes refresh token rotation and replay detection. Under that mechanism,
+reuse of an invalidated refresh token leads to revocation of the active refresh
+token. Do not assume every authorization server implements replay detection.
+Coordinate callers that share the same stored token entry; a client registration
+can hold many independent entries, each with its own refresh token.
 
-```go
-coordinator, err := refresh.New(refresh.Config[grantKey, *oauth2.Token]{
-    Store:        store,  // Load and Save the token held for a key
-    Locker:       locker, // expiring lock per key, shared by the replicas
-    Refresh:      func(ctx context.Context, key grantKey, stored *oauth2.Token) (*oauth2.Token, error) {
-        // A token without an access token makes x/oauth2 send the refresh request.
-        return conf.TokenSource(ctx, &oauth2.Token{RefreshToken: stored.RefreshToken}).Token()
-    },
-    Usable:       func(stored, observed *oauth2.Token) bool {
-        return stored != nil && (observed == nil || stored.RefreshToken != observed.RefreshToken)
-    },
-    WaitTimeout:  10 * time.Second,
-    LockTTL:      25 * time.Second,
-    PollInterval: 25 * time.Millisecond,
-})
-if err != nil {
-    return err
-}
-token, err := coordinator.Token(ctx, key, observed)
-```
+An MCP server can also act as the OAuth client of a third-party service.
+[MCP URL mode elicitation](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation#url-mode-elicitation-for-oauth-flows)
+requires it to manage the third-party tokens separately from the credentials
+used by the MCP client. Refresh coordination does not implement elicitation,
+MCP authorization, A2A task states, or token passthrough.
 
-`observed` is the value the caller saw when it decided it needs a new token.
-`Usable` decides whether the stored value can be returned as it is: because
-another caller stored a newer one since, or because it does not expire soon.
+## Internal interfaces and names
 
-## What it guarantees
+These are implementation names, not protocol terms:
 
-- **One refresh request per stored value.** Callers in one process share one
-  run per key. Across processes, the replica holding the `Locker` sends the
-  request; the others read the `Store` every `PollInterval` and return the
-  stored value once `Usable` accepts it.
-- **The result is stored before it is returned.** The refresh request and the
-  `Save` that follows run detached from the caller, so a caller that goes away
-  cannot lose a rotated refresh token.
-- **They end before the lock does:** `WaitTimeout` after the request starts,
-  or earlier, at `LockTTL` less a tenth after the lock was taken. Only a
-  process that stops for longer than that lets two replicas send a refresh
-  request for one key. `New` refuses a `LockTTL` that does not exceed
-  `WaitTimeout`.
-- **A cancelled caller does not fail the others.** When the caller running the
-  shared run goes away before the request is sent, every other caller starts
-  a new run.
-- **`Save` decides what callers get.** A store that compares the old value
-  before writing returns the value another replica stored first, and every
-  caller gets that one.
+| Name | Behavior |
+| --- | --- |
+| `Coordinator.Token(ctx, key, observed)` | Returns a stored value accepted by `Usable`, or refreshes and saves it |
+| `Store.Load` / `Store.Save` | Reads the entry and persists a refresh result before returning it; `Save` can compare the old value and return a concurrent writer's value |
+| `Locker.Acquire` / `Locker.Release` | Acquires an expiring lock and releases it only if the acquisition value still matches |
+| `Coordinator.AcquireLock` | Lets login writes use the same lock handling as refresh; login retains its bounded, best-effort policy |
+| `Usable` | Decides whether the stored value is acceptable relative to the caller's observation |
+| `WaitTimeout` | Bounds each caller's wait and, separately, the detached refresh-and-save work |
+| `LockTTL` | Bounds the lifetime of an acquired lock |
+| `PollInterval` | Sets how often waiting callers check the lock and stored value |
 
-Without a `Locker`, callers in one process still share one run, but replicas
-do not coordinate.
+`Token` follows the meaning of
+[`oauth2.TokenSource.Token`](https://pkg.go.dev/golang.org/x/oauth2#TokenSource):
+return a token, refreshing when needed. This helper also takes a context and
+entry key, so it does not itself implement `oauth2.TokenSource`. Keys must have
+stable, unique `String` values. A key's `LogValue` must hide any personal data
+or credentials exposed by `String`.
 
-Keys are logged under `key`. Give the key type a `LogValue` method when its
-`String` exposes personal data.
+## Concurrency and failure limits
+
+- Callers in one process share in-flight work per key through `singleflight`.
+  Replicas serialize through the same `Locker`, then re-read the store so
+  they can adopt an already refreshed value. Without a `Locker`, coordination
+  is limited to one coordinator instance.
+- Cancellation observed before refresh prevents starting it. Refresh and save
+  then use a detached, bounded context. A cancelled caller
+  stops waiting; surviving callers can still receive the stored result.
+- The refresh-and-save deadline is the earlier of `WaitTimeout` after starting
+  the refresh and 90% of `LockTTL` after starting acquisition. Acquisition and
+  load latency consume that lock budget. `New` requires `LockTTL` to exceed
+  `WaitTimeout`. Release uses its own bounded, detached context.
+- Context deadlines are cooperative. They cannot stop a stalled process or
+  guarantee that an authorization server stops processing a sent request.
+  A lost response or failed save can leave the client with an invalidated
+  refresh token. There is no exactly-once or durable-persistence guarantee.
+- The provider store currently writes unconditionally under the lock.
+  Compare-and-swap is needed to prevent stale writes after lock expiry; it
+  still cannot undo a duplicate refresh request at the authorization server.
+  A store adapter must also preserve deletion when resolving a concurrent
+  write, rather than recreating a revoked entry.
+
+Provider error classification, revocation, storage encryption, and audit events
+remain with their respective adapters. This helper neither deletes tokens nor
+retries a failed refresh request automatically.

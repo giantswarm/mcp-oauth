@@ -26,7 +26,7 @@ This folder contains the documentation for the mcp-oauth library.
 | [Client ID Metadata Documents](./cimd.md) | URL-based client IDs with dynamic metadata discovery |
 | [Identity Assertion JWT Authorization Grants](./id-jag.md) | Exchanging an ID-JAG from a trusted IdP for an access token |
 | [Guarded outbound calls](./outbound.md) | The `outbound` transport: internal addresses, proxies, redirects |
-| [Coordinated refresh](./refresh.md) | The `refresh` package: one refresh request per refresh token across replicas |
+| [Refresh coordination](./refresh.md) | Internal serialization of refresh requests across callers and replicas |
 | [Security Architecture](../SECURITY_ARCHITECTURE.md) | Deep technical security implementation details |
 
 ## Security Assessments

@@ -57,9 +57,9 @@ type Config[K fmt.Stringer, V any] struct {
 	// that follow it. Required.
 	WaitTimeout time.Duration
 
-	// LockTTL is the lock's lifetime. It must exceed WaitTimeout. The
-	// refresh request and its write end by LockTTL less LockTTL/10 after the
-	// lock was taken, so they finish while the lock still holds.
+	// LockTTL is the lock lifetime. It must exceed WaitTimeout. Refresh and
+	// save contexts expire before this lifetime, measured conservatively
+	// from before acquisition. Callbacks must honor context.
 	LockTTL time.Duration
 
 	// PollInterval is how often a caller waiting for another replica reads
@@ -72,53 +72,60 @@ type Config[K fmt.Stringer, V any] struct {
 	Logger *slog.Logger
 }
 
-// Coordinator returns usable values for keys, sending at most one refresh
-// request per stored value across the callers and replicas that share its
-// Store and Locker.
+// Coordinator serializes refresh requests per key in one process and,
+// with a Locker, across replicas while the lock holds. It is an internal
+// implementation helper, not an OAuth or MCP protocol concept.
+// Key.String must uniquely and stably identify the stored token entry.
 type Coordinator[K fmt.Stringer, V any] struct {
-	cfg     Config[K, V]
+	config  Config[K, V]
 	flights singleflight.Group
 }
 
-// New returns a Coordinator for cfg.
-func New[K fmt.Stringer, V any](cfg Config[K, V]) (*Coordinator[K, V], error) {
+// New returns a Coordinator for config.
+func New[K fmt.Stringer, V any](config Config[K, V]) (*Coordinator[K, V], error) {
 	switch {
-	case cfg.Store == nil:
+	case config.Store == nil:
 		return nil, errors.New("refresh: Store is required")
-	case cfg.Refresh == nil:
+	case config.Refresh == nil:
 		return nil, errors.New("refresh: Refresh is required")
-	case cfg.Usable == nil:
+	case config.Usable == nil:
 		return nil, errors.New("refresh: Usable is required")
-	case cfg.WaitTimeout <= 0:
+	case config.WaitTimeout <= 0:
 		return nil, errors.New("refresh: WaitTimeout must be positive")
-	case cfg.PollInterval <= 0:
+	case config.PollInterval <= 0:
 		return nil, errors.New("refresh: PollInterval must be positive")
-	case cfg.Locker != nil && cfg.LockTTL <= cfg.WaitTimeout:
+	case config.Locker != nil && config.LockTTL <= config.WaitTimeout:
 		return nil, errors.New("refresh: LockTTL must exceed WaitTimeout")
 	}
-	if cfg.Logger == nil {
-		cfg.Logger = slog.New(slog.DiscardHandler)
+	if config.Logger == nil {
+		config.Logger = slog.New(slog.DiscardHandler)
 	}
-	return &Coordinator[K, V]{cfg: cfg}, nil
+	return &Coordinator[K, V]{config: config}, nil
 }
 
-// leaderGoneError marks a run that ended because the context of the caller
+type tokenResult[V any] struct{ value V }
+
+// leaderContextError marks a run that ended because the context of the caller
 // running it ended before the refresh request was sent. Callers whose own
 // context is alive start a new run.
-type leaderGoneError struct{ err error }
+type leaderContextError struct{ err error }
 
-func (e *leaderGoneError) Error() string { return e.err.Error() }
-func (e *leaderGoneError) Unwrap() error { return e.err }
+func (e *leaderContextError) Error() string { return e.err.Error() }
+func (e *leaderContextError) Unwrap() error { return e.err }
 
 // Token returns a usable value for key. observed is the value the caller saw
 // when it decided it needed a new one, or the zero value. Callers in this
 // process share one run per key; each waits on its own context, at most
 // WaitTimeout.
 func (c *Coordinator[K, V]) Token(ctx context.Context, key K, observed V) (V, error) {
-	ctx, cancel := context.WithTimeout(ctx, c.cfg.WaitTimeout)
+	ctx, cancel := context.WithTimeout(ctx, c.config.WaitTimeout)
 	defer cancel()
 
 	for {
+		if err := ctx.Err(); err != nil {
+			var zero V
+			return zero, err
+		}
 		select {
 		case res := <-c.flights.DoChan(key.String(), func() (any, error) { return c.shared(ctx, key, observed) }):
 			value, again, err := c.result(ctx, res)
@@ -134,55 +141,61 @@ func (c *Coordinator[K, V]) Token(ctx context.Context, key K, observed V) (V, er
 }
 
 // shared is the run callers of one key share. It marks an error as
-// leaderGoneError when the context of the caller running it ended before
+// leaderContextError when the context of the caller running it ended before
 // the refresh request was sent.
 func (c *Coordinator[K, V]) shared(ctx context.Context, key K, observed V) (any, error) {
 	detached := false
 	value, err := c.run(ctx, key, observed, &detached)
 	if err != nil && !detached && ctx.Err() != nil {
-		return nil, &leaderGoneError{err: err}
+		return nil, &leaderContextError{err: err}
 	}
-	return value, err
+	return tokenResult[V]{value: value}, err
 }
 
 // result turns a shared run's result into this caller's answer. again
 // reports that the run ended with another caller's context while this
 // caller's is alive, so this caller starts a new run.
 func (c *Coordinator[K, V]) result(ctx context.Context, res singleflight.Result) (value V, again bool, err error) {
-	var gone *leaderGoneError
-	if errors.As(res.Err, &gone) {
+	var leaderError *leaderContextError
+	if errors.As(res.Err, &leaderError) {
 		if ctx.Err() == nil {
 			return value, true, nil
 		}
-		return value, false, gone.err
+		return value, false, leaderError.err
 	}
 	if res.Err != nil {
 		return value, false, res.Err
 	}
-	return res.Val.(V), false, nil
+	return res.Val.(tokenResult[V]).value, false, nil
 }
 
 // run is one shared run: take the lock and refresh, or poll the store until
 // the holder's write makes the value usable. detached is set once the
 // refresh request is about to be sent.
 func (c *Coordinator[K, V]) run(ctx context.Context, key K, observed V, detached *bool) (V, error) {
-	if c.cfg.Locker == nil {
-		c.cfg.Logger.Debug("No refresh lock, refreshing without replica coordination", "key", key)
+	if c.config.Locker == nil {
+		c.config.Logger.Debug("No refresh lock, refreshing without replica coordination", "key", key)
 		return c.loadOrRefresh(ctx, key, observed, time.Time{}, detached)
 	}
 
 	for {
-		lockValue, acquired, err := c.cfg.Locker.Acquire(ctx, key, c.cfg.LockTTL)
+		release, lockDeadline, acquired, err := c.tryLock(ctx, key)
 		if err != nil {
 			var zero V
 			return zero, err
 		}
 		if acquired {
-			return c.refreshLocked(ctx, key, observed, lockValue, time.Now(), detached)
+			defer release()
+			return c.loadOrRefresh(ctx, key, observed, lockDeadline, detached)
 		}
 
-		if stored, loadErr := c.cfg.Store.Load(ctx, key); loadErr == nil && c.cfg.Usable(stored, observed) {
-			c.cfg.Logger.Debug("Adopted a value refreshed by another replica", "key", key)
+		stored, loadErr := c.config.Store.Load(ctx, key)
+		if loadErr != nil {
+			var zero V
+			return zero, loadErr
+		}
+		if c.config.Usable(stored, observed) {
+			c.config.Logger.Debug("Adopted a value refreshed by another replica", "key", key)
 			return stored, nil
 		}
 
@@ -190,54 +203,53 @@ func (c *Coordinator[K, V]) run(ctx context.Context, key K, observed V, detached
 		case <-ctx.Done():
 			var zero V
 			return zero, fmt.Errorf("gave up waiting for an in-flight refresh request: %w", ctx.Err())
-		case <-time.After(c.cfg.PollInterval):
+		case <-time.After(c.config.PollInterval):
 		}
 	}
-}
-
-// refreshLocked runs loadOrRefresh under the lock and releases it on every
-// path, detached from ctx. A holder that stops is covered by the lock's TTL.
-func (c *Coordinator[K, V]) refreshLocked(ctx context.Context, key K, observed V, lockValue string, acquiredAt time.Time, detached *bool) (V, error) {
-	defer func() {
-		if err := c.cfg.Locker.Release(context.WithoutCancel(ctx), key, lockValue); err != nil {
-			c.cfg.Logger.Warn("Failed to release refresh lock", "key", key, "error", err)
-		}
-	}()
-	return c.loadOrRefresh(ctx, key, observed, acquiredAt.Add(c.cfg.LockTTL-c.cfg.LockTTL/10), detached)
 }
 
 // loadOrRefresh reads the stored value again and returns it when usable.
 // Otherwise it sends the refresh request and stores the result, detached
 // from ctx: aborting once the request is sent could lose a rotated refresh
-// token that nobody stored. They end WaitTimeout after the request starts, or
-// at lockEnd when that is earlier and set.
-func (c *Coordinator[K, V]) loadOrRefresh(ctx context.Context, key K, observed V, lockEnd time.Time, detached *bool) (V, error) {
+// token that nobody stored. Their context expires WaitTimeout after the
+// request starts, or at lockDeadline when that is earlier and set.
+func (c *Coordinator[K, V]) loadOrRefresh(ctx context.Context, key K, observed V, lockDeadline time.Time, detached *bool) (V, error) {
 	var zero V
-	stored, err := c.cfg.Store.Load(ctx, key)
+	stored, err := c.config.Store.Load(ctx, key)
 	if err != nil {
 		return zero, err
 	}
-	if c.cfg.Usable(stored, observed) {
-		c.cfg.Logger.Debug("Stored value already usable, skipping the refresh request", "key", key)
+	if c.config.Usable(stored, observed) {
+		c.config.Logger.Debug("Stored value already usable, skipping the refresh request", "key", key)
 		return stored, nil
 	}
 
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
+	if !lockDeadline.IsZero() && !time.Now().Before(lockDeadline) {
+		return zero, context.DeadlineExceeded
+	}
+
 	*detached = true
-	deadline := time.Now().Add(c.cfg.WaitTimeout)
-	if !lockEnd.IsZero() && lockEnd.Before(deadline) {
-		deadline = lockEnd
+	deadline := time.Now().Add(c.config.WaitTimeout)
+	if !lockDeadline.IsZero() && lockDeadline.Before(deadline) {
+		deadline = lockDeadline
 	}
 	refreshCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
 	defer cancel()
 
-	next, err := c.cfg.Refresh(refreshCtx, key, stored)
+	next, err := c.config.Refresh(refreshCtx, key, stored)
 	if err != nil {
 		return zero, err
 	}
-	saved, err := c.cfg.Store.Save(refreshCtx, key, stored, next)
+	if err := refreshCtx.Err(); err != nil {
+		return zero, err
+	}
+	saved, err := c.config.Store.Save(refreshCtx, key, stored, next)
 	if err != nil {
 		return zero, err
 	}
-	c.cfg.Logger.Debug("Refreshed and stored", "key", key)
+	c.config.Logger.Debug("Refreshed and stored", "key", key)
 	return saved, nil
 }

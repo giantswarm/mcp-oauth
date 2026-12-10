@@ -1075,53 +1075,24 @@ func (s *Server) mergedLoginProviderToken(ctx context.Context, upts storage.User
 	return preserveRefreshToken(providerToken, existing.RefreshToken)
 }
 
-// acquireProviderRefreshLockForLogin tries to take the per-user provider-
-// refresh lock so the login's shared-entry write serializes with the refresh
-// coordinator (server/provider_refresh.go). It always returns a release func
-// the caller must defer; the func is a no-op when the lock was not acquired.
-// locked reports whether the lock is held — the caller uses it to decide
-// whether an unlocked write is safe (see saveLoginProviderToken).
-//
-// Best-effort by design: on a backend without the lock, on an acquire error,
-// or when the lock stays busy past loginProviderTokenLockWait, it logs and
-// returns locked=false — an interactive login must never fail or hang on
-// lock contention. The release is owner-only and detached from ctx
-// cancellation, as refresh.Coordinator releases its lock.
+// acquireProviderRefreshLockForLogin serializes login writes with provider refresh.
+// Acquisition is best-effort so contention cannot prevent interactive login.
+// The release function is always safe to defer, including without a lock.
 func (s *Server) acquireProviderRefreshLockForLogin(ctx context.Context, userID string) (release func(), locked bool) {
-	noop := func() {}
-
-	locker, ok := s.providerRefreshLocker()
-	if !ok {
-		return noop, false
+	coordinator, err := s.providerTokenCoordinator()
+	if err != nil {
+		s.Logger.Warn("Provider token coordinator unavailable during login",
+			"user_id_hash", helpers.HashForLogging(userID))
+		return func() {}, false
 	}
-
 	waitCtx, cancel := context.WithTimeout(ctx, loginProviderTokenLockWait)
 	defer cancel()
-
-	for {
-		lockValue, acquired, err := locker.AcquireProviderRefreshLock(waitCtx, userID, providerRefreshLockTTL)
-		if err != nil {
-			s.Logger.Warn("Provider refresh lock acquire failed during login token save, proceeding without lock",
-				"user_id_hash", helpers.HashForLogging(userID), logKeyReason, "acquire_provider_refresh_lock")
-			return noop, false
-		}
-		if acquired {
-			return func() {
-				if releaseErr := locker.ReleaseProviderRefreshLock(context.WithoutCancel(ctx), userID, lockValue); releaseErr != nil {
-					s.Logger.Warn("Failed to release provider refresh lock after login token save",
-						"user_id_hash", helpers.HashForLogging(userID), logKeyReason, "release_provider_refresh_lock")
-				}
-			}, true
-		}
-
-		select {
-		case <-waitCtx.Done():
-			s.Logger.Warn("Provider refresh lock busy during login token save, proceeding without lock",
-				"user_id_hash", helpers.HashForLogging(userID))
-			return noop, false
-		case <-time.After(providerRefreshPollInterval):
-		}
+	release, locked, err = coordinator.AcquireLock(waitCtx, providerTokenKey{userID: userID})
+	if err != nil {
+		s.Logger.Warn("Provider refresh lock unavailable during login token save, proceeding without lock",
+			"user_id_hash", helpers.HashForLogging(userID), logKeyReason, "acquire_provider_refresh_lock")
 	}
+	return release, locked
 }
 
 // auditProviderTokenStorageFailed emits the stable audit event and metric for

@@ -11,16 +11,12 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/giantswarm/mcp-oauth/internal/helpers"
-	"github.com/giantswarm/mcp-oauth/refresh"
+	"github.com/giantswarm/mcp-oauth/internal/refresh"
 	"github.com/giantswarm/mcp-oauth/storage"
 )
 
-// Coordinated refresh of the provider token: providers such as Dex rotate
-// refresh tokens on first use, so every session of a user, on every replica,
-// goes through one refresh.Coordinator. It sends at most one refresh request
-// per refresh token and lets everyone else adopt the stored result. The
-// refresh lock (storage.ProviderRefreshLockStore) coordinates replicas when
-// the backend provides it.
+// Provider tokens use one coordinator per server and one refresh lock per
+// stored entry. Replicas sharing an entry must share the same lock store.
 
 const (
 	// providerRefreshWaitTimeout bounds a caller's wait for a usable provider
@@ -28,9 +24,8 @@ const (
 	// provider HTTP timeout (providers/oidc.DefaultHTTPTimeout).
 	providerRefreshWaitTimeout = 10 * time.Second
 
-	// providerRefreshLockTTL is the refresh lock's lifetime: it outlives a
-	// live holder's refresh request and write-back, which end before it,
-	// and still expires when a holder stops.
+	// providerRefreshLockTTL leaves time for refresh and save while allowing
+	// an abandoned lock to expire. Their context deadlines precede expiry.
 	providerRefreshLockTTL = providerRefreshWaitTimeout + 15*time.Second
 
 	// providerRefreshPollInterval is how often a session that lost the race
@@ -109,12 +104,8 @@ func (s *Server) coordinatedRefreshByIssuedToken(ctx context.Context, upts stora
 	return s.refreshUserProviderToken(ctx, userID, observed)
 }
 
-// refreshUserProviderToken returns the user's usable provider token from the
-// shared entry, sending at most one refresh request across the user's
-// sessions and the server's replicas. observed is the provider token the
-// caller read before deciding a refresh was needed; it feeds
-// isProviderTokenFresh. The returned token is the shared entry's current
-// value.
+// refreshUserProviderToken coordinates refresh of the shared per-user entry.
+// observed feeds isProviderTokenFresh so callers can adopt a stored result.
 func (s *Server) refreshUserProviderToken(ctx context.Context, userID string, observed *oauth2.Token) (*oauth2.Token, error) {
 	if _, unified := s.userProviderTokenStore(); !unified {
 		return nil, fmt.Errorf("coordinated provider refresh requires a storage.UserProviderTokenStore backend")
@@ -122,8 +113,7 @@ func (s *Server) refreshUserProviderToken(ctx context.Context, userID string, ob
 	return s.coordinatedProviderToken(ctx, providerTokenKey{userID: userID}, observed)
 }
 
-// coordinatedProviderToken runs key through the provider token coordinator
-// and reports a storage failure it met once, as storageUnavailable.
+// coordinatedProviderToken reports storage failures through storageUnavailable.
 func (s *Server) coordinatedProviderToken(ctx context.Context, key providerTokenKey, observed *oauth2.Token) (*oauth2.Token, error) {
 	coordinator, err := s.providerTokenCoordinator()
 	if err != nil {
@@ -146,8 +136,8 @@ func (s *Server) coordinatedProviderToken(ctx context.Context, key providerToken
 // providerTokenCoordinator returns the server's provider token coordinator,
 // built on first use from the token store.
 func (s *Server) providerTokenCoordinator() (*refresh.Coordinator[providerTokenKey, *oauth2.Token], error) {
-	s.providerTokensOnce.Do(func() {
-		cfg := refresh.Config[providerTokenKey, *oauth2.Token]{
+	s.providerRefreshOnce.Do(func() {
+		config := refresh.Config[providerTokenKey, *oauth2.Token]{
 			Store:        providerTokenStore{server: s},
 			Refresh:      s.sendProviderRefreshRequest,
 			Usable:       s.isProviderTokenFresh,
@@ -157,11 +147,11 @@ func (s *Server) providerTokenCoordinator() (*refresh.Coordinator[providerTokenK
 			Logger:       s.Logger,
 		}
 		if locker, ok := s.providerRefreshLocker(); ok {
-			cfg.Locker = providerRefreshLock{locker: locker}
+			config.Locker = providerRefreshLock{locker: locker}
 		}
-		s.providerTokens, s.providerTokensErr = refresh.New(cfg)
+		s.providerRefreshCoordinator, s.providerRefreshInitErr = refresh.New(config)
 	})
-	return s.providerTokens, s.providerTokensErr
+	return s.providerRefreshCoordinator, s.providerRefreshInitErr
 }
 
 // sendProviderRefreshRequest sends the refresh request for the stored
@@ -175,6 +165,9 @@ func (s *Server) sendProviderRefreshRequest(ctx context.Context, _ providerToken
 	next, err := s.provider.RefreshToken(ctx, stored.RefreshToken)
 	if err != nil {
 		return nil, fmt.Errorf("failed to refresh token with provider: %w", err)
+	}
+	if next == nil {
+		return nil, errors.New("provider refresh returned no token")
 	}
 	return preserveRefreshToken(next, stored.RefreshToken), nil
 }
@@ -199,8 +192,7 @@ func (k providerTokenKey) LogValue() slog.Value {
 	return slog.StringValue(helpers.HashForLogging(k.String()))
 }
 
-// providerTokenStorageError is a storage failure the coordinator met,
-// reported once by coordinatedProviderToken.
+// providerTokenStorageError preserves the failed operation for storageUnavailable.
 type providerTokenStorageError struct {
 	operation string
 	err       error
