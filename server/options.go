@@ -44,11 +44,13 @@ func WithSecurityEventRateLimiter(rl *security.RateLimiter) Option {
 // WithClientSecretCache accepts a confidential client's secret that passed
 // its bcrypt check again without bcrypt for ttl, while the client's stored
 // hash is unchanged: a rotated or deleted secret is not accepted from the
-// cache. Entries are keyed by a SHA-256 of client ID and secret and kept in
-// memory only, at most maxEntries. Zero values take
+// cache. Entries are keyed by an HMAC-SHA256 of client ID and secret, under a
+// random key that is never stored, and kept in memory only, at most
+// maxEntries. Zero values take
 // DefaultClientSecretCacheTTL and DefaultClientSecretCacheEntries.
 //
-// The cache holds a SHA-256 of each secret, a fast verifier: enable it only
+// The HMAC is a fast verifier to whoever also reads the key from the
+// process's memory: enable the cache only
 // where client secrets are generated with high entropy, as the ones this
 // server generates are. Secrets shorter than MinCachedClientSecretLength are
 // never cached, but length does not prove entropy.

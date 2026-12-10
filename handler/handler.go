@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"crypto/rand"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -60,8 +61,10 @@ type Handler struct {
 	consent     *consentCookies
 	crossOrigin *http.CrossOriginProtection
 
-	// secretChecks shares identical client secret checks in flight.
-	secretChecks singleflight.Group
+	// secretChecks shares identical client secret checks in flight, keyed by
+	// an HMAC under secretCheckKey, random and never stored.
+	secretChecks   singleflight.Group
+	secretCheckKey [32]byte
 }
 
 // NewHandler creates a new HTTP handler
@@ -75,6 +78,7 @@ func New(server *server.Server, logger *slog.Logger) *Handler {
 		logger: logger,
 	}
 
+	_, _ = rand.Read(h.secretCheckKey[:]) // never fails: crypto/rand panics instead
 	h.tracer = server.Instrumentation.Tracer("http")
 	h.consent = newConsentCookies(server.Config)
 	h.crossOrigin = http.NewCrossOriginProtection()

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/binary"
@@ -534,7 +535,7 @@ func (h *Handler) validateConfidentialClient(r *http.Request, client *storage.Cl
 func (h *Handler) checkClientSecret(r *http.Request, clientID, secret string, post bool, candidates []string, clientIP string) error {
 	ctx := r.Context()
 	source := security.RateLimitBucket(clientIP)
-	key := clientSecretCheckKey(source, clientID, post, candidates)
+	key := h.clientSecretCheckKey(source, clientID, post, candidates)
 	result, _, _ := h.secretChecks.Do(key, func() (any, error) {
 		// The run outlives a caller that gives up, since others may share it.
 		runCtx := context.WithoutCancel(ctx)
@@ -571,9 +572,10 @@ func (h *Handler) checkClientSecret(r *http.Request, clientID, secret string, po
 var errClientSecretChecksLimited = errors.New("client secret checks limited")
 
 // clientSecretCheckKey identifies a secret check for sharing it among requests
-// in flight: a SHA-256 of its length-prefixed fields, never the secret.
-func clientSecretCheckKey(source, clientID string, post bool, candidates []string) string {
-	sum := sha256.New()
+// in flight: an HMAC-SHA256 of its length-prefixed fields under the handler's
+// random key, never the secret.
+func (h *Handler) clientSecretCheckKey(source, clientID string, post bool, candidates []string) string {
+	sum := hmac.New(sha256.New, h.secretCheckKey[:])
 	field := func(v string) {
 		var length [8]byte
 		binary.BigEndian.PutUint64(length[:], uint64(len(v)))

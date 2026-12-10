@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"sync"
@@ -32,14 +34,15 @@ const (
 	// clientSecretFailureSources bounds the sources the failure budget tracks.
 	clientSecretFailureSources = 10000
 	// MinCachedClientSecretLength is the shortest secret the cache keeps. A
-	// shorter one may be human-chosen, and its SHA-256 in memory would be
-	// cheaper to brute-force than its bcrypt hash: it is checked every time.
+	// shorter one may be human-chosen, and its HMAC in memory would be cheaper
+	// to brute-force than its bcrypt hash: it is checked every time.
 	// Generated secrets are 43 characters (32 random bytes, base64url).
 	MinCachedClientSecretLength = 32
 )
 
 // clientSecretCache remembers secrets that passed a bcrypt check. An entry is
-// keyed by a SHA-256 of client ID and secret, never the secret, and holds the
+// keyed by an HMAC-SHA256 of client ID and secret under a random key made with
+// the cache, never the secret, and holds the
 // stored hash the secret matched: a hit counts only while the client's stored
 // hash is still that one, so a rotated or deleted secret is not accepted from
 // the cache. Only successful checks of secrets of at least
@@ -50,6 +53,10 @@ type clientSecretCache struct {
 	maxEntries int
 	now        func() time.Time
 	entries    map[[sha256.Size]byte]cachedClientSecret
+	// macKey keys the entries' HMACs. It is random, made when the cache is,
+	// and never stored: a copy of the entries alone cannot be used to test
+	// guesses of a secret.
+	macKey [32]byte
 }
 
 type cachedClientSecret struct {
@@ -64,16 +71,18 @@ func newClientSecretCache(ttl time.Duration, maxEntries int) *clientSecretCache 
 	if maxEntries <= 0 {
 		maxEntries = DefaultClientSecretCacheEntries
 	}
-	return &clientSecretCache{
+	c := &clientSecretCache{
 		ttl:        ttl,
 		maxEntries: maxEntries,
 		now:        time.Now,
 		entries:    make(map[[sha256.Size]byte]cachedClientSecret),
 	}
+	_, _ = rand.Read(c.macKey[:]) // never fails: crypto/rand panics instead
+	return c
 }
 
-func clientSecretCacheKey(clientID, clientSecret string) [sha256.Size]byte {
-	h := sha256.New()
+func (c *clientSecretCache) key(clientID, clientSecret string) [sha256.Size]byte {
+	h := hmac.New(sha256.New, c.macKey[:])
 	var length [8]byte
 	binary.BigEndian.PutUint64(length[:], uint64(len(clientID)))
 	h.Write(length[:])
@@ -86,7 +95,7 @@ func clientSecretCacheKey(clientID, clientSecret string) [sha256.Size]byte {
 
 // matched returns the stored hash clientSecret matched, while the entry lasts.
 func (c *clientSecretCache) matched(clientID, clientSecret string) (string, bool) {
-	key := clientSecretCacheKey(clientID, clientSecret)
+	key := c.key(clientID, clientSecret)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	entry, ok := c.entries[key]
@@ -104,7 +113,7 @@ func (c *clientSecretCache) remember(clientID, clientSecret, hash string) {
 	if len(clientSecret) < MinCachedClientSecretLength {
 		return
 	}
-	key := clientSecretCacheKey(clientID, clientSecret)
+	key := c.key(clientID, clientSecret)
 	now := c.now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
