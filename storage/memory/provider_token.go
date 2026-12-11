@@ -51,7 +51,7 @@ func (s *Store) prepareUserProviderToken(userID string, token *oauth2.Token) (*o
 	if s.encryptor != nil && s.encryptor.IsEnabled() {
 		return s.encryptToken(token)
 	}
-	return token, nil
+	return new(*token), nil
 }
 
 // setUserProviderToken requires s.mu. A store-wide counter prevents a
@@ -96,8 +96,11 @@ func (s *Store) loadUserProviderToken(userID string) (*oauth2.Token, string, err
 }
 
 func (s *Store) openUserProviderToken(entry providerTokenEntry, encryptor *security.Encryptor) (*oauth2.Token, string, error) {
-	if entry.token == nil || encryptor == nil || !encryptor.IsEnabled() {
-		return entry.token, entry.version, nil
+	if entry.token == nil {
+		return nil, entry.version, nil
+	}
+	if encryptor == nil || !encryptor.IsEnabled() {
+		return new(*entry.token), entry.version, nil
 	}
 	token, err := s.decryptToken(entry.token, encryptor)
 	return token, entry.version, err

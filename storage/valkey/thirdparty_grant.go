@@ -2,13 +2,13 @@ package valkey
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"time"
 
 	vk "github.com/valkey-io/valkey-go"
 
+	"github.com/giantswarm/mcp-oauth/internal/helpers"
 	"github.com/giantswarm/mcp-oauth/thirdparty"
 )
 
@@ -38,19 +38,9 @@ func (g thirdPartyGrantStore) keys(key thirdparty.GrantKey) (grant, lock string,
 			return "", "", err
 		}
 	}
-	owner := hashKeyComponent(lengthPrefixed(key.Owner.Issuer, key.Owner.Subject))
+	owner := hashKeyComponent(helpers.EncodeStringTuple(key.Owner.Issuer, key.Owner.Subject))
 	client := hashKeyComponent(key.Client)
 	return g.store.keyOf("thirdparty", "grant", owner, client), g.store.keyOf("thirdparty", "lock", owner, client), nil
-}
-
-// lengthPrefixed encodes fields so that no two field lists encode alike.
-func lengthPrefixed(fields ...string) string {
-	var b []byte
-	for _, field := range fields {
-		b = binary.AppendUvarint(b, uint64(len(field)))
-		b = append(b, field...)
-	}
-	return string(b)
 }
 
 func validateSealedGrant(sealed []byte, ttl time.Duration) error {
@@ -118,7 +108,7 @@ func (g thirdPartyGrantStore) CompareAndSwap(ctx context.Context, key thirdparty
 	if err = validateSealedGrant(next, ttl); err != nil {
 		return nil, false, err
 	}
-	stored, swapped, err := g.store.compareAndSwap(op.ctx, grantKey, string(old), string(next), ttl, false)
+	stored, swapped, err := g.store.compareAndSwap(op.ctx, grantKey, string(old), string(next), ttl, old == nil)
 	if err != nil {
 		return nil, false, fmt.Errorf("failed to compare and swap third-party grant: %w", err)
 	}

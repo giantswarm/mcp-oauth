@@ -6,10 +6,21 @@ package helpers
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/binary"
 	"encoding/hex"
 	"net/url"
 	"strings"
 )
+
+// EncodeStringTuple prefixes each field with its byte length as a uvarint.
+func EncodeStringTuple(fields ...string) string {
+	var encoded []byte
+	for _, field := range fields {
+		encoded = binary.AppendUvarint(encoded, uint64(len(field)))
+		encoded = append(encoded, field...)
+	}
+	return string(encoded)
+}
 
 // HashForLogging returns a short, stable SHA256-derived token (first 16 hex
 // chars) of a sensitive value so it can be correlated across log lines without

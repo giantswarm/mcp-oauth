@@ -87,26 +87,32 @@ func (g *thirdPartyGrantStore) Save(_ context.Context, key thirdparty.GrantKey, 
 	return nil
 }
 
-func (g *thirdPartyGrantStore) CompareAndSwap(_ context.Context, key thirdparty.GrantKey, old, next []byte, ttl time.Duration) ([]byte, bool, error) {
+func (g *thirdPartyGrantStore) CompareAndSwap(ctx context.Context, key thirdparty.GrantKey, old, next []byte, ttl time.Duration) ([]byte, bool, error) {
 	if err := validateGrant(key, next, ttl); err != nil {
 		return nil, false, err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
 	sealed, ok := g.current(key)
-	if !ok || !bytes.Equal(sealed, old) {
+	if (!ok && old != nil) || (ok && !bytes.Equal(sealed, old)) {
 		return bytes.Clone(sealed), false, nil
 	}
 	g.put(key, next, ttl)
 	return bytes.Clone(next), true, nil
 }
 
-func (g *thirdPartyGrantStore) CompareAndDelete(_ context.Context, key thirdparty.GrantKey, expected []byte) (bool, error) {
+func (g *thirdPartyGrantStore) CompareAndDelete(ctx context.Context, key thirdparty.GrantKey, expected []byte) (bool, error) {
 	if err := key.Validate(); err != nil {
 		return false, err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	sealed, ok := g.current(key)
 	if !ok || !bytes.Equal(sealed, expected) {
 		return false, nil

@@ -114,6 +114,10 @@ type legacyLayoutStore struct {
 	storage.TokenFamilyRevocationStore
 	storage.TokenMetadataStore
 	storage.TokenMetadataGetter
+}
+
+type lockingLegacyLayoutStore struct {
+	legacyLayoutStore
 	storage.ProviderRefreshLockStore
 }
 
@@ -125,9 +129,11 @@ func TestRefreshTokenReuse_LegacyLayoutRevokesFamilyGrantOnly(t *testing.T) {
 	ctx := context.Background()
 	mem := memory.New()
 	t.Cleanup(mem.Stop)
-	store := legacyLayoutStore{
-		Combined: mem, RefreshTokenFamilyStore: mem, TokenRevocationStore: mem,
-		TokenFamilyRevocationStore: mem, TokenMetadataStore: mem, TokenMetadataGetter: mem,
+	store := lockingLegacyLayoutStore{
+		legacyLayoutStore: legacyLayoutStore{
+			Combined: mem, RefreshTokenFamilyStore: mem, TokenRevocationStore: mem,
+			TokenFamilyRevocationStore: mem, TokenMetadataStore: mem, TokenMetadataGetter: mem,
+		},
 		ProviderRefreshLockStore: mem,
 	}
 	provider := mock.NewProvider()

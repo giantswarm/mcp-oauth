@@ -98,9 +98,12 @@ func TestValidateToken_ExpiredTokenRefreshTimeout(t *testing.T) {
 			require.NoError(t, mem.SaveTokenMetadata(t.Context(), "issued-access-token", storage.TokenMetadata{
 				UserID: "user-1", ClientID: "client-1", TokenType: "access", Audience: "https://auth.example.com",
 			}))
-			return legacyLayoutStore{
-				Combined: mem, RefreshTokenFamilyStore: mem, TokenRevocationStore: mem,
-				TokenFamilyRevocationStore: mem, TokenMetadataStore: mem, TokenMetadataGetter: mem,
+			return lockingLegacyLayoutStore{
+				legacyLayoutStore: legacyLayoutStore{
+					Combined: mem, RefreshTokenFamilyStore: mem, TokenRevocationStore: mem,
+					TokenFamilyRevocationStore: mem, TokenMetadataStore: mem, TokenMetadataGetter: mem,
+				},
+				ProviderRefreshLockStore: mem,
 			}
 		}},
 	}
@@ -167,9 +170,12 @@ func TestValidateToken_ExpiredTokenRefreshAfterDeadlineFiresHandler(t *testing.T
 		}},
 		{"legacy layout", func(t *testing.T, mem *memory.Store, expired *oauth2.Token) storage.TokenStore {
 			require.NoError(t, mem.SaveToken(t.Context(), "issued-access-token", expired))
-			return legacyLayoutStore{
-				Combined: mem, RefreshTokenFamilyStore: mem, TokenRevocationStore: mem,
-				TokenFamilyRevocationStore: mem, TokenMetadataStore: mem, TokenMetadataGetter: mem,
+			return lockingLegacyLayoutStore{
+				legacyLayoutStore: legacyLayoutStore{
+					Combined: mem, RefreshTokenFamilyStore: mem, TokenRevocationStore: mem,
+					TokenFamilyRevocationStore: mem, TokenMetadataStore: mem, TokenMetadataGetter: mem,
+				},
+				ProviderRefreshLockStore: mem,
 			}
 		}},
 	}

@@ -55,7 +55,7 @@ type GrantStore interface {
 
 	// CompareAndSwap stores next for key only while key holds old. Otherwise
 	// it changes nothing and returns the grant key holds, nil when it holds
-	// none.
+	// none. A nil old inserts only when the key is absent.
 	CompareAndSwap(ctx context.Context, key GrantKey, old, next []byte, ttl time.Duration) (current []byte, swapped bool, err error)
 
 	// CompareAndDelete deletes the grant for key only while key holds

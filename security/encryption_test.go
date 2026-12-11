@@ -771,6 +771,8 @@ func TestDerivedKeysArePinned(t *testing.T) {
 	require.NoError(t, err)
 	clientSecretEncryptionKey, err := ClientSecretEncryptionKey("registration-access-token", issuer, "client-1")
 	require.NoError(t, err)
+	thirdPartyGrantKey, err := ThirdPartyGrantKey([]byte(encryptionKey))
+	require.NoError(t, err)
 
 	for info, tc := range map[string]struct {
 		key  []byte
@@ -779,12 +781,14 @@ func TestDerivedKeysArePinned(t *testing.T) {
 		infoRequestState:       {requestStateKey.Secret, "70b9bcfdee18a2b6b2b1f532745ff316afb173fd1ce28e22efce1702911de0d1"},    // gitleaks:allow -- a test value
 		infoConsentCookie:      {consentCookieKey, "4550bf15d3ddb1a250197423e4ff8e199f1fd9317bcbb4ef150e8fc2a8f70ad1"},          // gitleaks:allow -- a test value
 		infoClientSecretPrefix: {clientSecretEncryptionKey, "7f5c43bd948a914d514063d02a956e489c10398eb61385043c534079ee363f5e"}, // gitleaks:allow -- a test value
+		infoThirdPartyGrant:    {thirdPartyGrantKey.Secret, "654c302ab62b7415277d3106d3473830b8cce747b4b766f1632c278130b68c7a"}, // gitleaks:allow -- a test value
 	} {
 		t.Run(info, func(t *testing.T) {
 			require.Equal(t, tc.want, hex.EncodeToString(tc.key))
 		})
 	}
 	require.Equal(t, KeyID(requestStateKey.Secret), requestStateKey.ID)
+	require.Equal(t, KeyID(thirdPartyGrantKey.Secret), thirdPartyGrantKey.ID)
 }
 
 func TestClientSecretEncryptionKeyRequiresARegistrationAccessToken(t *testing.T) {

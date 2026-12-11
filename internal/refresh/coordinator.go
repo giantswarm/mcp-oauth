@@ -63,7 +63,7 @@ type Config[K fmt.Stringer, V any] struct {
 	// request: it changed since the caller observed it, or it does not
 	// expire soon. observed is the zero value when the caller saw nothing.
 	// Required.
-	Usable func(stored, observed V) bool
+	Usable func(key K, stored, observed V) bool
 
 	// WaitTimeout bounds a call to Token, and the refresh request and write
 	// that follow it. Required.
@@ -210,7 +210,7 @@ func (c *Coordinator[K, V]) run(ctx context.Context, key K, observed V, detached
 			var zero V
 			return zero, ErrEntryNotFound
 		}
-		if c.config.Usable(stored, observed) {
+		if c.config.Usable(key, stored, observed) {
 			c.config.Logger.Debug("Adopted a value refreshed by another replica", "key", key)
 			return stored, nil
 		}
@@ -238,7 +238,7 @@ func (c *Coordinator[K, V]) loadOrRefresh(ctx context.Context, key K, observed V
 	if version == "" {
 		return zero, ErrEntryNotFound
 	}
-	if c.config.Usable(stored, observed) {
+	if c.config.Usable(key, stored, observed) {
 		c.config.Logger.Debug("Stored value already usable, skipping the refresh request", "key", key)
 		return stored, nil
 	}
@@ -266,26 +266,35 @@ func (c *Coordinator[K, V]) loadOrRefresh(ctx context.Context, key K, observed V
 }
 
 func (c *Coordinator[K, V]) storeRefreshResult(ctx context.Context, key K, version string, next V) (V, error) {
+	current, currentVersion, swapped, err := c.compareAndSwap(ctx, key, version, next)
+	if err != nil {
+		var zero V
+		return zero, err
+	}
+	return c.storedRefreshResult(key, current, currentVersion, swapped)
+}
+
+func (c *Coordinator[K, V]) compareAndSwap(ctx context.Context, key K, version string, next V) (V, string, bool, error) {
 	var zero V
 	if err := ctx.Err(); err != nil {
-		return zero, err
+		return zero, "", false, err
 	}
 	delay := min(c.config.PollInterval, time.Second)
 	for {
 		current, currentVersion, swapped, err := c.config.Store.CompareAndSwap(ctx, key, version, next)
 		if err == nil {
-			return c.storedRefreshResult(key, current, currentVersion, swapped)
+			return current, currentVersion, swapped, nil
 		}
 		if c.config.IsRetryableWriteError == nil || !c.config.IsRetryableWriteError(err) {
-			return zero, err
+			return zero, "", false, err
 		}
 		select {
 		case <-ctx.Done():
-			return zero, err
+			return zero, "", false, err
 		case <-time.After(delay):
 		}
 		if ctx.Err() != nil {
-			return zero, err
+			return zero, "", false, err
 		}
 		delay = 2 * min(delay, time.Second/2)
 	}

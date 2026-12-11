@@ -352,19 +352,12 @@ func (s *Server) validateProviderStateParameter(state string) error {
 	return nil
 }
 
-// isValidPKCEVerifierChar checks if a character is valid for PKCE code verifier
-// RFC 7636: code_verifier can only contain [A-Z] / [a-z] / [0-9] / "-" / "." / "_" / "~"
-func isValidPKCEVerifierChar(ch rune) bool {
-	return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') ||
-		ch == '-' || ch == '.' || ch == '_' || ch == '~'
-}
-
 // validateCodeVerifierFormat validates the format of a PKCE code verifier
 func validateCodeVerifierFormat(verifier string) error {
 	if verifier == "" {
 		return fmt.Errorf("code_verifier is required when code_challenge is present")
 	}
-	return validatePKCEStringFormat("code_verifier", verifier)
+	return helpers.ValidatePKCEStringFormat("code_verifier", verifier)
 }
 
 // validateCodeChallengeFormat checks a code challenge against the shape RFC
@@ -373,7 +366,7 @@ func validateCodeVerifierFormat(verifier string) error {
 // because the base64 decoder skips CR and LF, even in strict mode.
 func validateCodeChallengeFormat(challenge, method string) error {
 	if method == PKCEMethodPlain {
-		return validatePKCEStringFormat("code_challenge", challenge)
+		return helpers.ValidatePKCEStringFormat("code_challenge", challenge)
 	}
 	if len(challenge) != base64.RawURLEncoding.EncodedLen(sha256.Size) {
 		return errMalformedS256Challenge
@@ -386,21 +379,6 @@ func validateCodeChallengeFormat(challenge, method string) error {
 }
 
 var errMalformedS256Challenge = errors.New("an S256 code_challenge must be the 43-character unpadded base64url encoding of a SHA-256 hash (RFC 7636)")
-
-func validatePKCEStringFormat(name, value string) error {
-	if len(value) < MinCodeVerifierLength {
-		return fmt.Errorf("%s must be at least %d characters (RFC 7636)", name, MinCodeVerifierLength)
-	}
-	if len(value) > MaxCodeVerifierLength {
-		return fmt.Errorf("%s must be at most %d characters (RFC 7636)", name, MaxCodeVerifierLength)
-	}
-	for _, ch := range value {
-		if !isValidPKCEVerifierChar(ch) {
-			return fmt.Errorf("%s contains invalid characters (must be [A-Za-z0-9-._~])", name)
-		}
-	}
-	return nil
-}
 
 // computePKCEChallenge computes the challenge from verifier using the specified method
 func (s *Server) computePKCEChallenge(verifier, method string) (string, error) {

@@ -136,7 +136,16 @@ func TestThirdPartyGrantStore_BackendParity(t *testing.T) {
 				_, err = grants.Get(ctx, alice)
 				require.ErrorIs(t, err, thirdparty.ErrGrantNotFound)
 
-				require.NoError(t, grants.Save(ctx, alice, []byte("v1"), 0))
+				current, swapped, err = grants.CompareAndSwap(ctx, alice, nil, []byte("v1"), 0)
+				require.NoError(t, err)
+				require.True(t, swapped)
+				require.Equal(t, []byte("v1"), current)
+
+				current, swapped, err = grants.CompareAndSwap(ctx, alice, nil, []byte("other-create"), 0)
+				require.NoError(t, err)
+				require.False(t, swapped)
+				require.Equal(t, []byte("v1"), current)
+
 				current, swapped, err = grants.CompareAndSwap(ctx, alice, []byte("v1"), []byte("v2"), time.Hour)
 				require.NoError(t, err)
 				require.True(t, swapped)
@@ -231,7 +240,8 @@ func TestThirdPartyGrantStore_BackendParity(t *testing.T) {
 				require.False(t, acquired, "only the holder releases")
 
 				require.NoError(t, grants.ReleaseRefreshLock(ctx, alice, lockValue))
-				_, acquired, err = grants.AcquireRefreshLock(ctx, alice, 50*time.Millisecond)
+				require.NoError(t, grants.Save(ctx, alice, []byte("before"), 0))
+				expiredLock, acquired, err := grants.AcquireRefreshLock(ctx, alice, 50*time.Millisecond)
 				require.NoError(t, err)
 				require.True(t, acquired)
 
@@ -239,6 +249,24 @@ func TestThirdPartyGrantStore_BackendParity(t *testing.T) {
 					_, acquired, err := grants.AcquireRefreshLock(ctx, alice, time.Minute)
 					return err == nil && acquired
 				}, 2*time.Second, 10*time.Millisecond, "a lock expires after its ttl")
+
+				current, swapped, err := grants.CompareAndSwap(ctx, alice, []byte("before"), []byte("successor"), 0)
+				require.NoError(t, err)
+				require.True(t, swapped)
+				require.Equal(t, []byte("successor"), current)
+
+				require.NoError(t, grants.ReleaseRefreshLock(ctx, alice, expiredLock))
+				_, acquired, err = grants.AcquireRefreshLock(ctx, alice, time.Minute)
+				require.NoError(t, err)
+				require.False(t, acquired)
+
+				current, swapped, err = grants.CompareAndSwap(ctx, alice, []byte("before"), []byte("late"), 0)
+				require.NoError(t, err)
+				require.False(t, swapped)
+				require.Equal(t, []byte("successor"), current)
+				deleted, err := grants.CompareAndDelete(ctx, alice, []byte("before"))
+				require.NoError(t, err)
+				require.False(t, deleted)
 			})
 		})
 	}

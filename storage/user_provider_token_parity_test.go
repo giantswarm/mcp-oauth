@@ -82,6 +82,13 @@ func TestUserProviderToken_BackendParity(t *testing.T) {
 				require.Equal(t, "id-token-jwt", got.Extra("id_token"))
 				require.WithinDuration(t, expiry, got.Expiry, time.Second,
 					"the shared entry must carry the provider's REAL expiry")
+
+				token.RefreshToken = "modified-input"
+				got.AccessToken = "modified-output"
+				snapshot, err := s.GetUserProviderToken(ctx, "user-a")
+				require.NoError(t, err)
+				require.Equal(t, "dex-at-1", snapshot.AccessToken)
+				require.Equal(t, "dex-rt-1", snapshot.RefreshToken)
 			})
 
 			t.Run("expired_entry_with_refresh_token_still_readable", func(t *testing.T) {

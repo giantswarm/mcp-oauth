@@ -124,6 +124,7 @@ const (
 	infoConsentCookieRoot   = "mcp-oauth consent root v1"
 	infoConsentCookie       = "mcp-oauth consent cookies v1"
 	infoRequestState        = "mcp-oauth requestState v1"
+	infoThirdPartyGrant     = "mcp-oauth third-party grant v1"
 	infoAccessTokenSigning  = "mcp-oauth access token signing key P-256 v1" //nolint:gosec // G101: an HKDF info label, not a credential
 	infoClientSecretPrefix  = "mcp-oauth client secret v1:"                 //nolint:gosec // G101: an HKDF info label, not a credential
 	infoClientAssertionRoot = "mcp-oauth client assertion root v1"
@@ -133,6 +134,21 @@ const (
 
 func deriveKey(secret, salt []byte, info string) ([]byte, error) {
 	return hkdf.Key(sha256.New, secret, salt, info, keySize)
+}
+
+// ThirdPartyGrantKey derives the key for third-party grants with HKDF-SHA256.
+func ThirdPartyGrantKey(encryptionKey []byte) (Key, error) {
+	if err := validateKeySize(encryptionKey); err != nil {
+		return Key{}, fmt.Errorf("encryption key: %w", err)
+	}
+	if err := ValidateKeyEntropy(encryptionKey); err != nil {
+		return Key{}, err
+	}
+	secret, err := deriveKey(encryptionKey, nil, infoThirdPartyGrant)
+	if err != nil {
+		return Key{}, fmt.Errorf("derive third-party grant key: %w", err)
+	}
+	return Key{ID: KeyID(secret), Secret: secret}, nil
 }
 
 // deriveP256Key derives a P-256 private key from secret: 40 bytes of HKDF
