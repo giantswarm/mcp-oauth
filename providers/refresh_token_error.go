@@ -3,6 +3,7 @@ package providers
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 
 	"golang.org/x/oauth2"
@@ -20,10 +21,12 @@ var ErrRefreshTokenRejected = errors.New("provider rejected refresh token")
 // is returned unchanged.
 func ClassifyRefreshError(err error, codes ...string) error {
 	var retrieveError *oauth2.RetrieveError
-	if !errors.As(err, &retrieveError) {
+	if !errors.As(err, &retrieveError) || retrieveError == nil || retrieveError.Response == nil {
 		return err
 	}
-	if retrieveError.ErrorCode == "invalid_grant" || slices.Contains(codes, retrieveError.ErrorCode) {
+	status := retrieveError.Response.StatusCode
+	if (status == http.StatusBadRequest && retrieveError.ErrorCode == "invalid_grant") ||
+		((status == http.StatusOK || status == http.StatusBadRequest) && slices.Contains(codes, retrieveError.ErrorCode)) {
 		return fmt.Errorf("%w: %w", ErrRefreshTokenRejected, err)
 	}
 	return err

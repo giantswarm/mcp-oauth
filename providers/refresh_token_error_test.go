@@ -27,6 +27,9 @@ func TestClassifyRefreshError(t *testing.T) {
 		{name: "invalid_client", err: retrieveError("invalid_client", http.StatusUnauthorized)},
 		{name: "server error", err: retrieveError("", http.StatusServiceUnavailable)},
 		{name: "rate limited", err: retrieveError("", http.StatusTooManyRequests)},
+		{name: "rate limited with provider code", err: retrieveError("bad_refresh_token", http.StatusTooManyRequests), codes: []string{"bad_refresh_token"}},
+		{name: "outage with invalid_grant", err: retrieveError("invalid_grant", http.StatusServiceUnavailable)},
+		{name: "missing HTTP response", err: &oauth2.RetrieveError{ErrorCode: "invalid_grant"}},
 		{name: "deadline", err: context.DeadlineExceeded},
 		{name: "nil", err: nil},
 	}

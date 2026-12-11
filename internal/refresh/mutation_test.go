@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/require"
 )
@@ -81,4 +82,41 @@ func TestDelete_OnlyDeletesTheVersionPassedToCallback(t *testing.T) {
 			require.Equal(t, test.wantStored, store.get("key"))
 		})
 	}
+}
+
+func TestUpdateOnce_PreparesOnceAndPreservesConcurrentWrites(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := newMemStore("key", "old")
+		writeFailure := errors.New("store unavailable")
+		store.writeErr, store.failedWrites = writeFailure, 1
+		locker := newMemLocker()
+		coordinator := newCoordinator(t, store, locker, func(context.Context, testKey, string) (string, error) {
+			t.Fatal("update sends no refresh request")
+			return "", nil
+		})
+		coordinator.config.IsRetryableWriteError = func(err error) bool { return errors.Is(err, writeFailure) }
+		calls := 0
+		result, err := coordinator.UpdateOnce(t.Context(), "key", func(ctx context.Context, current string, found bool) (string, error) {
+			calls++
+			require.True(t, found)
+			require.Equal(t, "old", current)
+			_, acquired, err := locker.Acquire(ctx, "key", testTTL)
+			require.NoError(t, err)
+			require.False(t, acquired)
+			return "new", nil
+		})
+		require.NoError(t, err)
+		require.Equal(t, "new", result)
+		require.Equal(t, 1, calls)
+		require.EqualValues(t, 2, store.writes.Load())
+
+		_, err = coordinator.UpdateOnce(t.Context(), "key", func(context.Context, string, bool) (string, error) {
+			calls++
+			store.set("key", "winner")
+			return "discarded", nil
+		})
+		require.ErrorIs(t, err, ErrVersionConflict)
+		require.Equal(t, "winner", store.get("key"))
+		require.Equal(t, 2, calls)
+	})
 }

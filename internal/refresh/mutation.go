@@ -46,6 +46,40 @@ func (c *Coordinator[K, V]) Update(ctx context.Context, key K, mutate func(ctx c
 	}
 }
 
+// UpdateOnce obtains a value once under the refresh lock and replaces only the
+// version read before prepare ran. Only the conditional write may be retried.
+func (c *Coordinator[K, V]) UpdateOnce(ctx context.Context, key K, prepare func(context.Context, V, bool) (V, error)) (V, error) {
+	var zero V
+	ctx, release, err := c.lockForMutation(ctx, key)
+	if err != nil {
+		return zero, err
+	}
+	defer release()
+
+	current, version, err := c.config.Store.Load(ctx, key)
+	if err != nil {
+		return zero, err
+	}
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
+	deadline, _ := ctx.Deadline()
+	workCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
+	defer cancel()
+	next, err := prepare(workCtx, current, version != "")
+	if err != nil {
+		return zero, err
+	}
+	current, _, swapped, err := c.compareAndSwap(workCtx, key, version, next)
+	if err != nil {
+		return zero, err
+	}
+	if !swapped {
+		return zero, ErrVersionConflict
+	}
+	return current, nil
+}
+
 // Delete runs before on the current value under the refresh lock, then
 // deletes only that version. A missing entry is already deleted. A nil
 // callback deletes without a provider operation.

@@ -39,6 +39,7 @@ These names describe implementation behavior.
 | `Store.CompareAndSwap` / `Store.CompareAndDelete` | Conditionally writes or deletes the expected version. A write conflict returns the current entry and its version |
 | `Locker.Acquire` / `Locker.Release` | Acquires an expiring lock and releases it only if the acquisition value still matches |
 | `Coordinator.Update` | Computes a replacement under the refresh lock and recomputes it from the current entry after a version conflict |
+| `Coordinator.UpdateOnce` | Prepares a replacement once under the refresh lock. Retries only the conditional storage write |
 | `Coordinator.Delete` | Runs an optional provider operation under the refresh lock and conditionally deletes the version it used |
 | `Coordinator.AcquireLock` | Lets login writes on compatibility stores use the refresh lock |
 | `Usable` | Decides whether the stored value is acceptable relative to the caller's observation |

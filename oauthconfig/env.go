@@ -334,6 +334,14 @@ func NewEncryptorFromEnvWithPrefix(prefix string) (*security.Encryptor, error) {
 }
 
 func (env environment) encryptor(prefix string) (*security.Encryptor, error) {
+	key, err := env.encryptionKey(prefix)
+	if err != nil || key == nil {
+		return nil, err
+	}
+	return security.NewEncryptor(key)
+}
+
+func (env environment) encryptionKey(prefix string) ([]byte, error) {
 	raw, err := env.optionalSecret(prefix + "ENCRYPTION_KEY")
 	if err != nil {
 		return nil, err
@@ -345,7 +353,7 @@ func (env environment) encryptor(prefix string) (*security.Encryptor, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%sENCRYPTION_KEY: %w", prefix, err)
 	}
-	return security.NewEncryptor(key)
+	return key, nil
 }
 
 // decodeSymmetricKey decodes a 32-byte symmetric key from either base64 (the

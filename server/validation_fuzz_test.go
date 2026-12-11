@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"regexp"
 	"testing"
 )
 
@@ -41,6 +42,7 @@ func FuzzComputePKCEChallenge_S256(f *testing.F) {
 // length out of range, or a non-allowed character. Inputs that pass all
 // preconditions must validate successfully.
 func FuzzPKCEVerifierFormat(f *testing.F) {
+	validVerifier := regexp.MustCompile(`^[A-Za-z0-9._~-]{43,128}$`)
 	for _, seed := range []string{
 		"",
 		"x",
@@ -54,18 +56,8 @@ func FuzzPKCEVerifierFormat(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, verifier string) {
 		err := validateCodeVerifierFormat(verifier)
-		if err == nil {
-			return
+		if (err == nil) != validVerifier.MatchString(verifier) {
+			t.Fatalf("validateCodeVerifierFormat returned %v for %q", err, verifier)
 		}
-		// If an error was returned, at least one precondition must have failed.
-		if verifier == "" || len(verifier) < MinCodeVerifierLength || len(verifier) > MaxCodeVerifierLength {
-			return
-		}
-		for _, ch := range verifier {
-			if !isValidPKCEVerifierChar(ch) {
-				return
-			}
-		}
-		t.Fatalf("validateCodeVerifierFormat returned %v for a value that satisfies all preconditions: %q", err, verifier)
 	})
 }
