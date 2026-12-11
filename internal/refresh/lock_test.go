@@ -68,7 +68,7 @@ func TestAcquireLock(t *testing.T) {
 					require.False(t, acquired)
 				}
 				require.Zero(t, calls.Load())
-				require.Zero(t, store.saves.Load())
+				require.Zero(t, store.writes.Load())
 			})
 		})
 	}

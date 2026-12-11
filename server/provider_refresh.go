@@ -3,8 +3,12 @@ package server
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"time"
 
@@ -124,6 +128,9 @@ func (s *Server) coordinatedProviderToken(ctx context.Context, key providerToken
 	if errors.As(err, &storeErr) {
 		return nil, s.storageUnavailable(ctx, storeErr.operation, "", key.String(), storeErr.err)
 	}
+	if errors.Is(err, refresh.ErrEntryNotFound) {
+		return nil, fmt.Errorf("failed to read shared provider token: %w", storage.ErrTokenNotFound)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -138,13 +145,14 @@ func (s *Server) coordinatedProviderToken(ctx context.Context, key providerToken
 func (s *Server) providerTokenCoordinator() (*refresh.Coordinator[providerTokenKey, *oauth2.Token], error) {
 	s.providerRefreshOnce.Do(func() {
 		config := refresh.Config[providerTokenKey, *oauth2.Token]{
-			Store:        providerTokenStore{server: s},
-			Refresh:      s.sendProviderRefreshRequest,
-			Usable:       s.isProviderTokenFresh,
-			WaitTimeout:  providerRefreshWaitTimeout,
-			LockTTL:      providerRefreshLockTTL,
-			PollInterval: providerRefreshPollInterval,
-			Logger:       s.Logger,
+			Store:                 providerTokenStore{server: s},
+			Refresh:               s.sendProviderRefreshRequest,
+			IsRetryableWriteError: isRetryableProviderTokenWriteError,
+			Usable:                s.isProviderTokenFresh,
+			WaitTimeout:           providerRefreshWaitTimeout,
+			LockTTL:               providerRefreshLockTTL,
+			PollInterval:          providerRefreshPollInterval,
+			Logger:                s.Logger,
 		}
 		if locker, ok := s.providerRefreshLocker(); ok {
 			config.Locker = providerRefreshLock{locker: locker}
@@ -155,7 +163,7 @@ func (s *Server) providerTokenCoordinator() (*refresh.Coordinator[providerTokenK
 }
 
 // sendProviderRefreshRequest sends the refresh request for the stored
-// provider token. RFC 6749 section 5.1: the previous refresh token is carried
+// provider token. RFC 6749 section 6: the previous refresh token is carried
 // forward when the provider omits a new one, since an empty refresh token on
 // the shared entry would break every session of the user.
 func (s *Server) sendProviderRefreshRequest(ctx context.Context, _ providerTokenKey, stored *oauth2.Token) (*oauth2.Token, error) {
@@ -201,20 +209,29 @@ type providerTokenStorageError struct {
 func (e *providerTokenStorageError) Error() string { return e.operation + ": " + e.err.Error() }
 func (e *providerTokenStorageError) Unwrap() error { return e.err }
 
-// providerTokenStore reads and writes provider token entries for the
-// coordinator. It saves unconditionally: the refresh lock is the only guard
-// against a concurrent write.
+func isRetryableProviderTokenWriteError(err error) bool {
+	var storageErr *providerTokenStorageError
+	return errors.As(err, &storageErr) && storage.IsTransientError(storageErr.err)
+}
+
+// providerTokenStore compares the stored token under the refresh lock.
+// The comparison and write are separate backend operations. A writer
+// outside the lock or a holder that outlives it can still interleave.
 type providerTokenStore struct{ server *Server }
 
-func (p providerTokenStore) Load(ctx context.Context, key providerTokenKey) (*oauth2.Token, error) {
+func (p providerTokenStore) Load(ctx context.Context, key providerTokenKey) (*oauth2.Token, string, error) {
 	token, err := p.load(ctx, key)
+	if errors.Is(err, storage.ErrTokenNotFound) {
+		return nil, "", nil
+	}
 	if storage.IsTransientError(err) {
-		return nil, &providerTokenStorageError{operation: "read shared provider token", err: err}
+		return nil, "", &providerTokenStorageError{operation: "read shared provider token", err: err}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("failed to read shared provider token: %w", err)
+		return nil, "", fmt.Errorf("failed to read shared provider token: %w", err)
 	}
-	return token, nil
+	version, err := providerTokenVersion(token)
+	return token, version, err
 }
 
 func (p providerTokenStore) load(ctx context.Context, key providerTokenKey) (*oauth2.Token, error) {
@@ -228,11 +245,64 @@ func (p providerTokenStore) load(ctx context.Context, key providerTokenKey) (*oa
 	return upts.GetUserProviderToken(ctx, key.userID)
 }
 
-func (p providerTokenStore) Save(ctx context.Context, key providerTokenKey, _, next *oauth2.Token) (*oauth2.Token, error) {
-	if err := p.save(ctx, key, next); err != nil {
-		return nil, &providerTokenStorageError{operation: "save refreshed provider token", err: err}
+func (p providerTokenStore) CompareAndSwap(ctx context.Context, key providerTokenKey, version string, next *oauth2.Token) (*oauth2.Token, string, bool, error) {
+	current, currentVersion, err := p.Load(ctx, key)
+	if err != nil || currentVersion != version {
+		return current, currentVersion, false, err
 	}
-	return next, nil
+	nextVersion, err := providerTokenVersion(next)
+	if err != nil {
+		return nil, "", false, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, "", false, err
+	}
+	if err := p.save(ctx, key, next); err != nil {
+		return nil, "", false, &providerTokenStorageError{operation: "save refreshed provider token", err: err}
+	}
+	return next, nextVersion, true, nil
+}
+
+func (p providerTokenStore) CompareAndDelete(ctx context.Context, key providerTokenKey, version string) (bool, error) {
+	if version == "" {
+		return false, nil
+	}
+	_, currentVersion, err := p.Load(ctx, key)
+	if err != nil || currentVersion != version {
+		return false, err
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if key.legacyTokenID != "" {
+		err = p.server.tokenStore.DeleteToken(ctx, key.legacyTokenID)
+	} else if store, unified := p.server.userProviderTokenStore(); unified {
+		err = store.DeleteUserProviderToken(ctx, key.userID)
+	} else {
+		err = errors.New("token store has no shared provider token entries")
+	}
+	if err != nil {
+		return false, &providerTokenStorageError{operation: "delete provider token", err: err}
+	}
+	return true, nil
+}
+
+func providerTokenVersion(token *oauth2.Token) (string, error) {
+	if token == nil {
+		return "", nil
+	}
+	digest := sha256.New()
+	var size [8]byte
+	// Length prefixes distinguish adjacent fields with the same concatenation.
+	for _, field := range []string{token.AccessToken, token.RefreshToken, token.TokenType, token.Expiry.UTC().Format(time.RFC3339Nano)} {
+		binary.BigEndian.PutUint64(size[:], uint64(len(field)))
+		_, _ = digest.Write(size[:])
+		_, _ = io.WriteString(digest, field)
+	}
+	if err := json.NewEncoder(digest).Encode(storage.ExtractTokenExtra(token)); err != nil {
+		return "", fmt.Errorf("encode provider token version: %w", err)
+	}
+	return hex.EncodeToString(digest.Sum(nil)), nil
 }
 
 func (p providerTokenStore) save(ctx context.Context, key providerTokenKey, next *oauth2.Token) error {

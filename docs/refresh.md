@@ -2,8 +2,9 @@
 
 `internal/refresh` coordinates refresh requests for tokens held by an OAuth
 client. The server uses it for provider tokens in the shared per-user layout
-and the legacy per-issued-token layout. It is an internal helper for reuse
-within mcp-oauth, including third-party token management.
+and for the legacy refresh-token grant. Legacy access-token validation still
+uses the existing per-access-token refresh path. The coordinator is internal
+to mcp-oauth and can also serve third-party token management.
 
 ## Protocol semantics
 
@@ -29,15 +30,19 @@ MCP authorization, A2A task states, or token passthrough.
 
 ## Internal interfaces and names
 
-These are implementation names, not protocol terms:
+These names describe implementation behavior.
 
 | Name | Behavior |
 | --- | --- |
 | `Coordinator.Token(ctx, key, observed)` | Returns a stored value accepted by `Usable`, or refreshes and saves it |
-| `Store.Load` / `Store.Save` | Reads the entry and persists a refresh result before returning it; `Save` can compare the old value and return a concurrent writer's value |
+| `Store.Load` | Reads the entry and its opaque version. An empty version denotes an absent entry |
+| `Store.CompareAndSwap` / `Store.CompareAndDelete` | Conditionally writes or deletes the expected version. A write conflict returns the current entry and its version |
 | `Locker.Acquire` / `Locker.Release` | Acquires an expiring lock and releases it only if the acquisition value still matches |
+| `Coordinator.Update` | Computes a replacement under the refresh lock and recomputes it from the current entry after a version conflict |
+| `Coordinator.Delete` | Runs an optional provider operation under the refresh lock and conditionally deletes the version it used |
 | `Coordinator.AcquireLock` | Lets login writes use the same lock handling as refresh; login retains its bounded, best-effort policy |
 | `Usable` | Decides whether the stored value is acceptable relative to the caller's observation |
+| `IsRetryableWriteError` | Selects write errors eligible for another conditional write within the deadline |
 | `WaitTimeout` | Bounds each caller's wait and, separately, the detached refresh-and-save work |
 | `LockTTL` | Bounds the lifetime of an acquired lock |
 | `PollInterval` | Sets how often waiting callers check the lock and stored value |
@@ -51,7 +56,8 @@ or credentials exposed by `String`.
 
 ## Concurrency and failure limits
 
-- Callers in one process share in-flight work per key through `singleflight`.
+- Callers using a coordinator instance share in-flight work per key through
+  `singleflight`.
   Replicas serialize through the same `Locker`, then re-read the store so
   they can adopt an already refreshed value. Without a `Locker`, coordination
   is limited to one coordinator instance.
@@ -62,15 +68,20 @@ or credentials exposed by `String`.
   the refresh and 90% of `LockTTL` after starting acquisition. Acquisition and
   load latency consume that lock budget. `New` requires `LockTTL` to exceed
   `WaitTimeout`. Release uses its own bounded, detached context.
+- After a successful refresh response, temporary storage failures can retry
+  the conditional write with bounded backoff. Each attempt uses the original
+  version. A concurrent write wins, including a write whose acknowledgement
+  was lost. Deletion observed by the conditional write leaves the entry absent.
 - Context deadlines are cooperative. They cannot stop a stalled process or
   guarantee that an authorization server stops processing a sent request.
   A lost response or failed save can leave the client with an invalidated
   refresh token. There is no exactly-once or durable-persistence guarantee.
-- The provider store currently writes unconditionally under the lock.
-  Compare-and-swap is needed to prevent stale writes after lock expiry; it
-  still cannot undo a duplicate refresh request at the authorization server.
-  A store adapter must also preserve deletion when resolving a concurrent
-  write, rather than recreating a revoked entry.
+- The server compatibility adapter uses a digest of the stored token and
+  performs the comparison and write as separate backend operations. A writer
+  outside the lock or a holder that outlives it can interleave between those
+  operations. Atomic conditional writes in the provider store are required
+  to close that window. Login and revocation also need to share the
+  coordinator's mutation operations to serialize with refresh.
 
 Provider error classification, revocation, storage encryption, and audit events
 remain with their respective adapters. This helper neither deletes tokens nor

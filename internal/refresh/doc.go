@@ -9,7 +9,7 @@
 //
 // Refresh and save use a bounded context detached from caller cancellation.
 // Their deadline accounts for acquisition latency and precedes lock expiry.
+// The coordinator can retry a conditional write with the original version.
 // Callbacks must honor context. A process pause, a lost refresh response or
-// a failed save can still lose rotated credentials. Coordination provides
-// neither exactly-once refresh nor atomicity with the authorization server.
+// an exhausted write deadline can still lose rotated credentials.
 package refresh

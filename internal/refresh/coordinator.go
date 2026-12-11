@@ -10,15 +10,23 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
-// Store is where every replica reads and writes the value held for a key.
-type Store[K fmt.Stringer, V any] interface {
-	// Load returns the value stored for key.
-	Load(ctx context.Context, key K) (V, error)
+// ErrEntryNotFound means there is no value to refresh or adopt.
+var ErrEntryNotFound = errors.New("refresh: entry not found")
 
-	// Save stores next, the result of a refresh request sent for old. It
-	// returns the value callers get: next, or the value another replica
-	// stored first when the store compares old before writing.
-	Save(ctx context.Context, key K, old, next V) (V, error)
+// ErrVersionConflict means a conditional operation could no longer use the entry it read.
+var ErrVersionConflict = errors.New("refresh: entry version changed")
+
+// Store reads and conditionally replaces the value held for a key.
+// Versions are opaque and the empty version denotes an absent entry.
+type Store[K fmt.Stringer, V any] interface {
+	Load(ctx context.Context, key K) (value V, version string, err error)
+
+	// CompareAndSwap stores next only while key holds version. On a
+	// mismatch it returns the current entry, with swapped set to false.
+	CompareAndSwap(ctx context.Context, key K, version string, next V) (current V, currentVersion string, swapped bool, err error)
+
+	// CompareAndDelete deletes the entry only while it holds version.
+	CompareAndDelete(ctx context.Context, key K, version string) (deleted bool, err error)
 }
 
 // Locker gives one replica at a time the right to send the refresh request
@@ -46,6 +54,10 @@ type Config[K fmt.Stringer, V any] struct {
 	// Refresh sends the refresh request for the stored value and returns
 	// the new value. Its context is detached from every caller. Required.
 	Refresh func(ctx context.Context, key K, stored V) (V, error)
+
+	// IsRetryableWriteError reports whether a conditional write can be retried
+	// within the refresh deadline. Nil disables retries.
+	IsRetryableWriteError func(error) bool
 
 	// Usable reports whether stored can be returned without a refresh
 	// request: it changed since the caller observed it, or it does not
@@ -179,20 +191,24 @@ func (c *Coordinator[K, V]) run(ctx context.Context, key K, observed V, detached
 	}
 
 	for {
-		release, lockDeadline, acquired, err := c.tryLock(ctx, key)
+		release, workDeadline, acquired, err := c.tryLock(ctx, key)
 		if err != nil {
 			var zero V
 			return zero, err
 		}
 		if acquired {
 			defer release()
-			return c.loadOrRefresh(ctx, key, observed, lockDeadline, detached)
+			return c.loadOrRefresh(ctx, key, observed, workDeadline, detached)
 		}
 
-		stored, loadErr := c.config.Store.Load(ctx, key)
+		stored, version, loadErr := c.config.Store.Load(ctx, key)
 		if loadErr != nil {
 			var zero V
 			return zero, loadErr
+		}
+		if version == "" {
+			var zero V
+			return zero, ErrEntryNotFound
 		}
 		if c.config.Usable(stored, observed) {
 			c.config.Logger.Debug("Adopted a value refreshed by another replica", "key", key)
@@ -212,12 +228,15 @@ func (c *Coordinator[K, V]) run(ctx context.Context, key K, observed V, detached
 // Otherwise it sends the refresh request and stores the result, detached
 // from ctx: aborting once the request is sent could lose a rotated refresh
 // token that nobody stored. Their context expires WaitTimeout after the
-// request starts, or at lockDeadline when that is earlier and set.
-func (c *Coordinator[K, V]) loadOrRefresh(ctx context.Context, key K, observed V, lockDeadline time.Time, detached *bool) (V, error) {
+// request starts, or at workDeadline when that is earlier and set.
+func (c *Coordinator[K, V]) loadOrRefresh(ctx context.Context, key K, observed V, workDeadline time.Time, detached *bool) (V, error) {
 	var zero V
-	stored, err := c.config.Store.Load(ctx, key)
+	stored, version, err := c.config.Store.Load(ctx, key)
 	if err != nil {
 		return zero, err
+	}
+	if version == "" {
+		return zero, ErrEntryNotFound
 	}
 	if c.config.Usable(stored, observed) {
 		c.config.Logger.Debug("Stored value already usable, skipping the refresh request", "key", key)
@@ -227,14 +246,14 @@ func (c *Coordinator[K, V]) loadOrRefresh(ctx context.Context, key K, observed V
 	if err := ctx.Err(); err != nil {
 		return zero, err
 	}
-	if !lockDeadline.IsZero() && !time.Now().Before(lockDeadline) {
+	if !workDeadline.IsZero() && !time.Now().Before(workDeadline) {
 		return zero, context.DeadlineExceeded
 	}
 
 	*detached = true
 	deadline := time.Now().Add(c.config.WaitTimeout)
-	if !lockDeadline.IsZero() && lockDeadline.Before(deadline) {
-		deadline = lockDeadline
+	if !workDeadline.IsZero() && workDeadline.Before(deadline) {
+		deadline = workDeadline
 	}
 	refreshCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
 	defer cancel()
@@ -243,13 +262,42 @@ func (c *Coordinator[K, V]) loadOrRefresh(ctx context.Context, key K, observed V
 	if err != nil {
 		return zero, err
 	}
-	if err := refreshCtx.Err(); err != nil {
+	return c.storeRefreshResult(refreshCtx, key, version, next)
+}
+
+func (c *Coordinator[K, V]) storeRefreshResult(ctx context.Context, key K, version string, next V) (V, error) {
+	var zero V
+	if err := ctx.Err(); err != nil {
 		return zero, err
 	}
-	saved, err := c.config.Store.Save(refreshCtx, key, stored, next)
-	if err != nil {
-		return zero, err
+	delay := min(c.config.PollInterval, time.Second)
+	for {
+		current, currentVersion, swapped, err := c.config.Store.CompareAndSwap(ctx, key, version, next)
+		if err == nil {
+			return c.storedRefreshResult(key, current, currentVersion, swapped)
+		}
+		if c.config.IsRetryableWriteError == nil || !c.config.IsRetryableWriteError(err) {
+			return zero, err
+		}
+		select {
+		case <-ctx.Done():
+			return zero, err
+		case <-time.After(delay):
+		}
+		if ctx.Err() != nil {
+			return zero, err
+		}
+		delay = 2 * min(delay, time.Second/2)
 	}
-	c.config.Logger.Debug("Refreshed and stored", "key", key)
-	return saved, nil
+}
+
+func (c *Coordinator[K, V]) storedRefreshResult(key K, current V, version string, swapped bool) (V, error) {
+	if version == "" {
+		var zero V
+		return zero, ErrEntryNotFound
+	}
+	if swapped {
+		c.config.Logger.Debug("Refreshed and stored", "key", key)
+	}
+	return current, nil
 }

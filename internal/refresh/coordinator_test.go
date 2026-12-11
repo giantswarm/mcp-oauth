@@ -17,48 +17,85 @@ type testKey string
 
 func (k testKey) String() string { return string(k) }
 
-// memStore holds one string per key. Usable values differ from the observed
-// one; save hands out override when set, as a store that lost a
-// compare-and-swap would.
+// memStore changes the version on each stored value.
 type memStore struct {
-	mu        sync.Mutex
-	values    map[testKey]string
-	loadErr   error
-	loadDelay time.Duration
-	override  string
-	saves     atomic.Int32
+	mu            sync.Mutex
+	values        map[testKey]string
+	versions      map[testKey]string
+	sequence      int
+	loadErr       error
+	loadDelay     time.Duration
+	writeErr      error
+	failedWrites  int32
+	commitOnError bool
+	beforeWrite   func()
+	writes        atomic.Int32
 }
 
 func newMemStore(key testKey, value string) *memStore {
-	return &memStore{values: map[testKey]string{key: value}}
+	return &memStore{
+		values: map[testKey]string{key: value}, versions: map[testKey]string{key: "1"}, sequence: 1,
+	}
 }
 
-func (s *memStore) Load(_ context.Context, key testKey) (string, error) {
+func (s *memStore) Load(_ context.Context, key testKey) (string, string, error) {
 	time.Sleep(s.loadDelay)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.loadErr != nil {
-		return "", s.loadErr
+		return "", "", s.loadErr
 	}
-	return s.values[key], nil
+	return s.values[key], s.versions[key], nil
 }
 
-func (s *memStore) Save(_ context.Context, key testKey, _, next string) (string, error) {
+func (s *memStore) CompareAndSwap(_ context.Context, key testKey, version string, next string) (string, string, bool, error) {
+	if s.beforeWrite != nil {
+		s.beforeWrite()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.saves.Add(1)
-	if s.override != "" {
-		s.values[key] = s.override
-		return s.override, nil
+	attempt := s.writes.Add(1)
+	if s.versions[key] != version {
+		return s.values[key], s.versions[key], false, nil
 	}
-	s.values[key] = next
-	return next, nil
+	if attempt <= s.failedWrites {
+		if s.commitOnError {
+			s.setLocked(key, next)
+		}
+		return "", "", false, s.writeErr
+	}
+	s.setLocked(key, next)
+	return next, s.versions[key], true, nil
 }
 
 func (s *memStore) set(key testKey, value string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.setLocked(key, value)
+}
+
+func (s *memStore) setLocked(key testKey, value string) {
+	s.sequence++
 	s.values[key] = value
+	s.versions[key] = fmt.Sprint(s.sequence)
+}
+
+func (s *memStore) delete(key testKey) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.values, key)
+	delete(s.versions, key)
+}
+
+func (s *memStore) CompareAndDelete(_ context.Context, key testKey, version string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if version == "" || s.versions[key] != version {
+		return false, nil
+	}
+	delete(s.values, key)
+	delete(s.versions, key)
+	return true, nil
 }
 
 func (s *memStore) get(key testKey) string {
@@ -309,12 +346,15 @@ func TestToken_RefreshRequestEndsBeforeLockExpires(t *testing.T) {
 	})
 }
 
-func TestToken_EveryCallerGetsValueStoreHandsOut(t *testing.T) {
+func TestToken_AdoptsConcurrentWrite(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := newMemStore("k", "v1")
-		store.override = "v3"
 		var calls atomic.Int32
-		c := newCoordinator(t, store, newMemLocker(), countingRefresh(&calls, "v2"))
+		c := newCoordinator(t, store, newMemLocker(), func(context.Context, testKey, string) (string, error) {
+			calls.Add(1)
+			store.set("k", "v3")
+			return "v2", nil
+		})
 
 		const callers = 5
 		results := make(chan string, callers)
@@ -328,7 +368,112 @@ func TestToken_EveryCallerGetsValueStoreHandsOut(t *testing.T) {
 		for range callers {
 			require.Equal(t, "v3", <-results)
 		}
-		require.EqualValues(t, 1, store.saves.Load())
+		require.EqualValues(t, 1, store.writes.Load())
+		require.EqualValues(t, 1, calls.Load())
+		require.Equal(t, "v3", store.get("k"))
+	})
+}
+
+func TestToken_RetriesConditionalWriteWithoutRefreshingAgain(t *testing.T) {
+	writeFailure := errors.New("storage unavailable")
+	for _, test := range []struct {
+		name        string
+		retry       bool
+		committed   bool
+		failed      int32
+		writes      int32
+		wantErr     error
+		storedValue string
+	}{
+		{name: "temporary failure", retry: true, failed: 1, writes: 2, storedValue: "new"},
+		{name: "commit with lost response", retry: true, committed: true, failed: 1, writes: 2, storedValue: "new"},
+		{name: "terminal failure", failed: 1, writes: 1, wantErr: writeFailure, storedValue: "old"},
+		{name: "deadline exhausted", retry: true, failed: 1000, wantErr: context.DeadlineExceeded, storedValue: "old"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				store := newMemStore("key", "old")
+				store.writeErr = writeFailure
+				store.failedWrites = test.failed
+				store.commitOnError = test.committed
+				var calls atomic.Int32
+				coordinator := newCoordinator(t, store, newMemLocker(), countingRefresh(&calls, "new"))
+				coordinator.config.IsRetryableWriteError = func(err error) bool {
+					return test.retry && errors.Is(err, writeFailure)
+				}
+
+				value, err := coordinator.Token(t.Context(), "key", "old")
+				if test.wantErr != nil {
+					if errors.Is(test.wantErr, context.DeadlineExceeded) {
+						require.Error(t, err)
+						require.True(t, errors.Is(err, context.DeadlineExceeded) || errors.Is(err, writeFailure))
+					} else {
+						require.ErrorIs(t, err, test.wantErr)
+					}
+				} else {
+					require.NoError(t, err)
+					require.Equal(t, "new", value)
+				}
+				synctest.Wait()
+				require.Equal(t, test.storedValue, store.get("key"))
+				require.EqualValues(t, 1, calls.Load())
+				if test.writes != 0 {
+					require.Equal(t, test.writes, store.writes.Load())
+				} else {
+					require.Greater(t, store.writes.Load(), int32(1))
+					require.Less(t, store.writes.Load(), test.failed)
+				}
+			})
+		})
+	}
+}
+
+func TestToken_LeavesDeletedEntryAbsent(t *testing.T) {
+	store := newMemStore("key", "old")
+	coordinator := newCoordinator(t, store, newMemLocker(), func(context.Context, testKey, string) (string, error) {
+		store.delete("key")
+		return "new", nil
+	})
+	_, err := coordinator.Token(t.Context(), "key", "old")
+	require.ErrorIs(t, err, ErrEntryNotFound)
+	require.Empty(t, store.get("key"))
+	require.EqualValues(t, 1, store.writes.Load())
+}
+
+func TestToken_ExpiredHolderCannotOverwriteSuccessor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := newMemStore("key", "old")
+		locker := newMemLocker()
+		writeStarted := make(chan struct{})
+		resumeWrite := make(chan struct{})
+		var writesStarted atomic.Int32
+		store.beforeWrite = func() {
+			if writesStarted.Add(1) == 1 {
+				close(writeStarted)
+				<-resumeWrite
+			}
+		}
+		var calls atomic.Int32
+		first := newCoordinator(t, store, locker, countingRefresh(&calls, "stale"))
+		second := newCoordinator(t, store, locker, countingRefresh(&calls, "unexpected"))
+		firstError := make(chan error, 1)
+		go func() {
+			_, err := first.Token(t.Context(), "key", "old")
+			firstError <- err
+		}()
+		<-writeStarted
+		time.Sleep(testTTL)
+		require.ErrorIs(t, <-firstError, context.DeadlineExceeded)
+		value, err := second.Update(t.Context(), "key", func(context.Context, string, bool) (string, error) {
+			return "current", nil
+		})
+		require.NoError(t, err)
+		require.Equal(t, "current", value)
+		close(resumeWrite)
+		synctest.Wait()
+		require.Equal(t, "current", store.get("key"))
+		require.EqualValues(t, 2, store.writes.Load())
+		require.EqualValues(t, 1, calls.Load())
 	})
 }
 
@@ -456,7 +601,7 @@ func TestToken_CancelledBeforeRefreshSendsNoRequest(t *testing.T) {
 				time.Sleep(3 * time.Second)
 				synctest.Wait()
 				require.Zero(t, calls.Load())
-				require.Zero(t, store.saves.Load())
+				require.Zero(t, store.writes.Load())
 			})
 		})
 	}
@@ -492,9 +637,13 @@ func TestToken_StoreFailureWhileLockBusyIsReturned(t *testing.T) {
 
 type nilStore struct{}
 
-func (nilStore) Load(context.Context, testKey) (any, error) { return nil, nil }
-func (nilStore) Save(_ context.Context, _ testKey, _, next any) (any, error) {
-	return next, nil
+func (nilStore) Load(context.Context, testKey) (any, string, error) { return nil, "1", nil }
+func (nilStore) CompareAndSwap(_ context.Context, _ testKey, _ string, next any) (any, string, bool, error) {
+	return next, "2", true, nil
+}
+
+func (nilStore) CompareAndDelete(context.Context, testKey, string) (bool, error) {
+	return true, nil
 }
 
 func TestToken_NilInterfaceValue(t *testing.T) {
