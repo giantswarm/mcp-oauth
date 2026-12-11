@@ -426,6 +426,16 @@ type ProviderRefreshLockStore interface {
 	ReleaseProviderRefreshLock(ctx context.Context, userID, lockValue string) error
 }
 
+// VersionedUserProviderTokenStore atomically replaces or deletes shared
+// provider-token entries. Versions are opaque credentials for the
+// comparison and must not be logged. An empty version denotes an absent
+// entry and allows compare-and-swap to create it.
+type VersionedUserProviderTokenStore interface {
+	LoadUserProviderToken(ctx context.Context, userID string) (token *oauth2.Token, version string, err error)
+	CompareAndSwapUserProviderToken(ctx context.Context, userID, version string, next *oauth2.Token) (current *oauth2.Token, currentVersion string, swapped bool, err error)
+	CompareAndDeleteUserProviderToken(ctx context.Context, userID, version string) (deleted bool, err error)
+}
+
 // RefreshTokenFamilyMetadata contains metadata about a token family
 type RefreshTokenFamilyMetadata struct {
 	FamilyID   string

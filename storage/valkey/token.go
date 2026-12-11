@@ -115,19 +115,28 @@ func (s *Store) SaveToken(ctx context.Context, userID string, token *oauth2.Toke
 // evict the provider token while it can still be renewed, triggering false
 // positive reuse detection.
 func (s *Store) setTokenKeyWithDerivedTTL(ctx context.Context, key, data string, token *oauth2.Token) error {
+	ttl, err := s.providerTokenStorageTTL(token)
+	if err != nil {
+		return err
+	}
+	if ttl > 0 {
+		return s.client.Do(ctx, s.client.B().Set().Key(key).Value(data).Ex(ttl).Build()).Error()
+	}
+	return s.client.Do(ctx, s.client.B().Set().Key(key).Value(data).Build()).Error()
+}
+
+func (s *Store) providerTokenStorageTTL(token *oauth2.Token) (time.Duration, error) {
 	switch {
-	case token.RefreshToken != "" && s.refreshTokenTTL > 0:
-		return s.client.Do(ctx, s.client.B().Set().Key(key).Value(data).Ex(s.refreshTokenTTL).Build()).Error()
 	case token.RefreshToken != "":
-		return s.client.Do(ctx, s.client.B().Set().Key(key).Value(data).Build()).Error()
+		return s.refreshTokenTTL, nil
 	case !token.Expiry.IsZero():
 		ttl := calculateTTL(token.Expiry)
 		if ttl <= 0 {
-			return fmt.Errorf("token already expired")
+			return 0, fmt.Errorf("token already expired")
 		}
-		return s.client.Do(ctx, s.client.B().Set().Key(key).Value(data).Ex(ttl).Build()).Error()
+		return ttl, nil
 	default:
-		return s.client.Do(ctx, s.client.B().Set().Key(key).Value(data).Build()).Error()
+		return 0, nil
 	}
 }
 

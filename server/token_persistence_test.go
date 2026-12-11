@@ -52,6 +52,11 @@ func TestTokenGrant_WriteFailurePreservesGrant(t *testing.T) {
 								}
 							} else {
 								pair := fixture.login(t)
+								if legacy && operation == "save_token" {
+									// A fresh provider token isolates the writes that publish the issued pair.
+									err := fixture.store.SaveToken(t.Context(), pair.RefreshToken, testProviderToken())
+									require.NoError(t, err)
+								}
 								exchange = func() (*oauth2.Token, error) {
 									return fixture.srv.RefreshAccessToken(t.Context(), pair.RefreshToken, fixture.clientID)
 								}
@@ -86,6 +91,39 @@ func TestTokenGrant_WriteFailurePreservesGrant(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestRefreshAccessToken_RetriesLegacyProviderWriteAfterRotation(t *testing.T) {
+	fixture := newFaultyFixture(t, AccessTokenFormatOpaque)
+	useLegacyGrantStore(fixture)
+	pair := fixture.login(t)
+	providerToken := testProviderToken()
+	providerToken.Expiry = time.Now().Add(-time.Minute)
+	require.NoError(t, fixture.store.SaveToken(t.Context(), pair.RefreshToken, providerToken))
+
+	var refreshCalls atomic.Int32
+	fixture.provider.RefreshTokenFunc = func(context.Context, string) (*oauth2.Token, error) {
+		refreshCalls.Add(1)
+		return &oauth2.Token{
+			AccessToken: "rotated-provider-access", RefreshToken: "rotated-provider-refresh", Expiry: time.Now().Add(time.Hour),
+		}, nil
+	}
+	var writes atomic.Int32
+	fixture.faulty.Fail(storagemock.OnOperation("save_token", func(ctx context.Context, operation string) error {
+		if writes.Add(1) == 1 {
+			return storagemock.ConnectionRefused(ctx, operation)
+		}
+		return nil
+	}))
+
+	refreshed, err := fixture.srv.RefreshAccessToken(t.Context(), pair.RefreshToken, fixture.clientID)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, refreshCalls.Load())
+	for _, tokenID := range []string{refreshed.AccessToken, refreshed.RefreshToken} {
+		stored, err := fixture.store.GetToken(t.Context(), tokenID)
+		require.NoError(t, err)
+		require.Equal(t, "rotated-provider-refresh", stored.RefreshToken)
 	}
 }
 

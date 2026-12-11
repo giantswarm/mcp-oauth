@@ -70,6 +70,13 @@ func (s *callbackFailureStore) SaveUserProviderToken(ctx context.Context, userID
 	return s.Store.SaveUserProviderToken(ctx, userID, token)
 }
 
+func (s *callbackFailureStore) CompareAndSwapUserProviderToken(ctx context.Context, userID, version string, token *oauth2.Token) (*oauth2.Token, string, bool, error) {
+	if s.operation == "save_provider_token" {
+		return nil, "", false, s.failure
+	}
+	return s.Store.CompareAndSwapUserProviderToken(ctx, userID, version, token)
+}
+
 func (s *callbackFailureStore) SaveAuthorizationCode(ctx context.Context, code *storage.AuthorizationCode) error {
 	if s.operation == "save_code" {
 		return s.failure
@@ -82,6 +89,13 @@ func (s *callbackFailureStore) GetUserProviderToken(ctx context.Context, userID 
 		return nil, s.failure
 	}
 	return s.Store.GetUserProviderToken(ctx, userID)
+}
+
+func (s *callbackFailureStore) LoadUserProviderToken(ctx context.Context, userID string) (*oauth2.Token, string, error) {
+	if s.operation == "read_provider_token" {
+		return nil, "", s.failure
+	}
+	return s.Store.LoadUserProviderToken(ctx, userID)
 }
 
 func (s *callbackFailureStore) AcquireProviderRefreshLock(ctx context.Context, userID string, ttl time.Duration) (string, bool, error) {
@@ -291,7 +305,11 @@ func TestCallbackTokenPersistenceRedaction(t *testing.T) {
 			redirect := flow.post(consentID(t, page), "approve", nil)
 			store.operation, store.failure = operation, errors.New(sensitive)
 			response := flow.callback(redirect)
-			require.Equal(t, http.StatusFound, response.Code, response.Body.String())
+			status := http.StatusFound
+			if operation == "read_provider_token" {
+				status = http.StatusServiceUnavailable
+			}
+			require.Equal(t, status, response.Code, response.Body.String())
 			require.NotContains(t, logs.String(), sensitive)
 			require.NotContains(t, logs.String(), userID)
 		})

@@ -30,6 +30,37 @@ func TestUserProviderToken_BackendParity(t *testing.T) {
 
 	for _, b := range backends {
 		t.Run(b.name, func(t *testing.T) {
+			t.Run("conditional_writes_preserve_replacements_and_deletions", func(t *testing.T) {
+				backend := b.factory(t)
+				store, ok := backend.(storage.VersionedUserProviderTokenStore)
+				require.True(t, ok)
+				ctx := t.Context()
+				token := &oauth2.Token{AccessToken: "access", RefreshToken: "refresh"}
+				_, initialVersion, swapped, err := store.CompareAndSwapUserProviderToken(ctx, "user", "", token)
+				require.NoError(t, err)
+				require.True(t, swapped)
+				require.NotEmpty(t, initialVersion)
+
+				require.NoError(t, requireUserProviderTokenStore(t, backend).SaveUserProviderToken(ctx, "user", token))
+				current, newerVersion, swapped, err := store.CompareAndSwapUserProviderToken(ctx, "user", initialVersion, token)
+				require.NoError(t, err)
+				require.False(t, swapped)
+				require.Equal(t, token.RefreshToken, current.RefreshToken)
+				require.NotEqual(t, initialVersion, newerVersion)
+				deleted, err := store.CompareAndDeleteUserProviderToken(ctx, "user", initialVersion)
+				require.NoError(t, err)
+				require.False(t, deleted)
+				deleted, err = store.CompareAndDeleteUserProviderToken(ctx, "user", newerVersion)
+				require.NoError(t, err)
+				require.True(t, deleted)
+
+				current, version, swapped, err := store.CompareAndSwapUserProviderToken(ctx, "user", newerVersion, token)
+				require.NoError(t, err)
+				require.False(t, swapped)
+				require.Nil(t, current)
+				require.Empty(t, version)
+			})
+
 			t.Run("shared_entry_roundtrip_preserves_fields", func(t *testing.T) {
 				s := requireUserProviderTokenStore(t, b.factory(t))
 				ctx := t.Context()

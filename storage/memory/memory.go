@@ -64,9 +64,10 @@ type Store struct {
 
 	// Shared per-user provider token + token → user references
 	// (storage.UserProviderTokenStore). See provider_token.go.
-	userProviderTokens       map[string]*oauth2.Token // user ID -> shared provider token
-	providerTokenRefs        map[string]string        // access/refresh token -> user ID
-	providerTokenRefExpiries map[string]time.Time     // access/refresh token -> ref expiry
+	userProviderTokens       map[string]providerTokenEntry
+	providerTokenVersion     uint64
+	providerTokenRefs        map[string]string    // access/refresh token -> user ID
+	providerTokenRefExpiries map[string]time.Time // access/refresh token -> ref expiry
 
 	// Per-user provider-refresh single-flight lock
 	// (storage.ProviderRefreshLockStore). See refresh_lock.go.
@@ -186,7 +187,7 @@ func New(opts ...Option) *Store {
 	s := &Store{
 		tokens:                     make(map[string]*oauth2.Token),
 		userInfo:                   make(map[string]*storage.UserInfo),
-		userProviderTokens:         make(map[string]*oauth2.Token),
+		userProviderTokens:         make(map[string]providerTokenEntry),
 		providerTokenRefs:          make(map[string]string),
 		providerTokenRefExpiries:   make(map[string]time.Time),
 		providerRefreshLocks:       make(refreshLocks[string]),

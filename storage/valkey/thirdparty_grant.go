@@ -1,7 +1,6 @@
 package valkey
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -108,30 +107,6 @@ func (g thirdPartyGrantStore) Save(ctx context.Context, key thirdparty.GrantKey,
 	return nil
 }
 
-// luaScriptCompareAndSwapGrant replaces a grant only while it holds the
-// expected value, in one atomic script, and otherwise returns the value it
-// holds.
-//
-// KEYS[1] = grant key, ARGV[1] = expected value, ARGV[2] = new value,
-// ARGV[3] = TTL in milliseconds, 0 for none.
-// Returns {1} when swapped, {0, current} when the key holds another value,
-// {0} when it holds none.
-const luaScriptCompareAndSwapGrant = `
-local current = redis.call('GET', KEYS[1])
-if current == ARGV[1] then
-    if tonumber(ARGV[3]) > 0 then
-        redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
-    else
-        redis.call('SET', KEYS[1], ARGV[2])
-    end
-    return {1}
-end
-if current then
-    return {0, current}
-end
-return {0}
-`
-
 func (g thirdPartyGrantStore) CompareAndSwap(ctx context.Context, key thirdparty.GrantKey, old, next []byte, ttl time.Duration) (current []byte, swapped bool, err error) {
 	op := g.store.startTracedOp(ctx, "compare_and_swap_third_party_grant")
 	defer op.end(&err)
@@ -143,33 +118,14 @@ func (g thirdPartyGrantStore) CompareAndSwap(ctx context.Context, key thirdparty
 	if err = validateSealedGrant(next, ttl); err != nil {
 		return nil, false, err
 	}
-	var millis int64
-	if ttl > 0 {
-		millis = max(ttl.Milliseconds(), 1)
-	}
-	result, err := g.store.client.Do(op.ctx, g.store.client.B().Eval().Script(luaScriptCompareAndSwapGrant).
-		Numkeys(1).Key(grantKey).
-		Arg(vk.BinaryString(old), vk.BinaryString(next), fmt.Sprint(millis)).
-		Build()).ToArray()
+	stored, swapped, err := g.store.compareAndSwap(op.ctx, grantKey, string(old), string(next), ttl, false)
 	if err != nil {
 		return nil, false, fmt.Errorf("failed to compare and swap third-party grant: %w", err)
 	}
-	if len(result) == 0 {
-		return nil, false, errors.New("failed to compare and swap third-party grant: empty script result")
+	if stored == "" {
+		return nil, swapped, nil
 	}
-	if status, statusErr := result[0].AsInt64(); statusErr != nil {
-		return nil, false, fmt.Errorf("failed to compare and swap third-party grant: %w", statusErr)
-	} else if status == 1 {
-		return bytes.Clone(next), true, nil
-	}
-	if len(result) < 2 {
-		return nil, false, nil
-	}
-	current, err = result[1].AsBytes()
-	if err != nil {
-		return nil, false, fmt.Errorf("failed to compare and swap third-party grant: %w", err)
-	}
-	return current, false, nil
+	return []byte(stored), swapped, nil
 }
 
 func (g thirdPartyGrantStore) CompareAndDelete(ctx context.Context, key thirdparty.GrantKey, expected []byte) (deleted bool, err error) {

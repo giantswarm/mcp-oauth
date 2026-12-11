@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/oauth2"
-
 	"github.com/giantswarm/mcp-oauth/internal/testutil"
 	"github.com/giantswarm/mcp-oauth/providers/mock"
 	"github.com/giantswarm/mcp-oauth/security"
@@ -280,17 +278,12 @@ func TestServer_AuditEventProviderRevocationThresholdExceeded(t *testing.T) {
 		return fmt.Errorf("provider revocation failed")
 	}
 
-	// Save 3 test tokens
+	seedProviderToken(t, store, "access_token_0", userID, testProviderToken())
 	for i := 0; i < 3; i++ {
 		tokenID := fmt.Sprintf("access_token_%d", i)
-		token := &oauth2.Token{
-			AccessToken: tokenID,
-			Expiry:      time.Now().Add(time.Hour),
-			TokenType:   "Bearer",
+		if err := store.SaveProviderTokenRef(ctx, tokenID, userID, time.Now().Add(time.Hour)); err != nil {
+			t.Fatal(err)
 		}
-		// Distinct user per token keeps a distinct shared provider entry,
-		// preserving the per-token provider revocation failure counting.
-		seedProviderToken(t, store, tokenID, "upt-"+tokenID, token)
 		if err := store.SaveTokenMetadata(ctx, tokenID, storage.TokenMetadata{UserID: userID, ClientID: clientID, TokenType: "access"}); err != nil {
 			t.Fatalf("SaveTokenMetadata() error = %v", err)
 		}
@@ -356,17 +349,12 @@ func TestServer_AuditEventProviderRevocationCompleteFailure(t *testing.T) {
 		return fmt.Errorf("provider revocation failed")
 	}
 
-	// Save 2 test tokens
+	seedProviderToken(t, store, "access_token_0", userID, testProviderToken())
 	for i := 0; i < 2; i++ {
 		tokenID := fmt.Sprintf("access_token_%d", i)
-		token := &oauth2.Token{
-			AccessToken: tokenID,
-			Expiry:      time.Now().Add(time.Hour),
-			TokenType:   "Bearer",
+		if err := store.SaveProviderTokenRef(ctx, tokenID, userID, time.Now().Add(time.Hour)); err != nil {
+			t.Fatal(err)
 		}
-		// Distinct user per token keeps a distinct shared provider entry,
-		// preserving the per-token provider revocation failure counting.
-		seedProviderToken(t, store, tokenID, "upt-"+tokenID, token)
 		if err := store.SaveTokenMetadata(ctx, tokenID, storage.TokenMetadata{UserID: userID, ClientID: clientID, TokenType: "access"}); err != nil {
 			t.Fatalf("SaveTokenMetadata() error = %v", err)
 		}

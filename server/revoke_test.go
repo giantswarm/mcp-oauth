@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -280,17 +281,8 @@ func TestServer_RevokeAllTokensProviderFailure(t *testing.T) {
 		Expiry:       time.Now().Add(time.Hour),
 		TokenType:    "Bearer",
 	}
-	token2 := &oauth2.Token{
-		AccessToken:  "access_token_2",
-		RefreshToken: "refresh_token_2",
-		Expiry:       time.Now().Add(time.Hour),
-		TokenType:    "Bearer",
-	}
-
-	// Distinct users keep distinct shared provider entries so both tokens'
-	// provider credentials are revoked (and counted) independently.
-	seedProviderToken(t, store, "access_token_1", "upt-access_token_1", token1)
-	seedProviderToken(t, store, "access_token_2", "upt-access_token_2", token2)
+	seedProviderToken(t, store, "access_token_1", userID, token1)
+	require.NoError(t, store.SaveProviderTokenRef(ctx, "access_token_2", userID, time.Now().Add(time.Hour)))
 
 	// Save metadata
 	if err := store.SaveTokenMetadata(ctx, "access_token_1", storage.TokenMetadata{UserID: userID, ClientID: clientID, TokenType: "access"}); err != nil {
@@ -321,9 +313,7 @@ func TestServer_RevokeAllTokensProviderFailure(t *testing.T) {
 	}
 
 	// Verify provider revocation was attempted
-	if revokeCallCount < 2 {
-		t.Errorf("Expected at least 2 provider revocation attempts (access + refresh tokens), got %d", revokeCallCount)
-	}
+	require.Equal(t, 2, revokeCallCount, "the shared access and refresh tokens are each revoked once")
 
 	t.Logf("Provider failure test passed: %d provider calls made, operation correctly failed due to 100%% failure rate", revokeCallCount)
 }
@@ -358,7 +348,7 @@ func TestServer_RevokeAllTokensProviderTimeout(t *testing.T) {
 		TokenType:   "Bearer",
 	}
 
-	seedProviderToken(t, store, "access_token_timeout", "upt-access_token_timeout", token1)
+	seedProviderToken(t, store, "access_token_timeout", userID, token1)
 
 	if err := store.SaveTokenMetadata(ctx, "access_token_timeout", storage.TokenMetadata{UserID: userID, ClientID: clientID, TokenType: "access"}); err != nil {
 		t.Fatalf("SaveTokenMetadata() error = %v", err)
@@ -570,6 +560,15 @@ func TestServer_ConcurrentReuseAndRevocation(t *testing.T) {
 	t.Logf("This test verifies the TOCTOU fix - no races, panics, or deadlocks occurred")
 }
 
+func setupLegacyRevocationServer(t *testing.T) (*Server, *memory.Store, *mock.Provider) {
+	t.Helper()
+	server, store, provider := setupFlowTestServer(t)
+	server.tokenStore = legacyLayoutStore{
+		Combined: store, TokenRevocationStore: store, TokenMetadataGetter: store,
+	}
+	return server, store, provider
+}
+
 // TestServer_ProviderRevocationRetrySuccess tests that retry logic succeeds after transient failures
 func TestServer_ProviderRevocationRetrySuccess(t *testing.T) {
 	ctx := context.Background()
@@ -601,7 +600,7 @@ func TestServer_ProviderRevocationRetrySuccess(t *testing.T) {
 		TokenType:    "Bearer",
 	}
 
-	seedProviderToken(t, store, "access_token_retry", "upt-access_token_retry", token1)
+	seedProviderToken(t, store, "access_token_retry", userID, token1)
 	if err := store.SaveTokenMetadata(ctx, "access_token_retry", storage.TokenMetadata{UserID: userID, ClientID: clientID, TokenType: "access"}); err != nil {
 		t.Fatalf("SaveTokenMetadata() error = %v", err)
 	}
@@ -641,7 +640,7 @@ func TestServer_ProviderRevocationRetrySuccess(t *testing.T) {
 // TestServer_ProviderRevocationFailureThreshold tests that system fails when threshold is exceeded
 func TestServer_ProviderRevocationFailureThreshold(t *testing.T) {
 	ctx := context.Background()
-	srv, store, provider := setupFlowTestServer(t)
+	srv, store, provider := setupLegacyRevocationServer(t)
 
 	// Configure strict threshold: >50% must succeed
 	srv.Config.ProviderRevocationMaxRetries = 0 // No retries for faster test
@@ -670,9 +669,7 @@ func TestServer_ProviderRevocationFailureThreshold(t *testing.T) {
 			Expiry:      time.Now().Add(time.Hour),
 			TokenType:   "Bearer",
 		}
-		// Distinct user per token keeps a distinct shared provider entry,
-		// preserving the per-token provider revocation counting semantics.
-		seedProviderToken(t, store, tokenID, "upt-"+tokenID, token)
+		require.NoError(t, store.SaveToken(ctx, tokenID, token))
 		if err := store.SaveTokenMetadata(ctx, tokenID, storage.TokenMetadata{UserID: userID, ClientID: clientID, TokenType: "access"}); err != nil {
 			t.Fatalf("SaveTokenMetadata() error = %v", err)
 		}
@@ -700,7 +697,7 @@ func TestServer_ProviderRevocationFailureThreshold(t *testing.T) {
 // TestServer_ProviderRevocationWithinThreshold tests that system succeeds when within threshold
 func TestServer_ProviderRevocationWithinThreshold(t *testing.T) {
 	ctx := context.Background()
-	srv, store, provider := setupFlowTestServer(t)
+	srv, store, provider := setupLegacyRevocationServer(t)
 
 	// Configure threshold: >50% must succeed
 	srv.Config.ProviderRevocationMaxRetries = 0
@@ -729,9 +726,7 @@ func TestServer_ProviderRevocationWithinThreshold(t *testing.T) {
 			Expiry:      time.Now().Add(time.Hour),
 			TokenType:   "Bearer",
 		}
-		// Distinct user per token keeps a distinct shared provider entry,
-		// preserving the per-token provider revocation counting semantics.
-		seedProviderToken(t, store, tokenID, "upt-"+tokenID, token)
+		require.NoError(t, store.SaveToken(ctx, tokenID, token))
 		if err := store.SaveTokenMetadata(ctx, tokenID, storage.TokenMetadata{UserID: userID, ClientID: clientID, TokenType: "access"}); err != nil {
 			t.Fatalf("SaveTokenMetadata() error = %v", err)
 		}
@@ -786,7 +781,7 @@ func TestServer_ProviderRevocationExponentialBackoff(t *testing.T) {
 		Expiry:      time.Now().Add(time.Hour),
 		TokenType:   "Bearer",
 	}
-	seedProviderToken(t, store, "access_token_backoff", "upt-access_token_backoff", token1)
+	seedProviderToken(t, store, "access_token_backoff", userID, token1)
 	if err := store.SaveTokenMetadata(ctx, "access_token_backoff", storage.TokenMetadata{UserID: userID, ClientID: clientID, TokenType: "access"}); err != nil {
 		t.Fatalf("SaveTokenMetadata() error = %v", err)
 	}
@@ -856,7 +851,7 @@ func TestServer_ProviderRevocationContextCancellation(t *testing.T) {
 		Expiry:      time.Now().Add(time.Hour),
 		TokenType:   "Bearer",
 	}
-	seedProviderToken(t, store, "access_token_cancel", "upt-access_token_cancel", token1)
+	seedProviderToken(t, store, "access_token_cancel", userID, token1)
 	if err := store.SaveTokenMetadata(ctx, "access_token_cancel", storage.TokenMetadata{UserID: userID, ClientID: clientID, TokenType: "access"}); err != nil {
 		t.Fatalf("SaveTokenMetadata() error = %v", err)
 	}
@@ -909,7 +904,7 @@ func TestServer_ProviderRevocationContextCancellation(t *testing.T) {
 // P0 CRITICAL: Clarifies ambiguous behavior when failure rate equals threshold
 func TestServer_ProviderRevocationExactlyAtThreshold(t *testing.T) {
 	ctx := context.Background()
-	srv, store, provider := setupFlowTestServer(t)
+	srv, store, provider := setupLegacyRevocationServer(t)
 
 	// Set threshold to exactly 0.5 (50%)
 	srv.Config.ProviderRevocationFailureThreshold = 0.5
@@ -936,9 +931,7 @@ func TestServer_ProviderRevocationExactlyAtThreshold(t *testing.T) {
 			Expiry:      time.Now().Add(time.Hour),
 			TokenType:   "Bearer",
 		}
-		// Distinct user per token keeps a distinct shared provider entry,
-		// preserving the per-token provider revocation counting semantics.
-		seedProviderToken(t, store, tokenID, "upt-"+tokenID, token)
+		require.NoError(t, store.SaveToken(ctx, tokenID, token))
 		if err := store.SaveTokenMetadata(ctx, tokenID, storage.TokenMetadata{UserID: userID, ClientID: clientID, TokenType: "access"}); err != nil {
 			t.Fatalf("SaveTokenMetadata() error = %v", err)
 		}
@@ -1031,7 +1024,7 @@ func TestServer_ProviderRevocationSingleTokenFailure(t *testing.T) {
 		Expiry:      time.Now().Add(time.Hour),
 		TokenType:   "Bearer",
 	}
-	seedProviderToken(t, store, "access_token_single", "upt-access_token_single", token1)
+	seedProviderToken(t, store, "access_token_single", userID, token1)
 	if err := store.SaveTokenMetadata(ctx, "access_token_single", storage.TokenMetadata{UserID: userID, ClientID: clientID, TokenType: "access"}); err != nil {
 		t.Fatalf("SaveTokenMetadata() error = %v", err)
 	}
@@ -1124,7 +1117,7 @@ func TestServer_ProviderRevocationDifferentErrorTypes(t *testing.T) {
 				Expiry:      time.Now().Add(time.Hour),
 				TokenType:   "Bearer",
 			}
-			seedProviderToken(t, store, "access_token_errors", "upt-access_token_errors", token1)
+			seedProviderToken(t, store, "access_token_errors", userID, token1)
 			if err := store.SaveTokenMetadata(ctx, "access_token_errors", storage.TokenMetadata{UserID: userID, ClientID: clientID, TokenType: "access"}); err != nil {
 				t.Fatalf("SaveTokenMetadata() error = %v", err)
 			}
@@ -1154,7 +1147,7 @@ func TestServer_ProviderRevocationDifferentErrorTypes(t *testing.T) {
 // P2: Concurrency safety
 func TestServer_ConcurrentProviderRevocationCalls(t *testing.T) {
 	ctx := context.Background()
-	srv, store, provider := setupFlowTestServer(t)
+	srv, store, provider := setupLegacyRevocationServer(t)
 
 	srv.Config.ProviderRevocationMaxRetries = 0
 	srv.Config.ProviderRevocationTimeout = 5
@@ -1182,9 +1175,7 @@ func TestServer_ConcurrentProviderRevocationCalls(t *testing.T) {
 				Expiry:      time.Now().Add(time.Hour),
 				TokenType:   "Bearer",
 			}
-			// Distinct user per token keeps distinct shared provider entries,
-			// so all 10 provider revocation calls are preserved after dedupe.
-			seedProviderToken(t, store, tokenID, "upt-"+tokenID, token)
+			require.NoError(t, store.SaveToken(ctx, tokenID, token))
 			if err := store.SaveTokenMetadata(ctx, tokenID, storage.TokenMetadata{UserID: userID, ClientID: clientID, TokenType: "access"}); err != nil {
 				t.Fatalf("SaveTokenMetadata() error = %v", err)
 			}
@@ -1588,6 +1579,51 @@ func TestServer_RevokeAllTokensForUserClient_DeletesDeadSharedProviderEntry(t *t
 	_, err := store.GetUserProviderToken(ctx, userID)
 	require.ErrorIs(t, err, storage.ErrTokenNotFound,
 		"the shared provider entry must be deleted after its refresh token was revoked upstream")
+}
+
+func TestServer_RevokeAllTokensForUserClient_RevokesRotatedProviderToken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		srv, store, provider := setupFlowTestServer(t)
+		const userID, clientID, issuedToken = "user", "client", "issued-token"
+		observed := &oauth2.Token{AccessToken: "old-access", RefreshToken: "old-refresh", Expiry: time.Now().Add(-time.Minute)}
+		seedProviderToken(t, store, issuedToken, userID, observed)
+		require.NoError(t, store.SaveTokenMetadata(ctx, issuedToken, storage.TokenMetadata{
+			UserID: userID, ClientID: clientID, TokenType: "refresh",
+			IssuedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour),
+		}))
+		refreshStarted := make(chan struct{})
+		finishRefresh := make(chan struct{})
+		provider.RefreshTokenFunc = func(context.Context, string) (*oauth2.Token, error) {
+			close(refreshStarted)
+			<-finishRefresh
+			return &oauth2.Token{AccessToken: "new-access", RefreshToken: "new-refresh", Expiry: time.Now().Add(time.Hour)}, nil
+		}
+		revoked := make(chan string, 2)
+		provider.RevokeTokenFunc = func(_ context.Context, token string) error {
+			revoked <- token
+			return nil
+		}
+		refreshResult := make(chan error, 1)
+		go func() {
+			_, err := srv.refreshUserProviderToken(ctx, userID, observed)
+			refreshResult <- err
+		}()
+		<-refreshStarted
+		revokeResult := make(chan error, 1)
+		go func() {
+			revokeResult <- srv.RevokeAllTokensForUserClient(ctx, userID, clientID)
+		}()
+		synctest.Wait()
+		require.Empty(t, revoked)
+		close(finishRefresh)
+		require.NoError(t, <-refreshResult)
+		require.NoError(t, <-revokeResult)
+		require.Len(t, revoked, 2)
+		require.ElementsMatch(t, []string{"new-access", "new-refresh"}, []string{<-revoked, <-revoked})
+		_, err := store.GetUserProviderToken(ctx, userID)
+		require.ErrorIs(t, err, storage.ErrTokenNotFound)
+	})
 }
 
 // TestServer_RevokeAllTokensForUserClient_KeepsSharedEntryWhenUpstreamRevocationFails
