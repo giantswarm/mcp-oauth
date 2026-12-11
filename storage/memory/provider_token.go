@@ -65,8 +65,8 @@ func (s *Store) setUserProviderToken(userID string, token *oauth2.Token) string 
 
 // GetUserProviderToken returns the user's shared provider-token entry
 // (storage.UserProviderTokenStore).
-func (s *Store) GetUserProviderToken(ctx context.Context, userID string) (*oauth2.Token, error) {
-	token, version, err := s.LoadUserProviderToken(ctx, userID)
+func (s *Store) GetUserProviderToken(_ context.Context, userID string) (*oauth2.Token, error) {
+	token, version, err := s.loadUserProviderToken(userID)
 	if err != nil {
 		return nil, err
 	}
@@ -81,13 +81,17 @@ func (s *Store) GetUserProviderToken(ctx context.Context, userID string) (*oauth
 
 // LoadUserProviderToken returns the shared entry with its comparison version.
 func (s *Store) LoadUserProviderToken(ctx context.Context, userID string) (*oauth2.Token, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
+	return s.loadUserProviderToken(userID)
+}
+
+func (s *Store) loadUserProviderToken(userID string) (*oauth2.Token, string, error) {
 	s.mu.RLock()
 	encryptor := s.encryptor
 	entry := s.userProviderTokens[userID]
 	s.mu.RUnlock()
-	if err := ctx.Err(); err != nil {
-		return nil, "", err
-	}
 	return s.openUserProviderToken(entry, encryptor)
 }
 
