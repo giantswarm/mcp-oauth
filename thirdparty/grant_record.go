@@ -92,7 +92,7 @@ func (r grantRepository) CompareAndSwap(ctx context.Context, key grantKey, versi
 	// The same ciphertext can be the result of a write whose response was lost.
 	if swapped || bytes.Equal(current, next.sealed) {
 		if next.refreshed {
-			auditGrant(ctx, r.auditor, "grant_refreshed", GrantKey(key))
+			auditGrant(ctx, r.auditor, "grant_tokens_refreshed", GrantKey(key))
 		}
 		return next, string(next.sealed), true, nil
 	}

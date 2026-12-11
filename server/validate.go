@@ -84,26 +84,65 @@ func preserveRefreshToken(newToken *oauth2.Token, oldRefreshToken string) *oauth
 	return &clonedToken
 }
 
-// refreshProviderDuringValidation uses the paired refresh entry for legacy
-// token pairs so validation and the refresh grant use the same lock.
+// updateLegacyProviderTokenMappings keeps the access-token and refresh-token
+// copies in sync when the provider rotates the refresh token.
+func (s *Server) updateLegacyProviderTokenMappings(ctx context.Context, accessToken string, newProviderToken *oauth2.Token) {
+	if saveErr := s.tokenStore.SaveToken(ctx, accessToken, newProviderToken); saveErr != nil {
+		s.Logger.Warn("Failed to save refreshed provider token for access key", logKeyError, saveErr)
+	}
+	if pairedRT, ok := s.tokenPairs.Load(accessToken); ok {
+		if saveErr := s.tokenStore.SaveToken(ctx, pairedRT.(string), newProviderToken); saveErr != nil {
+			s.Logger.Warn("Failed to save refreshed provider token for refresh key", logKeyError, saveErr)
+		}
+	}
+}
+
+// refreshProviderDuringValidation refreshes the provider token backing an
+// issued access token during validation (both the proactive near-expiry path
+// and the reactive expired-token path).
+//
+// Unified layout: route through the per-user single-flight coordinator, which
+// deduplicates concurrent refreshes across the user's sessions (same-pod via
+// singleflight, cross-pod via the per-user lock) and persists the rotated
+// token to the shared entry under the lock — so this MUST NOT write it back.
+// The coordinator waits under the CALLER's ctx: a cancelled request stops
+// waiting promptly instead of polling out the refresh window, while the
+// winner's provider round-trip and write-back are detached inside the
+// coordinator, so one cancelled request
+// can neither abort nor poison the refresh the user's other sessions adopt.
+//
+// Legacy layout: a direct provider refresh, coalesced per access token so
+// concurrent validations of the same token hit the provider once, followed by
+// a write-back to the token copies. The refresh and its write-back are
+// detached from the caller and bounded by providerRefreshWaitTimeout: a
+// provider that rotates refresh tokens must never have its rotation dropped
+// because the caller stopped waiting. The caller waits under its own ctx.
 func (s *Server) refreshProviderDuringValidation(ctx context.Context, accessToken string, storedToken *oauth2.Token) (*oauth2.Token, error) {
 	if upts, unified := s.userProviderTokenStore(); unified {
 		return s.coordinatedRefreshByIssuedToken(ctx, upts, accessToken, storedToken)
 	}
-	key := providerTokenKey{legacyTokenID: accessToken}
-	if pairedRefreshToken, ok := s.tokenPairs.Load(accessToken); ok {
-		key.legacyTokenID = pairedRefreshToken.(string)
-		token, err := s.coordinatedProviderToken(ctx, key, storedToken)
-		if storage.IsNotFoundError(err) {
-			// The refresh grant can consume the paired entry after writing
-			// the rotated credential to the access entry.
-			if current, readErr := s.tokenStore.GetToken(ctx, accessToken); readErr == nil && legacyProviderTokenChanged(current, storedToken) {
-				return current, nil
-			}
+
+	ch := s.refreshGroup.DoChan(accessToken, func() (any, error) {
+		refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), providerRefreshWaitTimeout)
+		defer cancel()
+		newProviderToken, err := s.provider.RefreshToken(refreshCtx, storedToken.RefreshToken)
+		if err != nil {
+			return nil, err
 		}
-		return token, err
+		newProviderToken = preserveRefreshToken(newProviderToken, storedToken.RefreshToken)
+		s.updateLegacyProviderTokenMappings(refreshCtx, accessToken, newProviderToken)
+		return newProviderToken, nil
+	})
+
+	select {
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		return res.Val.(*oauth2.Token), nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("gave up waiting for in-flight provider refresh: %w", ctx.Err())
 	}
-	return s.coordinatedProviderToken(ctx, key, storedToken)
 }
 
 // fireTokenRefreshHandler invokes the registered TokenRefreshHandler (if any)

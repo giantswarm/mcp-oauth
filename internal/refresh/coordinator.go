@@ -63,7 +63,7 @@ type Config[K fmt.Stringer, V any] struct {
 	// request: it changed since the caller observed it, or it does not
 	// expire soon. observed is the zero value when the caller saw nothing.
 	// Required.
-	Usable func(key K, stored, observed V) bool
+	Usable func(stored, observed V) bool
 
 	// WaitTimeout bounds a call to Token, and the refresh request and write
 	// that follow it. Required.
@@ -210,7 +210,7 @@ func (c *Coordinator[K, V]) run(ctx context.Context, key K, observed V, detached
 			var zero V
 			return zero, ErrEntryNotFound
 		}
-		if c.config.Usable(key, stored, observed) {
+		if c.config.Usable(stored, observed) {
 			c.config.Logger.Debug("Adopted a value refreshed by another replica", "key", key)
 			return stored, nil
 		}
@@ -238,7 +238,7 @@ func (c *Coordinator[K, V]) loadOrRefresh(ctx context.Context, key K, observed V
 	if version == "" {
 		return zero, ErrEntryNotFound
 	}
-	if c.config.Usable(key, stored, observed) {
+	if c.config.Usable(stored, observed) {
 		c.config.Logger.Debug("Stored value already usable, skipping the refresh request", "key", key)
 		return stored, nil
 	}

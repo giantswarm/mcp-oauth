@@ -84,19 +84,19 @@ func TestDelete_OnlyDeletesTheVersionPassedToCallback(t *testing.T) {
 	}
 }
 
-func TestReplace_PreparesOnceAndPreservesConcurrentWrites(t *testing.T) {
+func TestUpdateOnce_PreparesOnceAndPreservesConcurrentWrites(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := newMemStore("key", "old")
 		writeFailure := errors.New("store unavailable")
 		store.writeErr, store.failedWrites = writeFailure, 1
 		locker := newMemLocker()
 		coordinator := newCoordinator(t, store, locker, func(context.Context, testKey, string) (string, error) {
-			t.Fatal("replace sends no refresh request")
+			t.Fatal("update sends no refresh request")
 			return "", nil
 		})
 		coordinator.config.IsRetryableWriteError = func(err error) bool { return errors.Is(err, writeFailure) }
 		calls := 0
-		result, err := coordinator.Replace(t.Context(), "key", func(ctx context.Context, current string, found bool) (string, error) {
+		result, err := coordinator.UpdateOnce(t.Context(), "key", func(ctx context.Context, current string, found bool) (string, error) {
 			calls++
 			require.True(t, found)
 			require.Equal(t, "old", current)
@@ -110,7 +110,7 @@ func TestReplace_PreparesOnceAndPreservesConcurrentWrites(t *testing.T) {
 		require.Equal(t, 1, calls)
 		require.EqualValues(t, 2, store.writes.Load())
 
-		_, err = coordinator.Replace(t.Context(), "key", func(context.Context, string, bool) (string, error) {
+		_, err = coordinator.UpdateOnce(t.Context(), "key", func(context.Context, string, bool) (string, error) {
 			calls++
 			store.set("key", "winner")
 			return "discarded", nil

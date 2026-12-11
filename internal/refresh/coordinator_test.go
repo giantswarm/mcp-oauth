@@ -160,7 +160,7 @@ func newCoordinator(t *testing.T, store *memStore, locker *memLocker, refresh fu
 	config := Config[testKey, string]{
 		Store:        store,
 		Refresh:      refresh,
-		Usable:       func(_ testKey, stored, observed string) bool { return stored != "" && stored != observed },
+		Usable:       func(stored, observed string) bool { return stored != "" && stored != observed },
 		WaitTimeout:  testWait,
 		LockTTL:      testTTL,
 		PollInterval: testPoll,
@@ -331,7 +331,7 @@ func TestToken_RefreshRequestEndsBeforeLockExpires(t *testing.T) {
 				deadline, _ = ctx.Deadline()
 				return "v2", nil
 			},
-			Usable:       func(_ testKey, stored, observed string) bool { return stored != observed },
+			Usable:       func(stored, observed string) bool { return stored != observed },
 			WaitTimeout:  10 * time.Second,
 			LockTTL:      11 * time.Second,
 			PollInterval: testPoll,
@@ -512,7 +512,7 @@ func TestNew_RefusesInvalidConfig(t *testing.T) {
 			Store:        newMemStore("k", ""),
 			Locker:       newMemLocker(),
 			Refresh:      func(context.Context, testKey, string) (string, error) { return "", nil },
-			Usable:       func(testKey, string, string) bool { return true },
+			Usable:       func(string, string) bool { return true },
 			WaitTimeout:  testWait,
 			LockTTL:      testTTL,
 			PollInterval: testPoll,
@@ -566,7 +566,7 @@ func TestToken_AcquisitionLatencyCountsAgainstLockTTL(t *testing.T) {
 				deadline, _ = ctx.Deadline()
 				return "new", nil
 			},
-			Usable:       func(_ testKey, stored, observed string) bool { return stored != observed },
+			Usable:       func(stored, observed string) bool { return stored != observed },
 			WaitTimeout:  10 * time.Second,
 			LockTTL:      11 * time.Second,
 			PollInterval: testPoll,
@@ -650,7 +650,7 @@ func TestToken_NilInterfaceValue(t *testing.T) {
 	coordinator, err := New(Config[testKey, any]{
 		Store:        nilStore{},
 		Refresh:      func(context.Context, testKey, any) (any, error) { return nil, nil },
-		Usable:       func(testKey, any, any) bool { return true },
+		Usable:       func(any, any) bool { return true },
 		WaitTimeout:  testWait,
 		PollInterval: testPoll,
 	})

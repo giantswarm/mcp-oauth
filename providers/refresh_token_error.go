@@ -21,7 +21,7 @@ var ErrRefreshTokenRejected = errors.New("provider rejected refresh token")
 // is returned unchanged.
 func ClassifyRefreshError(err error, codes ...string) error {
 	var retrieveError *oauth2.RetrieveError
-	if !errors.As(err, &retrieveError) || retrieveError.Response == nil {
+	if !errors.As(err, &retrieveError) || retrieveError == nil || retrieveError.Response == nil {
 		return err
 	}
 	status := retrieveError.Response.StatusCode

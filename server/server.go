@@ -105,6 +105,7 @@ type Server struct {
 	revokedTokenStore             storage.RevokedTokenStore               // Tracks revoked self-issued JWT access tokens by jti (nil in opaque mode or when storage backend does not support it)
 	tokenPairs                    sync.Map                                // Maps client access token -> client refresh token for paired updates
 	tokenPairsByRefresh           sync.Map                                // Maps client refresh token -> client access token for pair cleanup
+	refreshGroup                  singleflight.Group                      // Deduplicates concurrent provider token refreshes per access token (legacy copy-per-token layout)
 	providerRefreshOnce           sync.Once
 	providerRefreshCoordinator    *refresh.Coordinator[providerTokenKey, *oauth2.Token]
 	providerRefreshInitErr        error

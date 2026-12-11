@@ -46,9 +46,9 @@ func (c *Coordinator[K, V]) Update(ctx context.Context, key K, mutate func(ctx c
 	}
 }
 
-// Replace obtains a value once under the refresh lock and replaces only the
+// UpdateOnce obtains a value once under the refresh lock and replaces only the
 // version read before prepare ran. Only the conditional write may be retried.
-func (c *Coordinator[K, V]) Replace(ctx context.Context, key K, prepare func(context.Context, V, bool) (V, error)) (V, error) {
+func (c *Coordinator[K, V]) UpdateOnce(ctx context.Context, key K, prepare func(context.Context, V, bool) (V, error)) (V, error) {
 	var zero V
 	ctx, release, err := c.lockForMutation(ctx, key)
 	if err != nil {

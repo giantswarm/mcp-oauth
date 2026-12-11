@@ -15,12 +15,9 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
-	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -572,66 +569,4 @@ func TestProviderRefresh_SamePodCoalescing_WithoutRefreshLock(t *testing.T) {
 		require.Equalf(t, "fresh-at", tokens[i].AccessToken, "caller %d must end with the shared fresh token", i)
 	}
 	require.Equal(t, 1, calls, "same-pod callers must coalesce into ONE provider call without any lock")
-}
-
-func TestProviderRefresh_LegacyPairSharesCoordinator(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		mem := memory.New()
-		t.Cleanup(mem.Stop)
-		store := lockingLegacyLayoutStore{
-			legacyLayoutStore:        legacyLayoutStore{Combined: mem},
-			ProviderRefreshLockStore: mem,
-		}
-		provider := mock.NewProvider()
-		started, finish := make(chan struct{}), make(chan struct{})
-		var calls atomic.Int32
-		provider.RefreshTokenFunc = func(_ context.Context, refreshToken string) (*oauth2.Token, error) {
-			if refreshToken != "old-refresh" || calls.Add(1) != 1 {
-				return nil, errors.New("provider received duplicate refresh")
-			}
-			close(started)
-			<-finish
-			return &oauth2.Token{
-				AccessToken: "new-access", RefreshToken: "new-refresh", Expiry: time.Now().Add(time.Hour),
-			}, nil
-		}
-		srv, err := New(provider, store, mem, mem, &Config{Issuer: "https://auth.example.com"}, nil)
-		require.NoError(t, err)
-		ctx := t.Context()
-		const access, refreshToken = "issued-access", "issued-refresh"
-		observed := &oauth2.Token{
-			AccessToken: "old-access", RefreshToken: "old-refresh", Expiry: time.Now().Add(-time.Minute),
-		}
-		require.NoError(t, mem.SaveToken(ctx, access, observed))
-		require.NoError(t, mem.SaveToken(ctx, refreshToken, observed))
-		srv.registerTokenPair(access, refreshToken)
-
-		type result struct {
-			token *oauth2.Token
-			err   error
-		}
-		results := make(chan result, 2)
-		go func() {
-			token, err := srv.refreshProviderDuringValidation(ctx, access, observed)
-			results <- result{token, err}
-		}()
-		<-started
-		go func() {
-			token, err := srv.refreshProviderTokenForGrant(ctx, "user", refreshToken, observed)
-			results <- result{token, err}
-		}()
-		synctest.Wait()
-		close(finish)
-		for range 2 {
-			res := <-results
-			require.NoError(t, res.err)
-			require.Equal(t, "new-access", res.token.AccessToken)
-		}
-		require.EqualValues(t, 1, calls.Load())
-		for _, id := range []string{access, refreshToken} {
-			stored, err := mem.GetToken(ctx, id)
-			require.NoError(t, err)
-			require.Equal(t, "new-refresh", stored.RefreshToken)
-		}
-	})
 }

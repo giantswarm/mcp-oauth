@@ -8,15 +8,13 @@ import (
 	"github.com/giantswarm/mcp-oauth/providers"
 )
 
-// ErrGrantNotFound is returned when a resource owner holds no grant for a
-// client, or it expired.
+// ErrGrantNotFound means the store has no grant record for the key.
 var ErrGrantNotFound = errors.New("thirdparty: grant not found")
 
-// GrantKey names one grant: the resource owner who gave it and the client it
-// was given to.
+// GrantKey identifies stored credentials for a resource owner and OAuth client.
 type GrantKey struct {
-	// Owner is the resource owner, the issuer and subject of the account
-	// that signed in to this server.
+	// Owner is the verified issuer and subject of the account that signed in
+	// to this server.
 	Owner providers.SubjectIdentifier
 	// Client names the server's registration at one third-party
 	// authorization server. It is configuration, unique per authorization
@@ -66,8 +64,8 @@ type GrantStore interface {
 	// error.
 	Delete(ctx context.Context, key GrantKey) error
 
-	// AcquireRefreshLock takes the lock that lets one replica refresh the
-	// grant for key. It returns a value identifying this acquisition, or
+	// AcquireRefreshLock takes the lock for refreshing or replacing credentials.
+	// It returns a value identifying this acquisition, or
 	// acquired=false while another holder has it. The lock expires after
 	// ttl, so a holder that stops cannot keep it.
 	AcquireRefreshLock(ctx context.Context, key GrantKey, ttl time.Duration) (lockValue string, acquired bool, err error)

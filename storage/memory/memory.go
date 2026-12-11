@@ -273,7 +273,7 @@ func (s *Store) SaveToken(ctx context.Context, userID string, token *oauth2.Toke
 	_, existed := s.tokens[userID]
 
 	// Encrypt token if encryptor is configured
-	storedToken := new(*token)
+	storedToken := token
 	if s.encryptor != nil && s.encryptor.IsEnabled() {
 		encrypted, err := s.encryptToken(token)
 		if err != nil {
@@ -436,7 +436,7 @@ func (s *Store) GetToken(ctx context.Context, userID string) (*oauth2.Token, err
 		return decrypted, nil
 	}
 
-	return new(*token), nil
+	return token, nil
 }
 
 // DeleteToken removes a token for a user

@@ -17,12 +17,10 @@ import (
 )
 
 func useLegacyGrantStore(fixture *faultyGrantFixture) {
-	fixture.srv.tokenStore = lockingLegacyLayoutStore{
-		legacyLayoutStore: legacyLayoutStore{
-			Combined: fixture.faulty, RefreshTokenFamilyStore: fixture.faulty,
-			TokenRevocationStore: fixture.faulty, TokenFamilyRevocationStore: fixture.faulty,
-			TokenMetadataStore: fixture.faulty, TokenMetadataGetter: fixture.faulty,
-		},
+	fixture.srv.tokenStore = legacyLayoutStore{
+		Combined: fixture.faulty, RefreshTokenFamilyStore: fixture.faulty,
+		TokenRevocationStore: fixture.faulty, TokenFamilyRevocationStore: fixture.faulty,
+		TokenMetadataStore: fixture.faulty, TokenMetadataGetter: fixture.faulty,
 		ProviderRefreshLockStore: fixture.faulty,
 	}
 }

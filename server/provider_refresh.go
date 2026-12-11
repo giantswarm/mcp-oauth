@@ -148,7 +148,7 @@ func (s *Server) providerTokenCoordinator() (*refresh.Coordinator[providerTokenK
 			Store:                 providerTokenStore{server: s},
 			Refresh:               s.sendProviderRefreshRequest,
 			IsRetryableWriteError: isRetryableProviderTokenWriteError,
-			Usable:                s.isStoredProviderTokenUsable,
+			Usable:                s.isProviderTokenFresh,
 			WaitTimeout:           providerRefreshWaitTimeout,
 			LockTTL:               providerRefreshLockTTL,
 			PollInterval:          providerRefreshPollInterval,
@@ -160,18 +160,6 @@ func (s *Server) providerTokenCoordinator() (*refresh.Coordinator[providerTokenK
 		s.providerRefreshCoordinator, s.providerRefreshInitErr = refresh.New(config)
 	})
 	return s.providerRefreshCoordinator, s.providerRefreshInitErr
-}
-
-func (s *Server) isStoredProviderTokenUsable(key providerTokenKey, stored, observed *oauth2.Token) bool {
-	if key.legacyTokenID == "" || stored == nil || observed == nil {
-		return s.isProviderTokenFresh(stored, observed)
-	}
-	return legacyProviderTokenChanged(stored, observed) || s.isProviderTokenFresh(observed, nil)
-}
-
-func legacyProviderTokenChanged(stored, observed *oauth2.Token) bool {
-	return stored != nil && observed != nil &&
-		(stored.AccessToken != observed.AccessToken || stored.RefreshToken != observed.RefreshToken)
 }
 
 // sendProviderRefreshRequest sends the refresh request for the stored
@@ -351,15 +339,7 @@ func providerTokenVersion(token *oauth2.Token) (string, error) {
 
 func (p providerTokenStore) save(ctx context.Context, key providerTokenKey, next *oauth2.Token) error {
 	if key.legacyTokenID != "" {
-		if err := p.server.tokenStore.SaveToken(ctx, key.legacyTokenID, next); err != nil {
-			return err
-		}
-		if pairedAccessToken, ok := p.server.tokenPairsByRefresh.Load(key.legacyTokenID); ok {
-			if err := p.server.tokenStore.SaveToken(ctx, pairedAccessToken.(string), next); err != nil {
-				p.server.Logger.Warn("Failed to update paired provider token")
-			}
-		}
-		return nil
+		return p.server.tokenStore.SaveToken(ctx, key.legacyTokenID, next)
 	}
 	upts, unified := p.server.userProviderTokenStore()
 	if !unified {

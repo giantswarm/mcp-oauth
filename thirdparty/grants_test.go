@@ -2,14 +2,12 @@ package thirdparty_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -74,8 +72,10 @@ func testGrantsLifecycle(t *testing.T, first, second thirdparty.GrantStore) {
 	_, err = grants.Token(ctx, key)
 	var required *thirdparty.AuthorizationRequiredError
 	require.ErrorAs(t, err, &required)
-	require.Equal(t, "https://server.example/connect", required.AuthorizationURL)
+	require.Equal(t, "https://server.example/connect", required.ConnectURL)
 
+	require.ErrorContains(t, grants.ExchangeCode(ctx, key, "grant-code", ""), "code_verifier")
+	require.Zero(t, testProvider.exchanges.Load())
 	firstStore.loseWriteResponse.Store(true)
 	require.NoError(t, grants.ExchangeCode(ctx, key, "grant-code", oauth2.GenerateVerifier()))
 	require.EqualValues(t, 1, testProvider.exchanges.Load())
@@ -141,32 +141,33 @@ func testGrantsLifecycle(t *testing.T, first, second thirdparty.GrantStore) {
 	require.Empty(t, res.token.RefreshToken)
 	require.EqualValues(t, 1, testProvider.refreshes.Load())
 
-	testProvider.failRevocation.Store(true)
-	require.ErrorIs(t, grants.Revoke(ctx, key), thirdparty.ErrGrantRevocationUnconfirmed)
-	_, err = second.Get(ctx, key)
-	require.NoError(t, err)
-	testProvider.failRevocation.Store(false)
-	require.NoError(t, replica.Revoke(ctx, key))
-	_, err = second.Get(ctx, key)
-	require.ErrorIs(t, err, thirdparty.ErrGrantNotFound)
-
 	require.NoError(t, grants.ExchangeCode(ctx, key, "grant-code", oauth2.GenerateVerifier()))
-	firstStore.failDelete.Store(true)
-	require.ErrorIs(t, grants.Revoke(ctx, key), thirdparty.ErrGrantCleanupFailed)
-	_, err = second.Get(ctx, key)
+	token, err = grants.Token(ctx, key)
 	require.NoError(t, err)
-	firstStore.failDelete.Store(false)
-	require.ErrorIs(t, replica.Revoke(ctx, key), thirdparty.ErrGrantRevocationUnconfirmed)
-	require.NoError(t, first.Delete(ctx, key))
+	require.Eventually(t, func() bool { return !token.Valid() }, 5*time.Second, 25*time.Millisecond)
+	token, err = grants.Token(ctx, key)
+	require.NoError(t, err)
+	require.Equal(t, "rotated-access", token.AccessToken)
+	require.Empty(t, token.RefreshToken)
+	require.Nil(t, token.Extra("refresh_token"))
+	require.Nil(t, token.Extra("id_token"))
+
+	testProvider.rejectRefresh.Store(true)
+	require.NoError(t, grants.ExchangeCode(ctx, key, "grant-code", oauth2.GenerateVerifier()))
+	token, err = grants.Token(ctx, key)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return !token.Valid() }, 5*time.Second, 25*time.Millisecond)
 	_, err = grants.Token(ctx, key)
 	require.ErrorAs(t, err, &required)
+	_, err = second.Get(ctx, key)
+	require.ErrorIs(t, err, thirdparty.ErrGrantNotFound)
 }
 
 func newGrants(t *testing.T, store thirdparty.GrantStore, ring security.KeyRing, provider providers.Provider) *thirdparty.Grants {
 	t.Helper()
 	grants, err := thirdparty.NewGrants(thirdparty.GrantsConfig{
-		Store: store, KeyRing: ring, Clients: []thirdparty.Client{{Name: "github", Provider: provider}},
-		AuthorizationURL: func(thirdparty.GrantKey) (string, error) { return "https://server.example/connect", nil },
+		Store: store, KeyRing: ring, ClientRegistrations: []thirdparty.ClientRegistration{{Name: "github", Provider: provider}},
+		ConnectURL: func(thirdparty.GrantKey) (string, error) { return "https://server.example/connect", nil },
 	})
 	require.NoError(t, err)
 	return grants
@@ -175,7 +176,6 @@ func newGrants(t *testing.T, store thirdparty.GrantStore, ring security.KeyRing,
 type faultyGrantStore struct {
 	thirdparty.GrantStore
 	loseWriteResponse atomic.Bool
-	failDelete        atomic.Bool
 }
 
 func (s *faultyGrantStore) CompareAndSwap(ctx context.Context, key thirdparty.GrantKey, old, next []byte, ttl time.Duration) ([]byte, bool, error) {
@@ -186,19 +186,11 @@ func (s *faultyGrantStore) CompareAndSwap(ctx context.Context, key thirdparty.Gr
 	return current, swapped, err
 }
 
-func (s *faultyGrantStore) CompareAndDelete(ctx context.Context, key thirdparty.GrantKey, expected []byte) (bool, error) {
-	if s.failDelete.Load() {
-		return false, errors.New("storage unavailable")
-	}
-	return s.GrantStore.CompareAndDelete(ctx, key, expected)
-}
-
 type githubGrantServer struct {
 	exchanges        atomic.Int32
 	refreshes        atomic.Int32
 	rejectWithOutage atomic.Bool
-	failRevocation   atomic.Bool
-	revoked          atomic.Bool
+	rejectRefresh    atomic.Bool
 	refreshStarted   chan struct{}
 	continueRefresh  chan struct{}
 }
@@ -218,26 +210,28 @@ func (s *githubGrantServer) ServeHTTP(writer http.ResponseWriter, request *http.
 				http.Error(writer, "missing code or verifier", http.StatusBadRequest)
 				return
 			}
-			s.revoked.Store(false)
-			_, _ = fmt.Fprint(writer, `{"access_token":"initial-access","refresh_token":"initial-refresh","token_type":"bearer","expires_in":12}`)
+			_, _ = fmt.Fprint(writer, `{"access_token":"initial-access","refresh_token":"initial-refresh","token_type":"bearer", "expires_in":12}`)
 		case "refresh_token":
 			if s.rejectWithOutage.Load() {
 				writer.WriteHeader(http.StatusServiceUnavailable)
 				_, _ = fmt.Fprint(writer, `{"error":"bad_refresh_token"}`)
 				return
 			}
-			if s.refreshes.Add(1) != 1 || request.Form.Get("refresh_token") != "initial-refresh" {
+			attempt := s.refreshes.Add(1)
+			if s.rejectRefresh.Load() || request.Form.Get("refresh_token") != "initial-refresh" {
 				writer.WriteHeader(http.StatusBadRequest)
 				_, _ = fmt.Fprint(writer, `{"error":"invalid_grant"}`)
 				return
 			}
-			close(s.refreshStarted)
-			select {
-			case <-s.continueRefresh:
-			case <-request.Context().Done():
-				return
+			if attempt == 1 {
+				close(s.refreshStarted)
+				select {
+				case <-s.continueRefresh:
+				case <-request.Context().Done():
+					return
+				}
 			}
-			_, _ = fmt.Fprint(writer, `{"access_token":"rotated-access","refresh_token":"rotated-refresh","token_type":"bearer","expires_in":3600}`)
+			_, _ = fmt.Fprint(writer, `{"access_token":"rotated-access","refresh_token":"rotated-refresh","token_type":"bearer","expires_in":3600,"id_token":"provider-extra"}`)
 		default:
 			http.Error(writer, "unknown grant type", http.StatusBadRequest)
 		}
@@ -247,22 +241,6 @@ func (s *githubGrantServer) ServeHTTP(writer http.ResponseWriter, request *http.
 			return
 		}
 		_, _ = fmt.Fprint(writer, `{"id":42,"login":"account","email":"owner@example.com"}`)
-	case request.Method == http.MethodDelete && strings.HasSuffix(request.URL.Path, "/grant"):
-		client, secret, ok := request.BasicAuth()
-		var body struct {
-			AccessToken string `json:"access_token"`
-		}
-		if !ok || client != "test-client" || secret != "test-secret" ||
-			json.NewDecoder(request.Body).Decode(&body) != nil ||
-			(body.AccessToken != "initial-access" && body.AccessToken != "rotated-access") {
-			writer.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		if s.failRevocation.Load() || !s.revoked.CompareAndSwap(false, true) {
-			writer.WriteHeader(http.StatusUnprocessableEntity)
-			return
-		}
-		writer.WriteHeader(http.StatusNoContent)
 	default:
 		http.NotFound(writer, request)
 	}

@@ -27,6 +27,7 @@ This folder contains the documentation for the mcp-oauth library.
 | [Identity Assertion JWT Authorization Grants](./id-jag.md) | Exchanging an ID-JAG from a trusted IdP for an access token |
 | [Guarded outbound calls](./outbound.md) | The `outbound` transport: internal addresses, proxies, redirects |
 | [Refresh coordination](./refresh.md) | Internal serialization of refresh requests across callers and replicas |
+| [Third-party OAuth grants](./third-party-grants.md) | Holding user-authorized credentials for a third-party API |
 | [Security Architecture](../SECURITY_ARCHITECTURE.md) | Deep technical security implementation details |
 
 ## Security Assessments

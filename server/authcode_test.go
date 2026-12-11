@@ -4455,9 +4455,22 @@ func TestSaveUserInfoAndToken_RTLessLoginWithoutExistingEntrySavesAsIs(t *testin
 	require.WithinDuration(t, login.Expiry, saved.Expiry, time.Second)
 }
 
-func TestSaveUserInfoAndToken_PreservesSharedEntryWhenRefreshLockHeld(t *testing.T) {
+// TestSaveUserInfoAndToken_ProceedsWhenRefreshLockHeld pins the lock-fallback
+// policy: an interactive login must never fail or hang because the per-user
+// provider-refresh lock is held elsewhere. The unlocked fallback after the
+// short bounded wait is asymmetric:
+//
+//   - An RT-less login SKIPS the shared-entry write — an unlocked merge could
+//     read the pre-rotation refresh token while the lock holder is mid-flight
+//     at the provider, land after its write-back, and resurrect a refresh
+//     token the provider's single-use rotation already burned.
+//   - An RT-carrying login still writes (harmless last-writer-wins: both
+//     refresh tokens stay live at the provider).
+//
+// In both cases the foreign lock must be left untouched (owner-only release).
+func TestSaveUserInfoAndToken_ProceedsWhenRefreshLockHeld(t *testing.T) {
 	t.Run("RT-less login skips the write, entry unchanged", func(t *testing.T) {
-		ctx := t.Context()
+		ctx := context.Background()
 		srv, store, _ := setupFlowTestServer(t)
 
 		existing := &oauth2.Token{
@@ -4473,7 +4486,7 @@ func TestSaveUserInfoAndToken_PreservesSharedEntryWhenRefreshLockHeld(t *testing
 		require.NoError(t, err)
 		require.True(t, acquired)
 		t.Cleanup(func() {
-			require.NoError(t, store.ReleaseProviderRefreshLock(context.WithoutCancel(ctx), testUserID, foreignLockValue))
+			require.NoError(t, store.ReleaseProviderRefreshLock(ctx, testUserID, foreignLockValue))
 		})
 
 		login := &oauth2.Token{
@@ -4505,8 +4518,8 @@ func TestSaveUserInfoAndToken_PreservesSharedEntryWhenRefreshLockHeld(t *testing
 		require.False(t, acquiredAgain, "login fallback must leave a foreign lock in place")
 	})
 
-	t.Run("login with a refresh token needs the lock", func(t *testing.T) {
-		ctx := t.Context()
+	t.Run("RT-carrying login writes unlocked after the bounded wait", func(t *testing.T) {
+		ctx := context.Background()
 		srv, store, _ := setupFlowTestServer(t)
 
 		existing := &oauth2.Token{
@@ -4521,7 +4534,7 @@ func TestSaveUserInfoAndToken_PreservesSharedEntryWhenRefreshLockHeld(t *testing
 		require.NoError(t, err)
 		require.True(t, acquired)
 		t.Cleanup(func() {
-			require.NoError(t, store.ReleaseProviderRefreshLock(context.WithoutCancel(ctx), testUserID, foreignLockValue))
+			require.NoError(t, store.ReleaseProviderRefreshLock(ctx, testUserID, foreignLockValue))
 		})
 
 		login := &oauth2.Token{
@@ -4532,14 +4545,16 @@ func TestSaveUserInfoAndToken_PreservesSharedEntryWhenRefreshLockHeld(t *testing
 		}
 
 		start := time.Now()
-		require.ErrorIs(t, srv.saveUserInfoAndToken(ctx, testUserInfo(), login), ErrStorageUnavailable)
+		require.NoError(t, srv.saveUserInfoAndToken(ctx, testUserInfo(), login),
+			"login must succeed even when the refresh lock cannot be acquired")
 		require.Less(t, time.Since(start), providerRefreshWaitTimeout,
 			"login must give up on the lock well before the refresh-wait timeout")
 
 		saved, err := store.GetUserProviderToken(ctx, testUserID)
 		require.NoError(t, err)
-		require.Equal(t, existing.RefreshToken, saved.RefreshToken)
-		require.Equal(t, existing.AccessToken, saved.AccessToken)
+		require.Equal(t, "fresh-rt", saved.RefreshToken,
+			"an RT-carrying login must overwrite the entry even without the lock")
+		require.Equal(t, "fresh-provider-access", saved.AccessToken)
 
 		_, acquiredAgain, err := store.AcquireProviderRefreshLock(ctx, testUserID, time.Minute)
 		require.NoError(t, err)

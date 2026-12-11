@@ -1,10 +1,10 @@
 # Refresh coordination
 
 `internal/refresh` coordinates refresh requests for tokens held by an OAuth
-client. The server uses it for provider tokens in both storage layouts.
-The third-party grant package uses the same coordinator, with the sealed
-record as its version. Memory and Valkey expose these records through their
-existing backend instances.
+client. The server uses it for provider tokens in the shared per-user layout
+and for the legacy refresh-token grant. Legacy access-token validation still
+uses the existing per-access-token refresh path. The coordinator is internal
+to mcp-oauth and can also serve third-party token management.
 
 ## Protocol semantics
 
@@ -39,7 +39,7 @@ These names describe implementation behavior.
 | `Store.CompareAndSwap` / `Store.CompareAndDelete` | Conditionally writes or deletes the expected version. A write conflict returns the current entry and its version |
 | `Locker.Acquire` / `Locker.Release` | Acquires an expiring lock and releases it only if the acquisition value still matches |
 | `Coordinator.Update` | Computes a replacement under the refresh lock and recomputes it from the current entry after a version conflict |
-| `Coordinator.Replace` | Obtains a replacement once under the refresh lock and retries only the conditional storage write |
+| `Coordinator.UpdateOnce` | Prepares a replacement once under the refresh lock. Retries only the conditional storage write |
 | `Coordinator.Delete` | Runs an optional provider operation under the refresh lock and conditionally deletes the version it used |
 | `Coordinator.AcquireLock` | Lets login writes on compatibility stores use the refresh lock |
 | `Usable` | Decides whether the stored value is acceptable relative to the caller's observation |
@@ -78,25 +78,15 @@ or credentials exposed by `String`.
   A lost response or failed save can leave the client with an invalidated
   refresh token. There is no exactly-once or durable-persistence guarantee.
 - Shared provider tokens in memory and Valkey use atomic conditional writes.
-  Login merges and provider revocation use the same refresh lock. With a
-  versioned backend, lock contention leaves the entry intact. A login that
-  received a new refresh token returns a temporary storage error if it
-  cannot persist it.
+  Login merges and provider revocation use the same refresh lock. If the
+  lock is unavailable, a login with its own refresh token may still replace
+  the entry. That write changes the version, so an in-flight refresh or
+  revocation cannot write over it or delete it.
 - The legacy and custom-store compatibility adapter uses a digest of the
   stored token and compares it before a separate backend write. A writer
   outside the lock or a holder that outlives it can interleave between those
-  operations. Legacy token-pair associations are local to the server
-  instance. Shared-entry stores can implement
-  `storage.ProviderRefreshLockStore` and
-  `storage.VersionedUserProviderTokenStore` for cross-replica coordination.
-
-`thirdparty.Grants` takes the store's `ThirdPartyGrantStore()` accessor and
-a purpose-specific `security.KeyRing`. Use `security.ThirdPartyGrantKey`
-to derive its key from the server's encryption key. The browser handler
-must verify the grant owner and OAuth state before calling `ExchangeCode`.
-`Token` and `TokenSource` return only the access credentials. `Revoke`
-requires provider grant revocation support and reports provider confirmation
-and local cleanup failures separately.
+  operations. Stores can implement `storage.VersionedUserProviderTokenStore`
+  to provide atomic writes for shared entries.
 
 Provider error classification, revocation, storage encryption, and audit events
 remain with their respective adapters. This helper neither deletes tokens nor

@@ -1001,14 +1001,42 @@ func (s *Server) providerTokenStorageFailure(ctx context.Context, userInfo *prov
 
 // loginProviderTokenLockWait bounds how long the interactive-login callback
 // waits for the per-user provider-refresh lock before giving up on it.
-// Deliberately shorter than the background refresh timeout.
+// Deliberately much shorter than providerRefreshWaitTimeout: a user-facing
+// login must never fail or hang on lock contention. What happens without the
+// lock depends on the login token — see saveLoginProviderToken.
 const loginProviderTokenLockWait = 2 * time.Second
 
-// saveLoginProviderToken preserves the stored refresh token when the
-// authorization-code response omitted one.
+// saveLoginProviderToken persists an interactive login's provider token as
+// the user's shared entry (storage.UserProviderTokenStore) with the same
+// write discipline every other writer of the entry uses:
+//
+//   - Merge: a login token WITHOUT a refresh token adopts the existing
+//     entry's refresh token (preserveRefreshToken semantics) instead of
+//     clobbering it — otherwise a single RT-less login (client without
+//     offline_access, silent re-auth) would break refresh for every one of
+//     the user's sessions, and on Valkey collapse the entry's TTL to the
+//     short access-token expiry. A login that carries its own refresh token
+//     fully overwrites the entry.
+//   - Locking: the read-merge-write runs under the per-user provider-refresh
+//     lock (the one the refresh coordinator holds) when the backend provides
+//     one, so it cannot interleave with an in-flight rotation. Best-effort
+//     only — a login never fails or hangs on lock contention — but the
+//     unlocked fallback is asymmetric:
+//
+// Without the lock, only an RT-carrying login writes (harmless
+// last-writer-wins: both its refresh token and any concurrently rotated one
+// stay live at the provider). An RT-less login SKIPS the write entirely: an
+// unlocked merge could read the entry's pre-rotation refresh token while a
+// coordinated refresh is mid-flight at the provider (the winner holds the
+// lock for up to providerRefreshWaitTimeout, longer than we wait), then land
+// after the winner's write-back and resurrect a refresh token the provider's
+// single-use rotation has already invalidated — stranding every session until an
+// RT-carrying re-login. Skipping loses nothing essential: the existing entry
+// keeps its refresh token, which the next provider refresh exchanges for a
+// new access token.
 func (s *Server) saveLoginProviderToken(ctx context.Context, upts storage.UserProviderTokenStore, userID string, providerToken *oauth2.Token) error {
 	if _, ok := s.tokenStore.(storage.VersionedUserProviderTokenStore); ok {
-		return s.updateLoginProviderToken(ctx, userID, providerToken)
+		return s.updateLoginProviderToken(ctx, upts, userID, providerToken)
 	}
 	release, locked := s.acquireProviderRefreshLockForLogin(ctx, userID)
 	defer release()
@@ -1022,7 +1050,7 @@ func (s *Server) saveLoginProviderToken(ctx context.Context, upts storage.UserPr
 	return upts.SaveUserProviderToken(ctx, userID, s.mergedLoginProviderToken(ctx, upts, userID, providerToken))
 }
 
-func (s *Server) updateLoginProviderToken(ctx context.Context, userID string, token *oauth2.Token) error {
+func (s *Server) updateLoginProviderToken(ctx context.Context, store storage.UserProviderTokenStore, userID string, token *oauth2.Token) error {
 	coordinator, err := s.providerTokenCoordinator()
 	if err != nil {
 		return err
@@ -1046,7 +1074,7 @@ func (s *Server) updateLoginProviderToken(ctx context.Context, userID string, to
 			"user_id_hash", helpers.HashForLogging(userID))
 		return nil
 	}
-	return err
+	return store.SaveUserProviderToken(ctx, userID, token)
 }
 
 // mergedLoginProviderToken returns the token to write as the user's shared
