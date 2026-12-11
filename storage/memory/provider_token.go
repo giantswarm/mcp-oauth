@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -21,55 +22,118 @@ import (
 // outlive the provider access token's real expiry for as long as its
 // refresh token can renew it.
 
+type providerTokenEntry struct {
+	token   *oauth2.Token
+	version string
+}
+
 // SaveUserProviderToken writes the user's shared provider-token entry,
 // replacing any previous value (storage.UserProviderTokenStore).
 func (s *Store) SaveUserProviderToken(_ context.Context, userID string, token *oauth2.Token) error {
-	if userID == "" {
-		return fmt.Errorf("userID cannot be empty")
+	storedToken, err := s.prepareUserProviderToken(userID, token)
+	if err != nil {
+		return err
 	}
-	if token == nil {
-		return fmt.Errorf("token cannot be nil")
-	}
-
-	storedToken := token
-	if s.encryptor != nil && s.encryptor.IsEnabled() {
-		encrypted, err := s.encryptToken(token)
-		if err != nil {
-			return err
-		}
-		storedToken = encrypted
-	}
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	s.userProviderTokens[userID] = storedToken
+	s.setUserProviderToken(userID, storedToken)
 	s.logger.Debug("Saved shared provider token", "user_id", userID, "expiry", token.Expiry)
 	return nil
 }
 
+func (s *Store) prepareUserProviderToken(userID string, token *oauth2.Token) (*oauth2.Token, error) {
+	if userID == "" {
+		return nil, fmt.Errorf("userID cannot be empty")
+	}
+	if token == nil {
+		return nil, fmt.Errorf("token cannot be nil")
+	}
+	if s.encryptor != nil && s.encryptor.IsEnabled() {
+		return s.encryptToken(token)
+	}
+	return token, nil
+}
+
+// setUserProviderToken requires s.mu. A store-wide counter prevents a
+// deleted and recreated entry from matching an earlier version.
+func (s *Store) setUserProviderToken(userID string, token *oauth2.Token) string {
+	s.providerTokenVersion++
+	version := strconv.FormatUint(s.providerTokenVersion, 10)
+	s.userProviderTokens[userID] = providerTokenEntry{token: token, version: version}
+	return version
+}
+
 // GetUserProviderToken returns the user's shared provider-token entry
 // (storage.UserProviderTokenStore).
-func (s *Store) GetUserProviderToken(_ context.Context, userID string) (*oauth2.Token, error) {
-	s.mu.RLock()
-	encryptor := s.encryptor
-	token, ok := s.userProviderTokens[userID]
-	s.mu.RUnlock()
-
-	if !ok {
+func (s *Store) GetUserProviderToken(ctx context.Context, userID string) (*oauth2.Token, error) {
+	token, version, err := s.LoadUserProviderToken(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if version == "" {
 		return nil, fmt.Errorf("%w: shared provider token for user", storage.ErrTokenNotFound)
 	}
-
-	// An expired entry that still carries a refresh token is returned
-	// normally — the caller refreshes it. Same contract as GetToken.
 	if security.IsTokenExpired(token.Expiry) && token.RefreshToken == "" {
 		return nil, fmt.Errorf("%w: shared provider token for user", storage.ErrTokenExpired)
 	}
-
-	if encryptor != nil && encryptor.IsEnabled() {
-		return s.decryptToken(token, encryptor)
-	}
 	return token, nil
+}
+
+// LoadUserProviderToken returns the shared entry with its comparison version.
+func (s *Store) LoadUserProviderToken(ctx context.Context, userID string) (*oauth2.Token, string, error) {
+	s.mu.RLock()
+	encryptor := s.encryptor
+	entry := s.userProviderTokens[userID]
+	s.mu.RUnlock()
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
+	return s.openUserProviderToken(entry, encryptor)
+}
+
+func (s *Store) openUserProviderToken(entry providerTokenEntry, encryptor *security.Encryptor) (*oauth2.Token, string, error) {
+	if entry.token == nil || encryptor == nil || !encryptor.IsEnabled() {
+		return entry.token, entry.version, nil
+	}
+	token, err := s.decryptToken(entry.token, encryptor)
+	return token, entry.version, err
+}
+
+// CompareAndSwapUserProviderToken swaps the entry if its version matches.
+func (s *Store) CompareAndSwapUserProviderToken(ctx context.Context, userID, version string, next *oauth2.Token) (*oauth2.Token, string, bool, error) {
+	storedToken, err := s.prepareUserProviderToken(userID, next)
+	if err != nil {
+		return nil, "", false, err
+	}
+	s.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		s.mu.Unlock()
+		return nil, "", false, err
+	}
+	entry := s.userProviderTokens[userID]
+	if entry.version == version {
+		nextVersion := s.setUserProviderToken(userID, storedToken)
+		s.mu.Unlock()
+		return next, nextVersion, true, nil
+	}
+	encryptor := s.encryptor
+	s.mu.Unlock()
+	current, currentVersion, err := s.openUserProviderToken(entry, encryptor)
+	return current, currentVersion, false, err
+}
+
+// CompareAndDeleteUserProviderToken deletes only the matching version.
+func (s *Store) CompareAndDeleteUserProviderToken(ctx context.Context, userID, version string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if version == "" || s.userProviderTokens[userID].version != version {
+		return false, nil
+	}
+	delete(s.userProviderTokens, userID)
+	return true, nil
 }
 
 // DeleteUserProviderToken removes the user's shared provider-token entry
@@ -200,8 +264,8 @@ func (s *Store) cleanupExpiredProviderTokenRefs() int {
 // token expiry. Must be called with s.mu held (from cleanup()).
 func (s *Store) cleanupExpiredUserProviderTokens() int {
 	cleaned := 0
-	for userID, token := range s.userProviderTokens {
-		if token.RefreshToken == "" && security.IsTokenExpired(token.Expiry) {
+	for userID, entry := range s.userProviderTokens {
+		if entry.token.RefreshToken == "" && security.IsTokenExpired(entry.token.Expiry) {
 			delete(s.userProviderTokens, userID)
 			cleaned++
 		}
