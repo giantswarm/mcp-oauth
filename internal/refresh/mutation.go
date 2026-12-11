@@ -1,6 +1,13 @@
 package refresh
 
-import "context"
+import (
+	"context"
+	"errors"
+	"fmt"
+)
+
+// ErrLockUnavailable identifies an error waiting for the mutation lock.
+var ErrLockUnavailable = errors.New("refresh: lock unavailable")
 
 // Update computes and conditionally stores a value under the refresh lock.
 // The callback may run again with the current value after a version conflict,
@@ -83,7 +90,7 @@ func (c *Coordinator[K, V]) lockForMutation(ctx context.Context, key K) (context
 	release, workDeadline, err := c.waitForLock(ctx, key)
 	if err != nil {
 		cancel()
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("%w: %w", ErrLockUnavailable, err)
 	}
 	if workDeadline.IsZero() {
 		return ctx, cancel, nil

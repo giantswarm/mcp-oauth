@@ -84,25 +84,9 @@ func preserveRefreshToken(newToken *oauth2.Token, oldRefreshToken string) *oauth
 	return &clonedToken
 }
 
-// updateProviderTokenMappings persists a provider token refreshed during
-// validation. Unified layout: the rotated token is written back to the ONE
-// shared per-user entry (resolved via the access token's reference), so every
-// sibling session sees the fresh credential. Legacy layout: copies are saved
-// under both the access-token and refresh-token storage keys to prevent the
-// refresh-token mapping from becoming stale when the provider rotates
-// refresh tokens.
-func (s *Server) updateProviderTokenMappings(ctx context.Context, accessToken string, newProviderToken *oauth2.Token) {
-	if upts, unified := s.userProviderTokenStore(); unified {
-		userID, err := upts.GetProviderTokenRef(ctx, accessToken)
-		if err != nil {
-			s.Logger.Warn("Failed to resolve access token to user for provider token write-back", logKeyError, err)
-			return
-		}
-		if saveErr := upts.SaveUserProviderToken(ctx, userID, newProviderToken); saveErr != nil {
-			s.Logger.Warn("Failed to save refreshed shared provider token", logKeyError, saveErr)
-		}
-		return
-	}
+// updateLegacyProviderTokenMappings keeps the access-token and refresh-token
+// copies in sync when the provider rotates the refresh token.
+func (s *Server) updateLegacyProviderTokenMappings(ctx context.Context, accessToken string, newProviderToken *oauth2.Token) {
 	if saveErr := s.tokenStore.SaveToken(ctx, accessToken, newProviderToken); saveErr != nil {
 		s.Logger.Warn("Failed to save refreshed provider token for access key", logKeyError, saveErr)
 	}
@@ -146,7 +130,7 @@ func (s *Server) refreshProviderDuringValidation(ctx context.Context, accessToke
 			return nil, err
 		}
 		newProviderToken = preserveRefreshToken(newProviderToken, storedToken.RefreshToken)
-		s.updateProviderTokenMappings(refreshCtx, accessToken, newProviderToken)
+		s.updateLegacyProviderTokenMappings(refreshCtx, accessToken, newProviderToken)
 		return newProviderToken, nil
 	})
 

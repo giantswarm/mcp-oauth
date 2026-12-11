@@ -7,6 +7,8 @@ import (
 	"math"
 	"time"
 
+	"golang.org/x/oauth2"
+
 	"github.com/giantswarm/mcp-oauth/internal/helpers"
 	"github.com/giantswarm/mcp-oauth/security"
 	"github.com/giantswarm/mcp-oauth/storage"
@@ -245,7 +247,7 @@ func (s *Server) revokeTokensAtProvider(ctx context.Context, tokens []string, us
 	seen := make(map[string]bool)      // credential -> revocation attempted
 	succeeded := make(map[string]bool) // credential -> revoked at provider
 
-	revokeOnce := func(credential, tokenType string) bool {
+	revokeOnce := func(ctx context.Context, credential, tokenType string) bool {
 		if credential == "" {
 			return false
 		}
@@ -263,15 +265,23 @@ func (s *Server) revokeTokensAtProvider(ctx context.Context, tokens []string, us
 		return true
 	}
 
-	upts, unified := s.userProviderTokenStore()
-	sharedEntryDead := false
+	tokens = s.providerRevocableTokens(tokens)
+	if store, unified := s.userProviderTokenStore(); unified {
+		if err := s.revokeSharedProviderToken(ctx, store, tokens, userID, revokeOnce); err != nil {
+			s.Logger.Warn("Shared provider token revocation could not complete",
+				"user_id_hash", helpers.HashForLogging(userID), paramClientID, clientID)
+			failedAtProvider++
+			totalTokensToRevoke++
+		}
+		return revokedAtProvider, failedAtProvider, totalTokensToRevoke
+	}
 
 	// id_token metadata keys are dropped up front: they carry no provider-token
 	// mapping (never registered via SaveToken) and their sibling access/refresh
 	// tokens already drive provider revocation. Attempting them here would emit
 	// a guaranteed, non-actionable warning on this security-critical path and
 	// inflate the failure-rate denominator that gates whether revocation aborts.
-	for _, tokenID := range s.providerRevocableTokens(tokens) {
+	for _, tokenID := range tokens {
 		providerToken, err := s.resolveProviderToken(ctx, tokenID)
 		if err != nil {
 			s.Logger.Warn("Could not get provider token for revocation",
@@ -279,32 +289,41 @@ func (s *Server) revokeTokensAtProvider(ctx context.Context, tokens []string, us
 			continue
 		}
 
-		revokeOnce(providerToken.AccessToken, "access")
-		if revokeOnce(providerToken.RefreshToken, "refresh") {
-			// The refresh credential just revoked upstream IS the shared
-			// entry's single-use provider credential — the entry is now dead.
-			sharedEntryDead = true
-		}
+		revokeOnce(ctx, providerToken.AccessToken, "access")
+		revokeOnce(ctx, providerToken.RefreshToken, "refresh")
 	}
-
-	// Delete the dead shared entry directly by the userID these tokens were
-	// fetched for (GetTokensByUserClient): in the unified layout every one of
-	// them resolves to that user's ONE shared entry, so no per-token ref
-	// lookup — whose failure could silently leave the dead entry alive — is
-	// needed. Gated on upstream success: if the provider revocation failed,
-	// the credential may still be alive and the user's other clients can keep
-	// using it.
-	if unified && sharedEntryDead {
-		if err := upts.DeleteUserProviderToken(ctx, userID); err != nil {
-			s.Logger.Warn("Failed to delete dead shared provider entry after upstream revocation",
-				"user_id", userID, paramClientID, clientID, logKeyError, err)
-		} else {
-			s.Logger.Debug("Deleted dead shared provider entry after upstream refresh token revocation",
-				"user_id", userID, paramClientID, clientID)
-		}
-	}
-
 	return revokedAtProvider, failedAtProvider, totalTokensToRevoke
+}
+
+var errRetainSharedProviderToken = errors.New("shared provider token remains active")
+
+func (s *Server) revokeSharedProviderToken(ctx context.Context, store storage.UserProviderTokenStore, tokens []string, userID string, revokeOnce func(context.Context, string, string) bool) error {
+	var readErr error
+	for _, tokenID := range tokens {
+		owner, err := store.GetProviderTokenRef(ctx, tokenID)
+		if storage.IsTransientError(err) {
+			readErr = err
+		}
+		if err != nil || owner != userID {
+			continue
+		}
+		coordinator, err := s.providerTokenCoordinator()
+		if err != nil {
+			return err
+		}
+		err = coordinator.Delete(ctx, providerTokenKey{userID: userID}, func(lockedCtx context.Context, token *oauth2.Token) error {
+			revokeOnce(lockedCtx, token.AccessToken, "access")
+			if !revokeOnce(lockedCtx, token.RefreshToken, "refresh") {
+				return errRetainSharedProviderToken
+			}
+			return nil
+		})
+		if errors.Is(err, errRetainSharedProviderToken) {
+			return nil
+		}
+		return err
+	}
+	return readErr
 }
 
 // checkProviderRevocationFailure checks if provider revocation failure rate exceeds threshold

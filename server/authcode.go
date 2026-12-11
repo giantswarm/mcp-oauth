@@ -21,6 +21,7 @@ import (
 	"github.com/giantswarm/mcp-oauth/instrumentation"
 	"github.com/giantswarm/mcp-oauth/internal/constants"
 	"github.com/giantswarm/mcp-oauth/internal/helpers"
+	"github.com/giantswarm/mcp-oauth/internal/refresh"
 	"github.com/giantswarm/mcp-oauth/providers"
 	"github.com/giantswarm/mcp-oauth/providers/oidc"
 	"github.com/giantswarm/mcp-oauth/security"
@@ -1034,6 +1035,9 @@ const loginProviderTokenLockWait = 2 * time.Second
 // keeps its refresh token, which the next provider refresh exchanges for a
 // new access token.
 func (s *Server) saveLoginProviderToken(ctx context.Context, upts storage.UserProviderTokenStore, userID string, providerToken *oauth2.Token) error {
+	if _, ok := s.tokenStore.(storage.VersionedUserProviderTokenStore); ok {
+		return s.updateLoginProviderToken(ctx, upts, userID, providerToken)
+	}
 	release, locked := s.acquireProviderRefreshLockForLogin(ctx, userID)
 	defer release()
 
@@ -1044,6 +1048,33 @@ func (s *Server) saveLoginProviderToken(ctx context.Context, upts storage.UserPr
 	}
 
 	return upts.SaveUserProviderToken(ctx, userID, s.mergedLoginProviderToken(ctx, upts, userID, providerToken))
+}
+
+func (s *Server) updateLoginProviderToken(ctx context.Context, store storage.UserProviderTokenStore, userID string, token *oauth2.Token) error {
+	coordinator, err := s.providerTokenCoordinator()
+	if err != nil {
+		return err
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, loginProviderTokenLockWait)
+	defer cancel()
+	_, err = coordinator.Update(waitCtx, providerTokenKey{userID: userID},
+		func(_ context.Context, current *oauth2.Token, found bool) (*oauth2.Token, error) {
+			if token != nil && found && current.RefreshToken != "" {
+				return preserveRefreshToken(token, current.RefreshToken), nil
+			}
+			return token, nil
+		})
+	if !errors.Is(err, refresh.ErrLockUnavailable) {
+		return err
+	}
+	s.Logger.Warn("Provider refresh lock unavailable during login token save",
+		"user_id_hash", helpers.HashForLogging(userID), logKeyReason, "acquire_provider_refresh_lock")
+	if token == nil || token.RefreshToken == "" {
+		s.Logger.Info("Skipping shared provider token write while refresh lock is unavailable",
+			"user_id_hash", helpers.HashForLogging(userID))
+		return nil
+	}
+	return store.SaveUserProviderToken(ctx, userID, token)
 }
 
 // mergedLoginProviderToken returns the token to write as the user's shared

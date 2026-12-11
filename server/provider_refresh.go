@@ -214,24 +214,42 @@ func isRetryableProviderTokenWriteError(err error) bool {
 	return errors.As(err, &storageErr) && storage.IsTransientError(storageErr.err)
 }
 
-// providerTokenStore compares the stored token under the refresh lock.
-// The comparison and write are separate backend operations. A writer
-// outside the lock or a holder that outlives it can still interleave.
+// providerTokenStore uses the backend's atomic operations for versioned
+// shared entries. Legacy and custom stores compare under the refresh lock.
 type providerTokenStore struct{ server *Server }
 
 func (p providerTokenStore) Load(ctx context.Context, key providerTokenKey) (*oauth2.Token, string, error) {
+	if store := p.versionedStore(key); store != nil {
+		token, version, err := store.LoadUserProviderToken(ctx, key.userID)
+		return token, version, providerTokenReadError(err)
+	}
 	token, err := p.load(ctx, key)
 	if errors.Is(err, storage.ErrTokenNotFound) {
 		return nil, "", nil
 	}
-	if storage.IsTransientError(err) {
-		return nil, "", &providerTokenStorageError{operation: "read shared provider token", err: err}
-	}
-	if err != nil {
-		return nil, "", fmt.Errorf("failed to read shared provider token: %w", err)
+	if err := providerTokenReadError(err); err != nil {
+		return nil, "", err
 	}
 	version, err := providerTokenVersion(token)
 	return token, version, err
+}
+
+func providerTokenReadError(err error) error {
+	if storage.IsTransientError(err) {
+		return &providerTokenStorageError{operation: "read shared provider token", err: err}
+	}
+	if err != nil {
+		return fmt.Errorf("failed to read shared provider token: %w", err)
+	}
+	return nil
+}
+
+func (p providerTokenStore) versionedStore(key providerTokenKey) storage.VersionedUserProviderTokenStore {
+	if key.legacyTokenID != "" {
+		return nil
+	}
+	store, _ := p.server.tokenStore.(storage.VersionedUserProviderTokenStore)
+	return store
 }
 
 func (p providerTokenStore) load(ctx context.Context, key providerTokenKey) (*oauth2.Token, error) {
@@ -246,6 +264,13 @@ func (p providerTokenStore) load(ctx context.Context, key providerTokenKey) (*oa
 }
 
 func (p providerTokenStore) CompareAndSwap(ctx context.Context, key providerTokenKey, version string, next *oauth2.Token) (*oauth2.Token, string, bool, error) {
+	if store := p.versionedStore(key); store != nil {
+		current, currentVersion, swapped, err := store.CompareAndSwapUserProviderToken(ctx, key.userID, version, next)
+		if err != nil {
+			return nil, "", false, &providerTokenStorageError{operation: "save refreshed provider token", err: err}
+		}
+		return current, currentVersion, swapped, nil
+	}
 	current, currentVersion, err := p.Load(ctx, key)
 	if err != nil || currentVersion != version {
 		return current, currentVersion, false, err
@@ -264,6 +289,13 @@ func (p providerTokenStore) CompareAndSwap(ctx context.Context, key providerToke
 }
 
 func (p providerTokenStore) CompareAndDelete(ctx context.Context, key providerTokenKey, version string) (bool, error) {
+	if store := p.versionedStore(key); store != nil {
+		deleted, err := store.CompareAndDeleteUserProviderToken(ctx, key.userID, version)
+		if err != nil {
+			return false, &providerTokenStorageError{operation: "delete provider token", err: err}
+		}
+		return deleted, nil
+	}
 	if version == "" {
 		return false, nil
 	}

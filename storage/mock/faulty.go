@@ -193,6 +193,14 @@ func (f *FaultyStore) GetUserProviderToken(ctx context.Context, userID string) (
 	return f.Store.GetUserProviderToken(ctx, userID)
 }
 
+// LoadUserProviderToken gates reads of the versioned shared provider entry.
+func (f *FaultyStore) LoadUserProviderToken(ctx context.Context, userID string) (*oauth2.Token, string, error) {
+	if err := f.gate(ctx, "get_user_provider_token"); err != nil {
+		return nil, "", err
+	}
+	return f.Store.LoadUserProviderToken(ctx, userID)
+}
+
 // AcquireProviderRefreshLock gates storage.ProviderRefreshLockStore.AcquireProviderRefreshLock.
 func (f *FaultyStore) AcquireProviderRefreshLock(ctx context.Context, userID string, ttl time.Duration) (string, bool, error) {
 	if err := f.gate(ctx, "acquire_provider_refresh_lock"); err != nil {

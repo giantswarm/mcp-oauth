@@ -40,7 +40,7 @@ These names describe implementation behavior.
 | `Locker.Acquire` / `Locker.Release` | Acquires an expiring lock and releases it only if the acquisition value still matches |
 | `Coordinator.Update` | Computes a replacement under the refresh lock and recomputes it from the current entry after a version conflict |
 | `Coordinator.Delete` | Runs an optional provider operation under the refresh lock and conditionally deletes the version it used |
-| `Coordinator.AcquireLock` | Lets login writes use the same lock handling as refresh; login retains its bounded, best-effort policy |
+| `Coordinator.AcquireLock` | Lets login writes on compatibility stores use the refresh lock |
 | `Usable` | Decides whether the stored value is acceptable relative to the caller's observation |
 | `IsRetryableWriteError` | Selects write errors eligible for another conditional write within the deadline |
 | `WaitTimeout` | Bounds each caller's wait and, separately, the detached refresh-and-save work |
@@ -76,12 +76,16 @@ or credentials exposed by `String`.
   guarantee that an authorization server stops processing a sent request.
   A lost response or failed save can leave the client with an invalidated
   refresh token. There is no exactly-once or durable-persistence guarantee.
-- The server compatibility adapter uses a digest of the stored token and
-  performs the comparison and write as separate backend operations. A writer
+- Shared provider tokens in memory and Valkey use atomic conditional writes.
+  Login merges and provider revocation use the same refresh lock. If the
+  lock is unavailable, a login with its own refresh token may still replace
+  the entry. That write changes the version, so an in-flight refresh or
+  revocation cannot write over it or delete it.
+- The legacy and custom-store compatibility adapter uses a digest of the
+  stored token and compares it before a separate backend write. A writer
   outside the lock or a holder that outlives it can interleave between those
-  operations. Atomic conditional writes in the provider store are required
-  to close that window. Login and revocation also need to share the
-  coordinator's mutation operations to serialize with refresh.
+  operations. Stores can implement `storage.VersionedUserProviderTokenStore`
+  to provide atomic writes for shared entries.
 
 Provider error classification, revocation, storage encryption, and audit events
 remain with their respective adapters. This helper neither deletes tokens nor

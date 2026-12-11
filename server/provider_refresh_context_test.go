@@ -21,9 +21,9 @@ type cancelOnProviderTokenLoad struct {
 	cancel context.CancelFunc
 }
 
-func (s cancelOnProviderTokenLoad) GetUserProviderToken(ctx context.Context, userID string) (*oauth2.Token, error) {
+func (s cancelOnProviderTokenLoad) LoadUserProviderToken(ctx context.Context, userID string) (*oauth2.Token, string, error) {
 	s.cancel()
-	return s.Store.GetUserProviderToken(ctx, userID)
+	return s.Store.LoadUserProviderToken(ctx, userID)
 }
 
 func TestProviderRefresh_CancelledDuringLoadDoesNotRotate(t *testing.T) {
