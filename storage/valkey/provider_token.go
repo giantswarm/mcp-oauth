@@ -8,6 +8,7 @@ import (
 
 	"golang.org/x/oauth2"
 
+	"github.com/giantswarm/mcp-oauth/internal/helpers"
 	"github.com/giantswarm/mcp-oauth/storage"
 )
 
@@ -30,6 +31,11 @@ func (s *Store) tokenRefKey(tokenID string) string {
 	return s.keyOf("tokenref", hashKeyComponent(tokenID))
 }
 
+type versionedProviderToken struct {
+	serializableToken
+	Revision string `json:"revision"`
+}
+
 // SaveUserProviderToken writes the user's shared provider-token entry,
 // replacing any previous value (storage.UserProviderTokenStore).
 //
@@ -42,69 +48,126 @@ func (s *Store) SaveUserProviderToken(ctx context.Context, userID string, token 
 	op := s.startTracedOp(ctx, "save_user_provider_token")
 	defer op.end(&err)
 
+	data, err := s.encodeUserProviderToken(userID, token)
+	if err != nil {
+		return err
+	}
+	if err = s.setTokenKeyWithDerivedTTL(op.ctx, s.userProviderTokenKey(userID), data, token); err != nil {
+		return fmt.Errorf("failed to save shared provider token: %w", err)
+	}
+	s.logger.Debug("Saved shared provider token", "user_id", userID, "expiry", token.Expiry)
+	return nil
+}
+
+func (s *Store) encodeUserProviderToken(userID string, token *oauth2.Token) (string, error) {
 	if userID == "" {
-		return fmt.Errorf("userID cannot be empty")
+		return "", fmt.Errorf("userID cannot be empty")
 	}
 	if token == nil {
-		return fmt.Errorf("token cannot be nil")
+		return "", fmt.Errorf("token cannot be nil")
 	}
-	if err = validateInputLength(userID); err != nil {
-		return err
+	if err := validateInputLength(userID); err != nil {
+		return "", err
 	}
 
 	tokenToStore, err := s.encryptToken(token)
 	if err != nil {
-		return fmt.Errorf("failed to encrypt token: %w", err)
+		return "", fmt.Errorf("failed to encrypt token: %w", err)
 	}
 
-	st := toSerializable(tokenToStore)
+	revision, err := helpers.RandomHexToken(16)
+	if err != nil {
+		return "", fmt.Errorf("generate provider token revision: %w", err)
+	}
+	st := versionedProviderToken{serializableToken: toSerializable(tokenToStore), Revision: revision}
 	data, err := json.Marshal(st) // #nosec G117 -- serializing the OAuth token (RFC 6749 access/refresh token) for persistence is this token store's purpose; the value is encrypted at rest by encryptToken above when an encryptor is configured, and written only to Valkey, never logged
 	if err != nil {
-		return fmt.Errorf("failed to marshal token: %w", err)
+		return "", fmt.Errorf("failed to marshal token: %w", err)
 	}
 	if len(data) > s.maxTokenDataSize {
-		return ErrInputTooLarge
+		return "", ErrInputTooLarge
 	}
-
-	if err = s.setTokenKeyWithDerivedTTL(op.ctx, s.userProviderTokenKey(userID), string(data), token); err != nil {
-		return fmt.Errorf("failed to save shared provider token: %w", err)
-	}
-
-	s.logger.Debug("Saved shared provider token", "user_id", userID, "expiry", token.Expiry)
-	return nil
+	return string(data), nil
 }
 
 // GetUserProviderToken returns the user's shared provider-token entry
 // (storage.UserProviderTokenStore).
 func (s *Store) GetUserProviderToken(ctx context.Context, userID string) (result *oauth2.Token, err error) {
+	token, version, err := s.LoadUserProviderToken(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if version == "" {
+		return nil, storage.ErrTokenNotFound
+	}
+	if !token.Expiry.IsZero() && time.Now().After(token.Expiry) && token.RefreshToken == "" {
+		return nil, storage.ErrTokenExpired
+	}
+	return token, nil
+}
+
+// LoadUserProviderToken returns the token and its exact stored bytes as the version.
+func (s *Store) LoadUserProviderToken(ctx context.Context, userID string) (result *oauth2.Token, version string, err error) {
 	op := s.startTracedOp(ctx, "get_user_provider_token")
 	defer op.end(&err)
 
 	data, err := s.client.Do(op.ctx, s.client.B().Get().Key(s.userProviderTokenKey(userID)).Build()).ToString()
 	if err != nil {
 		if isNilError(err) {
-			return nil, storage.ErrTokenNotFound
+			return nil, "", nil
 		}
-		return nil, fmt.Errorf("failed to get shared provider token: %w", err)
+		return nil, "", fmt.Errorf("failed to get shared provider token: %w", err)
 	}
+	token, err := s.decodeUserProviderToken(data)
+	return token, data, err
+}
 
+func (s *Store) decodeUserProviderToken(data string) (*oauth2.Token, error) {
 	var st serializableToken
-	if err = json.Unmarshal([]byte(data), &st); err != nil {
+	if err := json.Unmarshal([]byte(data), &st); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal token: %w", err)
 	}
-	token := st.toOAuth2Token()
-
-	// An expired entry that still carries a refresh token is returned
-	// normally — the caller refreshes it. Same contract as GetToken.
-	if !token.Expiry.IsZero() && time.Now().After(token.Expiry) && token.RefreshToken == "" {
-		return nil, storage.ErrTokenExpired
-	}
-
-	decrypted, err := s.decryptToken(token)
+	decrypted, err := s.decryptToken(st.toOAuth2Token())
 	if err != nil {
 		return nil, fmt.Errorf("failed to decrypt token: %w: %w", storage.ErrTokenUndecryptable, err)
 	}
 	return decrypted, nil
+}
+
+// CompareAndSwapUserProviderToken swaps the entry if its version matches.
+func (s *Store) CompareAndSwapUserProviderToken(ctx context.Context, userID, version string, next *oauth2.Token) (current *oauth2.Token, currentVersion string, swapped bool, err error) {
+	op := s.startTracedOp(ctx, "compare_and_swap_user_provider_token")
+	defer op.end(&err)
+	data, err := s.encodeUserProviderToken(userID, next)
+	if err != nil {
+		return nil, "", false, err
+	}
+	ttl, err := s.providerTokenStorageTTL(next)
+	if err != nil {
+		return nil, "", false, err
+	}
+	currentVersion, swapped, err = s.compareAndSwap(op.ctx, s.userProviderTokenKey(userID), version, data, ttl.Truncate(time.Second), version == "")
+	if err != nil {
+		return nil, "", false, err
+	}
+	if swapped {
+		return next, currentVersion, true, nil
+	}
+	if currentVersion == "" {
+		return nil, "", false, nil
+	}
+	current, err = s.decodeUserProviderToken(currentVersion)
+	return current, currentVersion, false, err
+}
+
+// CompareAndDeleteUserProviderToken deletes only the matching version.
+func (s *Store) CompareAndDeleteUserProviderToken(ctx context.Context, userID, version string) (deleted bool, err error) {
+	op := s.startTracedOp(ctx, "compare_and_delete_user_provider_token")
+	defer op.end(&err)
+	if version == "" {
+		return false, nil
+	}
+	return s.compareAndDelete(op.ctx, s.userProviderTokenKey(userID), version)
 }
 
 // DeleteUserProviderToken removes the user's shared provider-token entry

@@ -70,27 +70,6 @@ func (s *Store) acquireLock(ctx context.Context, key string, ttl time.Duration) 
 	return "", false, err
 }
 
-// luaScriptCompareAndDelete deletes a key only when its value still matches
-// the caller's. GET+compare+DEL must be one atomic script: a non-atomic
-// sequence could delete a value written between the compare and the delete,
-// such as a successor's lock.
-//
-// KEYS[1] = key, ARGV[1] = the expected value. Returns 1 when deleted.
-const luaScriptCompareAndDelete = `
-if redis.call('GET', KEYS[1]) == ARGV[1] then
-    return redis.call('DEL', KEYS[1])
-end
-return 0
-`
-
-// compareAndDelete runs luaScriptCompareAndDelete.
-func (s *Store) compareAndDelete(ctx context.Context, key, expected string) (bool, error) {
-	deleted, err := s.client.Do(ctx,
-		s.client.B().Eval().Script(luaScriptCompareAndDelete).Numkeys(1).Key(key).Arg(expected).Build(),
-	).AsInt64()
-	return deleted == 1, err
-}
-
 // ReleaseProviderRefreshLock releases the lock iff lockValue matches the
 // current holder (storage.ProviderRefreshLockStore). A mismatched, expired,
 // or missing lock is a silent no-op.
