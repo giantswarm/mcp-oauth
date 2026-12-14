@@ -87,19 +87,23 @@ func TestAuthorizationServerMetadataDiscovery(t *testing.T) {
 		oidcPath  = "/tenant%2Fname/.well-known/openid-configuration"
 	)
 	for _, test := range []struct {
-		name         string
-		oauthStatus  int
-		issuerSuffix string
-		jwksURI      string
-		wantPaths    []string
-		wantError    string
+		name            string
+		oauthStatus     int
+		trimIssuerSlash bool
+		jwksURI         string
+		wantPaths       []string
+		wantError       string
 	}{
 		{
 			name: "OAuth metadata without OIDC endpoints", oauthStatus: http.StatusOK,
 			jwksURI: "https://idp.example/keys", wantPaths: []string{oauthPath},
 		},
 		{
-			name: "OIDC fallback", oauthStatus: http.StatusNotFound,
+			name: "OIDC fallback on missing endpoint", oauthStatus: http.StatusNotFound,
+			jwksURI: "https://idp.example/keys", wantPaths: []string{oauthPath, oidcPath},
+		},
+		{
+			name: "OIDC fallback on retired endpoint", oauthStatus: http.StatusGone,
 			jwksURI: "https://idp.example/keys", wantPaths: []string{oauthPath, oidcPath},
 		},
 		{
@@ -107,7 +111,7 @@ func TestAuthorizationServerMetadataDiscovery(t *testing.T) {
 			wantPaths: []string{oauthPath}, wantError: "status 503",
 		},
 		{
-			name: "exact issuer including trailing slash", oauthStatus: http.StatusOK, issuerSuffix: "/different",
+			name: "exact issuer including trailing slash", oauthStatus: http.StatusOK, trimIssuerSlash: true,
 			jwksURI: "https://idp.example/keys", wantPaths: []string{oauthPath}, wantError: "does not match",
 		},
 		{
@@ -129,8 +133,12 @@ func TestAuthorizationServerMetadataDiscovery(t *testing.T) {
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
+				issuer := "https://" + r.Host + "/tenant%2Fname/"
+				if test.trimIssuerSlash {
+					issuer = strings.TrimSuffix(issuer, "/")
+				}
 				_ = json.NewEncoder(w).Encode(map[string]string{
-					"issuer":   "https://" + r.Host + "/tenant%2Fname/" + test.issuerSuffix,
+					"issuer":   issuer,
 					"jwks_uri": test.jwksURI,
 				})
 			}))
