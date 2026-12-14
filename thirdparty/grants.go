@@ -13,6 +13,7 @@ import (
 	"github.com/giantswarm/mcp-oauth/internal/refresh"
 	"github.com/giantswarm/mcp-oauth/providers"
 	"github.com/giantswarm/mcp-oauth/security"
+	"github.com/giantswarm/mcp-oauth/thirdparty/internal/grantaudit"
 )
 
 // ClientRegistration identifies this server's OAuth client at a third-party authorization server.
@@ -354,15 +355,5 @@ func (g *Grants) authorizationRequired(key GrantKey) error {
 }
 
 func (g *Grants) audit(ctx context.Context, event string, key GrantKey) {
-	auditGrant(ctx, g.records.auditor, event, key)
-}
-
-func auditGrant(ctx context.Context, auditor *security.Auditor, event string, key GrantKey) {
-	if auditor != nil {
-		auditor.LogEvent(ctx, security.Event{
-			Type:    event,
-			UserID:  helpers.EncodeStringTuple(key.Owner.Issuer, key.Owner.Subject),
-			Details: map[string]any{"client_registration": key.Client},
-		})
-	}
+	grantaudit.Log(ctx, g.records.auditor, event, key.Owner, key.Client)
 }
