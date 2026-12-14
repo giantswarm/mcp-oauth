@@ -2,6 +2,7 @@ package thirdparty
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"net/url"
@@ -239,6 +240,35 @@ func (g *Grants) Revoke(ctx context.Context, key GrantKey) error {
 	default:
 		return err
 	}
+}
+
+// DeleteInvalid deletes the grant of a verified owner and registered client
+// whose access token the third-party resource server answered with
+// invalid_token (RFC 6750 section 3.1: expired, revoked, malformed or
+// invalid), so the next Token asks for authorization again. It deletes only
+// while the stored grant still holds accessToken: a grant refreshed or
+// replaced since is kept, and deleted reports false. It does not call the
+// provider, which needs a valid token to revoke the grant: use Revoke to end
+// a grant that still works.
+func (g *Grants) DeleteInvalid(ctx context.Context, key GrantKey, accessToken string) (deleted bool, err error) {
+	if _, err := g.provider(key); err != nil {
+		return false, err
+	}
+	if accessToken == "" {
+		return false, errors.New("thirdparty: the invalid access token is required")
+	}
+	stored, version, err := g.records.Load(ctx, grantKey(key))
+	if err != nil || version == "" {
+		return false, err
+	}
+	if subtle.ConstantTimeCompare([]byte(stored.credentials.Token.AccessToken), []byte(accessToken)) != 1 {
+		return false, nil
+	}
+	deleted, err = g.records.CompareAndDelete(ctx, grantKey(key), version)
+	if deleted {
+		g.audit(ctx, "grant_deleted", key)
+	}
+	return deleted, err
 }
 
 // grantRevoker is a provider that can revoke a whole grant, not only one
