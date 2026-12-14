@@ -26,6 +26,10 @@ _Avoid_: Burn.
 This library's name, not a specification's, for the authorization code `Server.StartIdentityFlow` issues to a return URL on the issuer's origin. It grants nothing: the token endpoint refuses it, and `Server.ExchangeIdentityCode` exchanges it for the subject of the account that signed in.
 _Avoid_: Authorization code, ID token.
 
+**Connect URL**:
+This library's name, not a specification's, for the link a server hands a person to authorize it at a third-party authorization server: the `url` of a URL mode elicitation, or of an A2A auth-required status. It opens the server's own page (`thirdparty/connect`), which checks who is in the browser before sending them on; it is not the authorization endpoint request.
+_Avoid_: Authorization URL (RFC 6749 section 4.1.1, the request to the authorization endpoint), callback, sign-in link.
+
 **Third-party grant**:
 The authorization a resource owner gave this server as the OAuth client of a third-party authorization server, such as GitHub. The authorization server keeps the grant (Grant Management for OAuth 2.0, section 1.1); this server keeps the tokens issued under it, sealed and keyed by the resource owner's `iss_sub` (RFC 9493) and the client (`thirdparty.GrantKey`). "Third-party" is MCP's term from URL mode elicitation, where the server stores these tokens bound to the user's identity.
 _Avoid_: Authorization grant (RFC 6749 section 1.3, the credential a client exchanges for an access token), connection, connector token, provider token (the token of the identity provider a person signs in with).
