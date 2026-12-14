@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,8 +32,7 @@ const (
 	maxRedirects = 3
 )
 
-// DiscoveryDocument represents an OIDC discovery document.
-// It contains the OpenID Connect provider metadata as defined in RFC 8414.
+// DiscoveryDocument contains OAuth authorization server or OpenID Provider metadata.
 type DiscoveryDocument struct {
 	Issuer                            string   `json:"issuer"`
 	AuthorizationEndpoint             string   `json:"authorization_endpoint"`
@@ -54,7 +55,7 @@ type DiscoveryStatusError struct {
 }
 
 func (e *DiscoveryStatusError) Error() string {
-	return fmt.Sprintf("OIDC discovery failed with status %d", e.StatusCode)
+	return fmt.Sprintf("issuer metadata request failed with status %d", e.StatusCode)
 }
 
 // cachedDocument holds a discovery document with its fetch timestamp.
@@ -63,7 +64,7 @@ type cachedDocument struct {
 	fetchedAt time.Time
 }
 
-// DiscoveryClient fetches and caches OIDC discovery documents.
+// DiscoveryClient fetches and caches authorization server metadata.
 // It validates the issuer identifier and enforces HTTPS for all discovered
 // endpoints. The issuer is operator configuration, so private addresses are
 // allowed; the default HTTP client refuses a redirect to a host that is or
@@ -73,13 +74,14 @@ type cachedDocument struct {
 // Cold-cache fetches for the same issuer URL are coalesced via singleflight so
 // a fleet bounce cannot stampede the IdP.
 type DiscoveryClient struct {
-	httpClient     *http.Client
-	cache          sync.Map // issuerURL -> *cachedDocument
-	cacheTTL       time.Duration
-	logger         *slog.Logger
-	skipValidation bool // Internal: skip URL validation for testing only
-	timeProvider   timeProvider
-	fetchGroup     singleflight.Group
+	httpClient                  *http.Client
+	cache                       sync.Map // issuerURL -> *cachedDocument
+	cacheTTL                    time.Duration
+	logger                      *slog.Logger
+	skipValidation              bool // Internal: skip URL validation for testing only
+	authorizationServerMetadata bool
+	timeProvider                timeProvider
+	fetchGroup                  singleflight.Group
 }
 
 // NewDiscoveryClient creates a new OIDC discovery client with default configuration.
@@ -156,6 +158,13 @@ func WithSkipValidation() DiscoveryOption {
 	return func(c *DiscoveryClient) { c.skipValidation = true }
 }
 
+// WithAuthorizationServerMetadata looks up RFC 8414 metadata and returns
+// only its issuer and jwks_uri. If the endpoint is absent (HTTP 404 or 410),
+// the client tries the OpenID Connect discovery location.
+func WithAuthorizationServerMetadata() DiscoveryOption {
+	return func(c *DiscoveryClient) { c.authorizationServerMetadata = true }
+}
+
 // DiscoveryOption is a functional option for [NewDiscoveryClientWithOptions].
 type DiscoveryOption func(*DiscoveryClient)
 
@@ -169,12 +178,13 @@ func NewDiscoveryClientWithOptions(httpClient *http.Client, cacheTTL time.Durati
 	return client
 }
 
-// Discover fetches the OIDC discovery document for an issuer.
+// Discover fetches the metadata document for an issuer using the configured
+// discovery mode. The default is OpenID Connect Discovery.
 // It validates the operator-configured issuer identifier and caches results.
 //
 // Security Features:
 //   - Issuer identifier syntax validation via ValidateIssuerURL
-//   - HTTPS enforcement for issuer and all discovered endpoints
+//   - HTTPS enforcement for the issuer and every endpoint returned to the caller
 //   - The document's issuer must be identical to issuerURL (no normalization)
 //   - Document caching with TTL to reduce attack surface
 //
@@ -250,29 +260,58 @@ func (c *DiscoveryClient) cachedFresh(issuerURL string) (*DiscoveryDocument, boo
 }
 
 func (c *DiscoveryClient) fetchAndCache(ctx context.Context, issuerURL string) (*DiscoveryDocument, error) {
-	discoveryURL := issuerURL
-	if len(discoveryURL) == 0 {
+	if issuerURL == "" {
 		return nil, fmt.Errorf("issuer URL is empty")
 	}
-	if discoveryURL[len(discoveryURL)-1] != '/' {
-		discoveryURL += "/"
+	doc, err := c.fetchMetadata(ctx, issuerURL)
+	if err != nil {
+		return nil, err
 	}
-	discoveryURL += ".well-known/openid-configuration"
+	// RFC 8414 §3.3 and OpenID Connect Discovery 1.0 §4.3 require exact
+	// issuer equality, including a trailing slash.
+	if doc.Issuer != issuerURL {
+		return nil, fmt.Errorf("invalid discovery document: issuer %q does not match the configured issuer %q", doc.Issuer, issuerURL)
+	}
+	c.cache.Store(issuerURL, &cachedDocument{document: doc, fetchedAt: c.timeProvider.Now()})
+	c.logger.Debug("Discovery successful",
+		"issuer", issuerURL,
+		"authorization_endpoint", doc.AuthorizationEndpoint,
+		"token_endpoint", doc.TokenEndpoint)
+	return doc, nil
+}
 
-	c.logger.Debug("Fetching OIDC discovery document", "url", discoveryURL)
+func (c *DiscoveryClient) fetchMetadata(ctx context.Context, issuerURL string) (*DiscoveryDocument, error) {
+	discoveryURL := strings.TrimSuffix(issuerURL, "/") + "/.well-known/openid-configuration"
+	if c.authorizationServerMetadata {
+		issuer, err := url.Parse(issuerURL)
+		if err != nil {
+			return nil, err
+		}
+		authorizationServerMetadataURL := issuer.Scheme + "://" + issuer.Host +
+			"/.well-known/oauth-authorization-server" + strings.TrimSuffix(issuer.EscapedPath(), "/")
+		doc, err := c.fetchDocument(ctx, authorizationServerMetadataURL)
+		status, ok := errors.AsType[*DiscoveryStatusError](err)
+		if !ok || (status.StatusCode != http.StatusNotFound && status.StatusCode != http.StatusGone) {
+			return doc, err
+		}
+	}
+	return c.fetchDocument(ctx, discoveryURL)
+}
 
-	req, err := http.NewRequestWithContext(ctx, "GET", discoveryURL, nil)
+func (c *DiscoveryClient) fetchDocument(ctx context.Context, discoveryURL string) (*DiscoveryDocument, error) {
+	c.logger.Debug("Fetching discovery document", "url", discoveryURL)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, discoveryURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create discovery request: %w", err)
 	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		var refused *proxytunnel.ConnectRefusedError
-		if errors.As(err, &refused) {
-			return nil, fmt.Errorf("failed to fetch OIDC discovery document: %w (the HTTPS_PROXY proxy refused the tunnel to the issuer: add the issuer host to NO_PROXY or allow it on the proxy)", err)
+		if _, ok := errors.AsType[*proxytunnel.ConnectRefusedError](err); ok {
+			return nil, fmt.Errorf("failed to fetch discovery document: %w (the HTTPS_PROXY proxy refused the tunnel to the issuer: add the issuer host to NO_PROXY or allow it on the proxy)", err)
 		}
-		return nil, fmt.Errorf("failed to fetch OIDC discovery document: %w", err)
+		return nil, fmt.Errorf("failed to fetch discovery document: %w", err)
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -292,27 +331,17 @@ func (c *DiscoveryClient) fetchAndCache(ctx context.Context, issuerURL string) (
 		return nil, fmt.Errorf("failed to decode discovery document: %w", err)
 	}
 
+	if c.authorizationServerMetadata {
+		if err := ValidateJWKSURI(doc.JWKSUri); err != nil {
+			return nil, fmt.Errorf("invalid discovery document: %w", err)
+		}
+		return &DiscoveryDocument{Issuer: doc.Issuer, JWKSUri: doc.JWKSUri}, nil
+	}
+
 	// SECURITY: Validate all endpoints use HTTPS
 	if err := c.validateDocument(&doc); err != nil {
 		return nil, fmt.Errorf("invalid discovery document: %w", err)
 	}
-
-	// OpenID Connect Discovery 1.0 §4.3 and RFC 8414 §3.3: the issuer in the
-	// document must be identical to the issuer the document was fetched for,
-	// compared without normalization; otherwise the document must not be used.
-	if doc.Issuer != issuerURL {
-		return nil, fmt.Errorf("invalid discovery document: issuer %q does not match the configured issuer %q", doc.Issuer, issuerURL)
-	}
-
-	c.cache.Store(issuerURL, &cachedDocument{
-		document:  &doc,
-		fetchedAt: c.timeProvider.Now(),
-	})
-
-	c.logger.Debug("OIDC discovery successful",
-		"issuer", issuerURL,
-		"authorization_endpoint", doc.AuthorizationEndpoint,
-		"token_endpoint", doc.TokenEndpoint)
 
 	return &doc, nil
 }

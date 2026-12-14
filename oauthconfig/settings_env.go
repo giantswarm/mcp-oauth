@@ -80,6 +80,9 @@ func (env environment) settings(prefix string) (Settings, error) {
 	if settings.TrustedIssuers, err = env.trustedIssuers(prefix); err != nil {
 		return Settings{}, err
 	}
+	if settings.IdPAuthorizationServers, err = env.idPAuthorizationServers(prefix); err != nil {
+		return Settings{}, err
+	}
 	if err := checkAdvertisedAuthorizationServers(prefix, settings); err != nil {
 		return Settings{}, err
 	}

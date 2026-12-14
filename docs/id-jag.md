@@ -1,30 +1,50 @@
 # Identity Assertion JWT Authorization Grants (ID-JAG)
 
 A server can act as the Resource Authorization Server of
-[draft-ietf-oauth-identity-assertion-authz-grant-06](https://datatracker.ietf.org/doc/draft-ietf-oauth-identity-assertion-authz-grant/):
+[draft-ietf-oauth-identity-assertion-authz-grant-06](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-identity-assertion-authz-grant-06):
 a client that holds an Identity Assertion JWT Authorization Grant (ID-JAG) from
 a trusted IdP Authorization Server exchanges it for an access token of this
-server, without a sign-in of its own. The MCP Enterprise-Managed Authorization
-extension uses this flow.
+server, without a sign-in of its own. The [MCP Enterprise-Managed Authorization
+extension](https://github.com/modelcontextprotocol/ext-auth/blob/main/specification/stable/enterprise-managed-authorization/2026-07-28/enterprise-managed-authorization.mdx)
+uses this flow.
 
 ## Enabling it
 
-Mark the IdP Authorization Server among the trusted issuers. It requires JWT
-access tokens (`OAUTH_ACCESS_TOKEN_FORMAT=jwt`; `oauthconfig.Setup` provides the
+List the IdP Authorization Server with `WithIdPAuthorizationServers`. It requires
+JWT access tokens (`OAUTH_ACCESS_TOKEN_FORMAT=jwt`; `oauthconfig.Setup` provides the
 signing key, see [JWT access token signing key](configuration.md#jwt-access-token-signing-key))
 and the authorization server.
 
 ```go
-server.WithTrustedIssuers([]server.TrustedIssuer{{
-    Issuer:                 "https://dex.example.com",
-    JwksURL:                "https://dex.example.com/keys",
-    AllowedAudiences:       []string{"platform"},
-    IdPAuthorizationServer: true,
+server.WithIdPAuthorizationServers([]server.IdPAuthorizationServer{{
+    Issuer: "https://dex.example.com",
 }})
 ```
 
-With `oauthconfig`, set `"idPAuthorizationServer": true` on the entry in
-`OAUTH_TRUSTED_ISSUERS`.
+With `oauthconfig`, list it in `OAUTH_IDP_AUTHORIZATION_SERVERS`:
+
+```json
+[{"issuer": "https://dex.example.com", "caFile": "/etc/dex/ca.crt"}]
+```
+
+Without `JwksURL` (the `jwksURI` configuration key), the server reads `jwks_uri`
+from OAuth authorization server metadata (RFC 8414 §3, draft §7.1). On HTTP
+404 or 410, it tries the OpenID Connect discovery document (OpenID Connect
+Discovery 1.0 §4). The metadata's issuer must match exactly. Valid metadata is
+cached for an hour. An ID-JAG names this server's issuer as `aud` and carries
+`typ: oauth-id-jag+jwt`, so neither audiences nor typ values are configured.
+
+Trusting an IdP Authorization Server accepts its ID-JAGs only. Its access or ID
+tokens are bearer tokens only when the issuer is also in `WithTrustedIssuers`
+(`OAUTH_TRUSTED_ISSUERS`).
+
+`TrustedIssuer.IdPAuthorizationServer` (`"idPAuthorizationServer": true` in
+`OAUTH_TRUSTED_ISSUERS`) is deprecated: it also accepts the issuer's bearer
+tokens. It still works and logs a deprecation warning. When moving the issuer
+to `OAUTH_IDP_AUTHORIZATION_SERVERS`, remove the old flag. Keep the unflagged
+`OAUTH_TRUSTED_ISSUERS` entry if the server still needs to accept those bearer
+tokens. Copy any `subjectClaim` into the new entry to preserve the issued
+access token's subject.
 
 The server then accepts `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`
 at its token endpoint and advertises it in `grant_types_supported`, with
@@ -67,9 +87,8 @@ The response is a standard token response without a refresh token (§4.4.2,
 
 The request fails with `invalid_grant` unless the ID-JAG:
 
-- carries `typ: oauth-id-jag+jwt` (§3) and is signed by a trusted issuer
-  marked `IdPAuthorizationServer`, within the issuer's `AllowedClaims` and
-  `Actors`;
+- carries `typ: oauth-id-jag+jwt` (§3) and is signed by an IdP Authorization
+  Server, within its `AllowedClaims` and `Actors`;
 - names this server's issuer as its only `aud` (§4.4.1);
 - names the authenticated client as `client_id` (§4.4.1);
 - carries `sub`, `iat`, `exp` and `jti`, and is not expired;
@@ -87,8 +106,12 @@ The request fails with `invalid_grant` unless the ID-JAG:
   the in-memory fallback protects only one process.
 
 The access token's `aud` is the first resource in the claim; all identifiers are
-validated before that one-resource subset is selected (§4.4.1). Its `sub` is the ID-JAG's `sub`
-(or the claim the issuer's `SubjectClaim` names). Its scope is the ID-JAG's
+validated before that one-resource subset is selected (§4.4.1). The issued
+token's `sub` is the ID-JAG's `sub` by default. Configure `SubjectClaim`
+(`subjectClaim` in JSON) if the issuer provides the local subject in a different
+verified claim. Mapping from `email` requires `email_verified: true`. All
+configured issuers must map to the server's local subject namespace without
+collisions (§3.1, §5.2). Its scope is the ID-JAG's
 `scope`, bounded by the issuer's `AllowedScopes`, the server's `SupportedScopes`
 and the registered client's scopes; `invalid_scope` when nothing
 remains. The request may carry a `scope` parameter to narrow that scope (RFC

@@ -26,8 +26,8 @@ func TestForwardedIDToken(t *testing.T) {
   client ID, with a fresh `jti`. All carry `oauthtest.Subject` and the
   `Email`, `Name` and `Group` profile; the claims argument replaces any of
   them, registered claims included. A server exchanges an `IDJAG` for an
-  access token when its trusted issuer entry for the provider sets
-  `idPAuthorizationServer` (see `TestIDJAG` in `oauthtest_test.go`).
+  access token when `IdPAuthorizationServers` lists the provider in
+  `OAUTH_IDP_AUTHORIZATION_SERVERS` (see `TestIDJAG` in `oauthtest_test.go`).
 - `WithJWKSOnKeysHost` advertises the JWKS on `oauthtest.KeysHost`, a private
   host other than the issuer's, which the server refuses until it is listed in
   `OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS`.

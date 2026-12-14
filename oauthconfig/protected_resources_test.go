@@ -19,7 +19,7 @@ func clearResourceEnv(t *testing.T) {
 	t.Helper()
 	for _, name := range []string{
 		"OAUTH_RESOURCE", "OAUTH_AUTHORIZATION_SERVERS", "OAUTH_ADDITIONAL_RESOURCES",
-		"OAUTH_TRUSTED_ISSUERS", "OAUTH_REQUIRE_RESOURCE_ACCESS_TOKENS",
+		"OAUTH_TRUSTED_ISSUERS", "OAUTH_IDP_AUTHORIZATION_SERVERS", "OAUTH_REQUIRE_RESOURCE_ACCESS_TOKENS",
 		"OAUTH_ENABLE_INTROSPECTION_ENDPOINT", "OAUTH_ENABLE_USERINFO_ENDPOINT",
 		"OAUTH_ENABLE_CLIENT_CONFIGURATION_ENDPOINT",
 		"OAUTH_ENABLE_AUTHORIZATION_SERVER", "OAUTH_ENABLE_DYNAMIC_CLIENT_REGISTRATION",
@@ -167,8 +167,8 @@ func TestTrustedIssuersFromEnv(t *testing.T) {
 	require.NotNil(t, issuers[0].RootCAs)
 	require.True(t, issuers[0].OpenIDProvider)
 	require.False(t, issuers[1].OpenIDProvider)
-	require.True(t, issuers[0].IdPAuthorizationServer)
-	require.False(t, issuers[1].IdPAuthorizationServer)
+	require.True(t, issuers[0].IdPAuthorizationServer)  //nolint:staticcheck // the deprecated key still loads
+	require.False(t, issuers[1].IdPAuthorizationServer) //nolint:staticcheck // the deprecated key still loads
 	require.Equal(t, []string{"https://mcp.example.com/mcp"}, issuers[1].AllowedAudiences)
 	require.Equal(t, map[string]string{"sub": "system:serviceaccount:agents:*"}, issuers[1].AllowedClaims)
 	require.Equal(t, []string{"kubernetes.default.svc"}, issuers[1].AllowPrivateIPJWKSHosts)

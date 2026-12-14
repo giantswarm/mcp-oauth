@@ -121,7 +121,10 @@ type Server struct {
 	// Non-nil enables the trusted-issuer Bearer branch in ValidateToken;
 	// token-exchange uses the same instance via subjectValidators.
 	trustedIssuerValidator *OIDCValidator
-	initializationError    error
+	// idPAuthorizationServerValidator is the OIDCValidator built from
+	// WithIdPAuthorizationServers. It verifies ID-JAGs only.
+	idPAuthorizationServerValidator *OIDCValidator
+	initializationError             error
 	// dpopReplayCache is used to detect replayed DPoP proof JTIs.
 	dpopReplayCache DPoPReplayCache
 	// dpopNonceProvider enforces RFC 9449 §8 nonces when non-nil.

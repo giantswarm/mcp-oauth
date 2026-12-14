@@ -40,22 +40,6 @@ func (s *Server) validateOptions() error {
 	return s.validateResourceServer()
 }
 
-// validateIdPAuthorizationServers refuses an IdP Authorization Server without
-// the authorization server or JWT access tokens: ExchangeIDJAG could issue no
-// access token.
-func (s *Server) validateIdPAuthorizationServers() error {
-	if !s.AcceptsIDJAGs() {
-		return nil
-	}
-	if s.Config.DisableAuthorizationServer {
-		return fmt.Errorf("a trusted issuer marked IdPAuthorizationServer requires the authorization server")
-	}
-	if !s.Config.IsJWTAccessTokenFormat() {
-		return fmt.Errorf("a trusted issuer marked IdPAuthorizationServer requires AccessTokenFormat=jwt")
-	}
-	return nil
-}
-
 // validateResourceServer refuses, once the options are applied, a
 // resource server that could accept no token, and warns about a resource
 // that advertises no authorization server. With the authorization server
