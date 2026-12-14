@@ -334,8 +334,58 @@ func TestNew_RequiresAResourceName(t *testing.T) {
 }
 
 func TestConnect_RefusesARegistrationThisReplicaDoesNotKnow(t *testing.T) {
-	identity := &fakeIdentity{signedIn: owner}
-	first := newReplicas(t, identity, &fakeGitHub{}, 1)[0]
+	testCases := []struct {
+		name string
+		step func(t *testing.T, b *browser, identity *fakeIdentity, known, unknown replica) *httptest.ResponseRecorder
+	}{
+		{
+			name: "return from the identity sign-in",
+			step: func(t *testing.T, b *browser, identity *fakeIdentity, known, unknown replica) *httptest.ResponseRecorder {
+				return signIn(t, b, identity, known, unknown)
+			},
+		},
+		{
+			name: "confirmation",
+			step: func(t *testing.T, b *browser, identity *fakeIdentity, known, unknown replica) *httptest.ResponseRecorder {
+				return confirm(b, unknown, signIn(t, b, identity, known, known), "continue")
+			},
+		},
+		{
+			name: "redirection endpoint",
+			step: func(t *testing.T, b *browser, identity *fakeIdentity, known, unknown replica) *httptest.ResponseRecorder {
+				rec := confirm(b, known, signIn(t, b, identity, known, known), "continue")
+				location, err := url.Parse(rec.Header().Get("Location"))
+				require.NoError(t, err)
+				redirect := connectURL + "/callback?" + url.Values{"code": {"gh-code"}, "state": {location.Query().Get("state")}}.Encode()
+				return b.do(unknown.flow.RedirectionHandler(unknown.grants), httptest.NewRequest(http.MethodGet, redirect, nil))
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			identity := &fakeIdentity{signedIn: owner}
+			github := &fakeGitHub{}
+			known := newReplicas(t, identity, github, 1)[0]
+			unknown := replica{flow: known.flow, grants: gitLabOnlyGrants(t, known.flow)}
+			b := newBrowser()
+
+			page := tc.step(t, b, identity, known, unknown)
+
+			require.Equal(t, http.StatusBadRequest, page.Code)
+			require.Contains(t, page.Body.String(), "This connect link is not valid")
+			require.NotContains(t, page.Body.String(), "<form")
+			require.Empty(t, page.Header().Get("Location"))
+			require.Empty(t, b.cookies, "every flow cookie is cleared")
+			require.Zero(t, github.exchanged.Load())
+		})
+	}
+}
+
+// gitLabOnlyGrants is a replica's grants after a configuration change that
+// removed the github client registration.
+func gitLabOnlyGrants(t *testing.T, flow *connect.Flow) *thirdparty.Grants {
+	t.Helper()
 	root, err := security.GenerateKey()
 	require.NoError(t, err)
 	grantKey, err := security.ThirdPartyGrantKey(root)
@@ -348,15 +398,8 @@ func TestConnect_RefusesARegistrationThisReplicaDoesNotKnow(t *testing.T) {
 		Store:               store.ThirdPartyGrantStore(),
 		KeyRing:             grantRing,
 		ClientRegistrations: []thirdparty.ClientRegistration{{Name: "gitlab", Provider: mock.NewProvider()}},
-		ConnectURL:          first.flow.URL,
+		ConnectURL:          flow.URL,
 	})
 	require.NoError(t, err)
-	b := newBrowser()
-
-	page := signIn(t, b, identity, first, replica{flow: first.flow, grants: grants})
-
-	require.Equal(t, http.StatusBadRequest, page.Code)
-	require.Contains(t, page.Body.String(), "This connect link is not valid")
-	require.NotContains(t, page.Body.String(), "<form")
-	require.Empty(t, b.cookies, "the identity cookie is cleared")
+	return grants
 }

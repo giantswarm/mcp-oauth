@@ -368,7 +368,11 @@ func (c *Flow) RedirectionHandler(grants *thirdparty.Grants) http.Handler {
 		}
 		clearFlowCookie(w, authorizationCookieBase, state)
 		key := flow.Link.key()
-		registration, _ := grants.Registration(key.Client)
+		registration, ok := grants.Registration(key.Client)
+		if !ok {
+			renderFailure(w, http.StatusBadRequest, "This connect link is not valid", "")
+			return
+		}
 		name := displayName(registration)
 		if errorCode := query.Get("error"); errorCode != "" {
 			renderFailure(w, http.StatusBadRequest, name+" was not connected to "+c.resourceName, errorCode)
