@@ -267,6 +267,12 @@ type UserInfo struct {
 	// (RFC 8693 §4.1).
 	ActorChain []oidc.ActorClaim
 
+	// Claims holds every claim of a validated JWT bearer, for claims this
+	// type has no field for, such as an identity provider's own. Nil for
+	// opaque tokens. Only the bearer's issuer vouches for them, so read them
+	// together with Issuer. Set only by token validation; do not modify it.
+	Claims map[string]any
+
 	// Scopes is the scope claim of a JWT bearer (RFC 8693 §4.2, RFC 9068
 	// §2.2.3): set for TokenSourceJWT, TokenSourceTrustedIssuer and
 	// TokenSourceSSO, empty for opaque tokens and when the token carries no

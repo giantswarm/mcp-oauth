@@ -226,6 +226,7 @@ func (s *Server) idTokenClaimsToUserInfo(claims *oidc.IDTokenClaims) *providers.
 		Groups:        claims.Groups,
 		Scopes:        claims.Scope,
 		TokenSource:   providers.TokenSourceSSO,
+		Claims:        claims.Raw,
 	}
 	if claims.Act != nil {
 		info.ActorIssuer = claims.Act.Issuer

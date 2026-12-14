@@ -496,6 +496,10 @@ type IDTokenClaims struct {
 
 	// Scope is the scope claim (RFC 8693 §4.2, RFC 9068 §2.2.3).
 	Scope ScopeClaim `json:"scope,omitempty"`
+
+	// Raw holds every claim of the validated token, those above included,
+	// as decoded from JSON.
+	Raw map[string]any `json:"-"`
 }
 
 // ScopeClaim is a scope claim, the space-delimited JSON string RFC 8693 §4.2
@@ -645,9 +649,10 @@ func parseAndValidateToken(tokenString string, jwks *jose.JSONWebKeySet) (*IDTok
 	// and a new key under the same kid would reject any token signed by
 	// whichever isn't keys[0].
 	var claims IDTokenClaims
+	var raw map[string]any
 	var lastErr error
 	for i := range keys {
-		if err := parsed.Claims(keys[i].Key, &claims); err == nil {
+		if err := parsed.Claims(keys[i].Key, &claims, &raw); err == nil {
 			lastErr = nil
 			break
 		} else {
@@ -662,6 +667,7 @@ func parseAndValidateToken(tokenString string, jwks *jose.JSONWebKeySet) (*IDTok
 		return nil, fmt.Errorf("token validation failed: missing required exp claim")
 	}
 
+	claims.Raw = raw
 	return &claims, nil
 }
 

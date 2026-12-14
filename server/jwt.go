@@ -268,6 +268,7 @@ func userInfoFromJWTClaims(claims map[string]any) (*providers.UserInfo, error) {
 	info := &providers.UserInfo{
 		TokenSource: providers.TokenSourceJWT,
 		ClientID:    clientID,
+		Claims:      claims,
 	}
 	info.Issuer, _ = claims[claimIss].(string)
 	info.ID, _ = claims[claimSub].(string)

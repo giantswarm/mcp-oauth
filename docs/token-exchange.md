@@ -109,7 +109,7 @@ server.TrustedIssuer{
 
 `Actors: &server.ActorPolicy{}` refuses every token from the issuer that carries `act`. With `Actors` unset, the trusted issuer vouches for the actor identity without an additional issuer/subject restriction. An absent actor issuer is never inferred from the containing token's issuer. A refusal wraps `server.ErrActorNotTrusted`; on a bearer it is audited with reason `trusted_issuer_actor_not_trusted`.
 
-The policy also applies to forwarded ID tokens (`TrustedAudiences`) from the provider's issuer when that issuer has a `TrustedIssuer` entry. The depth limit applies even without an entry. The accepted token's `scope` claim is available as `UserInfo.Scopes`.
+The policy also applies to forwarded ID tokens (`TrustedAudiences`) from the provider's issuer when that issuer has a `TrustedIssuer` entry. The depth limit applies even without an entry. The accepted token's `scope` claim is available as `UserInfo.Scopes`. Every claim of a validated JWT bearer, forwarded ID tokens included, is in `UserInfo.Claims`, for claims `UserInfo` has no field for, such as Dex's `federated_claims`. Only the token's issuer vouches for them, so read them together with `UserInfo.Issuer`.
 
 ### Logging the subject and current actor
 
