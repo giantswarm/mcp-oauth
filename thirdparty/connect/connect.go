@@ -63,20 +63,6 @@ type IdentityVerifier interface {
 	ExchangeIdentity(ctx context.Context, code string, returnURL *url.URL, codeVerifier string) (providers.SubjectIdentifier, error)
 }
 
-// KeyRings seal the parts of a connect flow, one ring per purpose.
-// oauthconfig.NewThirdPartyConnectKeyRingsFromEnv derives them from the
-// server's encryption key.
-type KeyRings struct {
-	// Link seals connect links (security.ThirdPartyConnectLinkKey).
-	Link security.KeyRing
-	// IdentityCookie seals the cookie of the identity sign-in
-	// (security.ThirdPartyIdentityCookieKey).
-	IdentityCookie security.KeyRing
-	// AuthorizationCookie seals the cookie of the third-party authorization
-	// (security.ThirdPartyAuthorizationCookieKey).
-	AuthorizationCookie security.KeyRing
-}
-
 // Config configures the connect flow of one server.
 type Config struct {
 	// URL is where ConnectHandler is served. It must be an https URL on the
@@ -85,12 +71,16 @@ type Config struct {
 	URL *url.URL
 	// Identity proves that the person in the browser is the grant's owner.
 	Identity IdentityVerifier
-	// Keys seal the link and the flow's cookies.
-	Keys KeyRings
+	// KeyRing seals the link and the flow's cookies, each with its own
+	// additional data. oauthconfig.NewThirdPartyConnectKeyRingFromEnv
+	// derives it from the server's encryption key
+	// (security.ThirdPartyConnectKey).
+	KeyRing security.KeyRing
 	// LinkTTL bounds how long a connect link opens. It defaults to 10
 	// minutes.
 	LinkTTL time.Duration
-	// Auditor records owner_mismatch and connect_cancelled. Optional.
+	// Auditor records connect_owner_mismatch and connect_cancelled.
+	// Optional.
 	Auditor *security.Auditor
 	// Logger receives what the pages do not show. It defaults to
 	// slog.Default.
@@ -103,7 +93,7 @@ type Config struct {
 type Flow struct {
 	url      *url.URL
 	identity IdentityVerifier
-	keys     KeyRings
+	ring     security.KeyRing
 	linkTTL  time.Duration
 	auditor  *security.Auditor
 	logger   *slog.Logger
@@ -118,15 +108,11 @@ func New(config Config) (*Flow, error) {
 	if config.Identity == nil {
 		return nil, errors.New("connect: an identity verifier is required to connect")
 	}
-	for name, ring := range map[string]security.KeyRing{
-		"link": config.Keys.Link, "identity cookie": config.Keys.IdentityCookie, "authorization cookie": config.Keys.AuthorizationCookie,
-	} {
-		if ring == nil {
-			return nil, fmt.Errorf("connect: a %s key ring is required to connect", name)
-		}
-		if _, err := ring.AEAD(ring.ActiveKID()); err != nil {
-			return nil, fmt.Errorf("connect: %s key ring has no active key: %w", name, err)
-		}
+	if config.KeyRing == nil {
+		return nil, errors.New("connect: a key ring is required to connect")
+	}
+	if _, err := config.KeyRing.AEAD(config.KeyRing.ActiveKID()); err != nil {
+		return nil, fmt.Errorf("connect: key ring has no active key: %w", err)
 	}
 	ttl := config.LinkTTL
 	if ttl <= 0 {
@@ -136,7 +122,7 @@ func New(config Config) (*Flow, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Flow{url: config.URL, identity: config.Identity, keys: config.Keys, linkTTL: ttl, auditor: config.Auditor, logger: logger}, nil
+	return &Flow{url: config.URL, identity: config.Identity, ring: config.KeyRing, linkTTL: ttl, auditor: config.Auditor, logger: logger}, nil
 }
 
 type connectLink struct {
@@ -151,13 +137,16 @@ func (l connectLink) key() thirdparty.GrantKey {
 }
 
 // identityFlow is the identity sign-in's cookie. Once the identity is proven
-// it also carries the confirmation's anti-forgery token.
+// it also carries the confirmation's anti-forgery token and the state and
+// PKCE verifier of the authorization request that Continue sends.
 type identityFlow struct {
-	Link     connectLink `json:"link"`
-	State    string      `json:"st"`
-	Verifier string      `json:"cv"`
-	Token    string      `json:"tok,omitempty"`
-	Expiry   int64       `json:"exp"`
+	Link                  connectLink `json:"link"`
+	State                 string      `json:"st"`
+	Verifier              string      `json:"cv"`
+	Token                 string      `json:"tok,omitempty"`
+	AuthorizationState    string      `json:"ast,omitempty"`
+	AuthorizationVerifier string      `json:"acv,omitempty"`
+	Expiry                int64       `json:"exp"`
 }
 
 // authorizationFlow is the third-party authorization's cookie.
@@ -178,7 +167,7 @@ func (c *Flow) URL(key thirdparty.GrantKey) (string, error) {
 		Issuer: key.Owner.Issuer, Subject: key.Owner.Subject, Client: key.Client,
 		Expiry: time.Now().Add(c.linkTTL).Unix(),
 	}
-	sealed, err := sealJSON(c.keys.Link, linkAD, link)
+	sealed, err := sealJSON(c.ring, linkAD, link)
 	if err != nil {
 		return "", err
 	}
@@ -211,7 +200,7 @@ func (c *Flow) Handler(grants *thirdparty.Grants) http.Handler {
 
 func (c *Flow) startIdentity(w http.ResponseWriter, r *http.Request, grants *thirdparty.Grants, sealedLink string) {
 	var link connectLink
-	if err := openJSON(c.keys.Link, linkAD, sealedLink, &link); err != nil {
+	if err := openJSON(c.ring, linkAD, sealedLink, &link); err != nil {
 		renderFailure(w, http.StatusBadRequest, "This connect link is not valid", "")
 		return
 	}
@@ -236,7 +225,7 @@ func (c *Flow) startIdentity(w http.ResponseWriter, r *http.Request, grants *thi
 		return
 	}
 	flow := identityFlow{Link: link, State: state, Verifier: verifier, Expiry: time.Now().Add(flowTTL).Unix()}
-	if err := setFlowCookie(w, c.keys.IdentityCookie, identityCookieAD, identityCookieBase, state, flow); err != nil {
+	if err := setFlowCookie(w, c.ring, identityCookieAD, identityCookieBase, state, flow); err != nil {
 		c.logger.ErrorContext(r.Context(), "connect: identity cookie", "error", err)
 		renderFailure(w, http.StatusInternalServerError, "The sign-in could not start", "")
 		return
@@ -247,7 +236,7 @@ func (c *Flow) startIdentity(w http.ResponseWriter, r *http.Request, grants *thi
 func (c *Flow) finishIdentity(w http.ResponseWriter, r *http.Request, grants *thirdparty.Grants, query url.Values) {
 	state := query.Get("state")
 	var flow identityFlow
-	if err := openFlowCookie(r, c.keys.IdentityCookie, identityCookieAD, identityCookieBase, state, &flow); err != nil ||
+	if err := openFlowCookie(r, c.ring, identityCookieAD, identityCookieBase, state, &flow); err != nil ||
 		flow.State != state || time.Now().Unix() >= flow.Expiry || flow.Token != "" {
 		renderFailure(w, http.StatusBadRequest, "This sign-in expired or was started in another browser", "")
 		return
@@ -267,17 +256,31 @@ func (c *Flow) finishIdentity(w http.ResponseWriter, r *http.Request, grants *th
 	key := flow.Link.key()
 	if who != key.Owner {
 		clearFlowCookie(w, identityCookieBase, state)
-		c.audit(r.Context(), "owner_mismatch", key)
+		c.audit(r.Context(), "connect_owner_mismatch", key)
 		renderFailure(w, http.StatusForbidden, "You signed in as someone else than the person this link was made for", "")
 		return
 	}
+	registration, ok := grants.Registration(key.Client)
+	if !ok {
+		clearFlowCookie(w, identityCookieBase, state)
+		renderFailure(w, http.StatusBadRequest, "This connect link is not valid", "")
+		return
+	}
 	flow.Token = rand.Text()
-	if err := setFlowCookie(w, c.keys.IdentityCookie, identityCookieAD, identityCookieBase, state, flow); err != nil {
+	flow.AuthorizationState = oauth2.GenerateVerifier()
+	flow.AuthorizationVerifier = oauth2.GenerateVerifier()
+	redirectOrigin, err := originOf(authorizationRequest(registration.Provider, flow.AuthorizationState, flow.AuthorizationVerifier))
+	if err != nil {
+		clearFlowCookie(w, identityCookieBase, state)
+		c.logger.ErrorContext(r.Context(), "connect: authorization endpoint", "client_registration", key.Client, "error", err)
+		renderFailure(w, http.StatusInternalServerError, "The sign-in could not continue", "")
+		return
+	}
+	if err := setFlowCookie(w, c.ring, identityCookieAD, identityCookieBase, state, flow); err != nil {
 		c.logger.ErrorContext(r.Context(), "connect: identity cookie", "error", err)
 		renderFailure(w, http.StatusInternalServerError, "The sign-in could not continue", "")
 		return
 	}
-	registration, _ := grants.Registration(key.Client)
 	name := displayName(registration)
 	pagekit.RenderConfirmation(w, pagekit.Confirmation{
 		Heading:         "Connect " + name + "?",
@@ -287,7 +290,7 @@ func (c *Flow) finishIdentity(w http.ResponseWriter, r *http.Request, grants *th
 		Action:          c.url.EscapedPath(),
 		Fields:          map[string]string{"state": state, "token": flow.Token},
 		ContinueLabel:   "Connect",
-		RedirectOrigins: authorizationOrigin(registration.Provider),
+		RedirectOrigins: []string{redirectOrigin},
 	})
 }
 
@@ -299,8 +302,8 @@ func (c *Flow) confirm(w http.ResponseWriter, r *http.Request, grants *thirdpart
 	}
 	state := fields.Get("state")
 	var flow identityFlow
-	if err := openFlowCookie(r, c.keys.IdentityCookie, identityCookieAD, identityCookieBase, state, &flow); err != nil ||
-		flow.State != state || time.Now().Unix() >= flow.Expiry || flow.Token == "" ||
+	if err := openFlowCookie(r, c.ring, identityCookieAD, identityCookieBase, state, &flow); err != nil ||
+		flow.State != state || time.Now().Unix() >= flow.Expiry || flow.Token == "" || flow.AuthorizationState == "" ||
 		subtle.ConstantTimeCompare([]byte(flow.Token), []byte(fields.Get("token"))) != 1 {
 		renderFailure(w, http.StatusBadRequest, "This confirmation expired or was started in another browser", "")
 		return
@@ -323,16 +326,15 @@ func (c *Flow) confirm(w http.ResponseWriter, r *http.Request, grants *thirdpart
 		return
 	}
 	authorization := authorizationFlow{
-		Link: flow.Link, State: oauth2.GenerateVerifier(), Verifier: oauth2.GenerateVerifier(),
+		Link: flow.Link, State: flow.AuthorizationState, Verifier: flow.AuthorizationVerifier,
 		Expiry: time.Now().Add(flowTTL).Unix(),
 	}
-	if err := setFlowCookie(w, c.keys.AuthorizationCookie, authorizationCookieAD, authorizationCookieBase, authorization.State, authorization); err != nil {
+	if err := setFlowCookie(w, c.ring, authorizationCookieAD, authorizationCookieBase, authorization.State, authorization); err != nil {
 		c.logger.ErrorContext(r.Context(), "connect: authorization cookie", "error", err)
 		renderFailure(w, http.StatusInternalServerError, name+" could not be connected", "")
 		return
 	}
-	target := registration.Provider.AuthorizationURL(authorization.State, oauth2.S256ChallengeFromVerifier(authorization.Verifier), "S256", nil, nil)
-	http.Redirect(w, r, target, http.StatusSeeOther)
+	http.Redirect(w, r, authorizationRequest(registration.Provider, authorization.State, authorization.Verifier), http.StatusSeeOther)
 }
 
 // RedirectionHandler serves the redirection endpoint (RFC 6749 section
@@ -348,7 +350,7 @@ func (c *Flow) RedirectionHandler(grants *thirdparty.Grants) http.Handler {
 		query := r.URL.Query()
 		state := query.Get("state")
 		var flow authorizationFlow
-		if err := openFlowCookie(r, c.keys.AuthorizationCookie, authorizationCookieAD, authorizationCookieBase, state, &flow); err != nil ||
+		if err := openFlowCookie(r, c.ring, authorizationCookieAD, authorizationCookieBase, state, &flow); err != nil ||
 			state == "" || flow.State != state || time.Now().Unix() >= flow.Expiry {
 			renderFailure(w, http.StatusBadRequest, "This authorization expired or was started in another browser", "")
 			return
@@ -401,14 +403,23 @@ func renderFailure(w http.ResponseWriter, status int, summary, errorCode string)
 	})
 }
 
-// authorizationOrigin returns the origin the provider's authorization
-// endpoint is on, which the confirmation's form may redirect to.
-func authorizationOrigin(provider providers.Provider) []string {
-	target, err := url.Parse(provider.AuthorizationURL("state", oauth2.S256ChallengeFromVerifier(oauth2.GenerateVerifier()), "S256", nil, nil))
-	if err != nil || target.Scheme == "" || target.Host == "" {
-		return nil
+// authorizationRequest returns the authorization request (RFC 6749 section
+// 4.1.1) with state and the S256 challenge of verifier.
+func authorizationRequest(provider providers.Provider, state, verifier string) string {
+	return provider.AuthorizationURL(state, oauth2.S256ChallengeFromVerifier(verifier), "S256", nil, nil)
+}
+
+// originOf returns the origin of an absolute URL: the confirmation's form
+// must be allowed to redirect there.
+func originOf(target string) (string, error) {
+	u, err := url.Parse(target)
+	if err != nil {
+		return "", err
 	}
-	return []string{target.Scheme + "://" + target.Host}
+	if u.Scheme == "" || u.Host == "" {
+		return "", fmt.Errorf("connect: authorization request %q is not an absolute URL", u.Redacted())
+	}
+	return u.Scheme + "://" + u.Host, nil
 }
 
 func flowCookieName(base, state string) string {

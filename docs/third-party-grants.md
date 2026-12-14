@@ -47,7 +47,7 @@ own:
 2. `Flow.Handler` serves that link at `Config.URL`. It starts this server's
    identity sign-in (`Server.StartIdentityFlow`, restricted to the owner's
    Dex connector) and, on return, refuses anyone but the link's owner
-   (audited as `owner_mismatch`).
+   (audited as `connect_owner_mismatch`).
 3. The owner confirms on a `pagekit` confirmation page. Cancel connects
    nothing (`connect_cancelled`).
 4. Continue sends the browser to the third-party authorization server with a
@@ -58,14 +58,18 @@ own:
 
 Each step keeps its state in a sealed, per-state `__Host-` cookie (HttpOnly,
 SameSite=Lax, 10 minutes), so any replica can serve any step. The link and
-both cookies are sealed with their own keys:
-`oauthconfig.NewThirdPartyConnectKeyRingsFromEnv` derives them from the
-server's encryption key. `Config.URL` must be on the origin of the server's
+both cookies are sealed with one key, each with its own additional data, so a
+value sealed for one use does not open as another:
+`oauthconfig.NewThirdPartyConnectKeyRingFromEnv` derives it from the server's
+encryption key. `Config.URL` must be on the origin of the server's
 own issuer, which the identity sign-in returns to.
 
 `Grants.Revoke` ends a grant: it asks the provider to revoke the whole grant
-where it can (GitHub's `RevokeGrant`), otherwise the access token, then
-deletes the stored credentials (`grant_revoked`). When the provider refuses
+where it can (GitHub's `RevokeGrant`, after refreshing an expired access
+token, which names the grant), otherwise the refresh token, whose revocation
+also invalidates the grant's access tokens ([RFC 7009 §2.1][revocation]), or
+the access token when there is none. It then deletes the stored credentials
+(`grant_revoked`). When the provider refuses
 or cannot be reached the credentials stay stored and the call can be retried.
 
 A server that serves its own connect flow sets `ConnectURL` itself. Its
@@ -92,4 +96,5 @@ code. See [refresh coordination](refresh.md) for locking and write semantics.
 [refresh]: https://www.rfc-editor.org/rfc/rfc6749.html#section-6
 [pkce]: https://www.rfc-editor.org/rfc/rfc7636.html
 [redirection]: https://www.rfc-editor.org/rfc/rfc6749.html#section-3.1.2
+[revocation]: https://www.rfc-editor.org/rfc/rfc7009.html#section-2.1
 [a2a-auth]: https://a2a-protocol.org/latest/specification/#76-in-task-authorization

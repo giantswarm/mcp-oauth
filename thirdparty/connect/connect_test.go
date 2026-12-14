@@ -94,11 +94,7 @@ func newReplicas(t *testing.T, identity connect.IdentityVerifier, github *fakeGi
 		require.NoError(t, err)
 		return r
 	}
-	keys := connect.KeyRings{
-		Link:                ring(security.ThirdPartyConnectLinkKey),
-		IdentityCookie:      ring(security.ThirdPartyIdentityCookieKey),
-		AuthorizationCookie: ring(security.ThirdPartyAuthorizationCookieKey),
-	}
+	connectRing := ring(security.ThirdPartyConnectKey)
 	grantRing := ring(security.ThirdPartyGrantKey)
 	store := memory.New()
 	t.Cleanup(store.Stop)
@@ -107,7 +103,7 @@ func newReplicas(t *testing.T, identity connect.IdentityVerifier, github *fakeGi
 
 	replicas := make([]replica, count)
 	for i := range replicas {
-		flow, err := connect.New(connect.Config{URL: u, Identity: identity, Keys: keys})
+		flow, err := connect.New(connect.Config{URL: u, Identity: identity, KeyRing: connectRing})
 		require.NoError(t, err)
 		grants, err := thirdparty.NewGrants(thirdparty.GrantsConfig{
 			Store:   store.ThirdPartyGrantStore(),

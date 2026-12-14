@@ -7,7 +7,7 @@ toolchain go1.27.5
 require (
 	code.dny.dev/ssrf v0.3.0
 	github.com/felixge/httpsnoop v1.1.0
-	github.com/giantswarm/pagekit v0.3.9-0.20261214102516-99a79951d212
+	github.com/giantswarm/pagekit v0.3.9-0.20261214104421-601664c344db
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/prometheus/client_golang v1.25.0
 	github.com/stretchr/testify v1.12.1

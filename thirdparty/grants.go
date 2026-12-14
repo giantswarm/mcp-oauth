@@ -187,25 +187,43 @@ func (g *Grants) Registration(name string) (ClientRegistration, bool) {
 // Revoke ends the grant of a verified owner and registered client: it asks the
 // third-party authorization server to revoke the grant, then deletes the
 // stored credentials. A provider that can revoke the whole grant, such as
-// GitHub's RevokeGrant, does so; any other revokes the access token. A grant
-// that is already gone is not an error. The credentials stay stored when the
-// provider refuses or cannot be reached, so the call can be retried.
+// GitHub's RevokeGrant, does so, with an expired access token refreshed first
+// since the grant is named by a valid one. Any other provider is sent the
+// refresh token, whose revocation also invalidates the access tokens of the
+// same grant (RFC 7009 section 2.1), or the access token when there is no
+// refresh token. A grant that is already gone is not an error. The
+// credentials stay stored when the provider refuses or cannot be reached, so
+// the call can be retried.
 func (g *Grants) Revoke(ctx context.Context, key GrantKey) error {
 	provider, err := g.provider(key)
 	if err != nil {
 		return err
 	}
+	revoker, revokesGrant := provider.(grantRevoker)
+	if revokesGrant {
+		switch _, err := g.usableGrant(ctx, grantKey(key)); {
+		case err == nil, errors.Is(err, errGrantHasNoRefreshToken), errors.Is(err, refresh.ErrVersionConflict):
+		case errors.Is(err, ErrGrantNotFound):
+			return nil
+		default:
+			return err
+		}
+	}
 	revoked := false
 	err = g.coordinator.Delete(ctx, grantKey(key), func(ctx context.Context, stored grantRecord) error {
 		revoked = true
-		token := stored.credentials.Token.AccessToken
-		if revoker, ok := provider.(grantRevoker); ok {
-			err = revoker.RevokeGrant(ctx, token)
-		} else {
-			err = provider.RevokeToken(ctx, token)
+		token := stored.credentials.Token
+		var revokeErr error
+		switch {
+		case revokesGrant:
+			revokeErr = revoker.RevokeGrant(ctx, token.AccessToken)
+		case token.RefreshToken != "":
+			revokeErr = provider.RevokeToken(ctx, token.RefreshToken)
+		default:
+			revokeErr = provider.RevokeToken(ctx, token.AccessToken)
 		}
-		if err != nil {
-			return &operationError{"revoke grant", err}
+		if revokeErr != nil {
+			return &operationError{"revoke grant", revokeErr}
 		}
 		return nil
 	})

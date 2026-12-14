@@ -125,9 +125,7 @@ const (
 	infoConsentCookie       = "mcp-oauth consent cookies v1"
 	infoRequestState        = "mcp-oauth requestState v1"
 	infoThirdPartyGrant     = "mcp-oauth third-party grant v1"
-	infoConnectLink         = "mcp-oauth third-party connect link v1"
-	infoIdentityCookie      = "mcp-oauth third-party identity cookie v1"
-	infoAuthorizationCookie = "mcp-oauth third-party authorization cookie v1"
+	infoThirdPartyConnect   = "mcp-oauth third-party connect v1"
 	infoAccessTokenSigning  = "mcp-oauth access token signing key P-256 v1" //nolint:gosec // G101: an HKDF info label, not a credential
 	infoClientSecretPrefix  = "mcp-oauth client secret v1:"                 //nolint:gosec // G101: an HKDF info label, not a credential
 	infoClientAssertionRoot = "mcp-oauth client assertion root v1"
@@ -144,22 +142,10 @@ func ThirdPartyGrantKey(encryptionKey []byte) (Key, error) {
 	return derivePurposeKey(encryptionKey, infoThirdPartyGrant, "third-party grant")
 }
 
-// ThirdPartyConnectLinkKey derives the key that seals third-party connect
-// links with HKDF-SHA256.
-func ThirdPartyConnectLinkKey(encryptionKey []byte) (Key, error) {
-	return derivePurposeKey(encryptionKey, infoConnectLink, "third-party connect link")
-}
-
-// ThirdPartyIdentityCookieKey derives the key that seals the cookie of a
-// connect flow's identity sign-in with HKDF-SHA256.
-func ThirdPartyIdentityCookieKey(encryptionKey []byte) (Key, error) {
-	return derivePurposeKey(encryptionKey, infoIdentityCookie, "third-party identity cookie")
-}
-
-// ThirdPartyAuthorizationCookieKey derives the key that seals the cookie of a
-// connect flow's third-party authorization with HKDF-SHA256.
-func ThirdPartyAuthorizationCookieKey(encryptionKey []byte) (Key, error) {
-	return derivePurposeKey(encryptionKey, infoAuthorizationCookie, "third-party authorization cookie")
+// ThirdPartyConnectKey derives the key that seals the connect links and flow
+// cookies of package thirdparty/connect with HKDF-SHA256.
+func ThirdPartyConnectKey(encryptionKey []byte) (Key, error) {
+	return derivePurposeKey(encryptionKey, infoThirdPartyConnect, "third-party connect")
 }
 
 func derivePurposeKey(encryptionKey []byte, info, purpose string) (Key, error) {
