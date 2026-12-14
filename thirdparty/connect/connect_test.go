@@ -332,3 +332,31 @@ func TestNew_RequiresAResourceName(t *testing.T) {
 		require.ErrorContains(t, err, "resource name", "resource name %q", name)
 	}
 }
+
+func TestConnect_RefusesARegistrationThisReplicaDoesNotKnow(t *testing.T) {
+	identity := &fakeIdentity{signedIn: owner}
+	first := newReplicas(t, identity, &fakeGitHub{}, 1)[0]
+	root, err := security.GenerateKey()
+	require.NoError(t, err)
+	grantKey, err := security.ThirdPartyGrantKey(root)
+	require.NoError(t, err)
+	grantRing, err := security.NewKeyRing(grantKey)
+	require.NoError(t, err)
+	store := memory.New()
+	t.Cleanup(store.Stop)
+	grants, err := thirdparty.NewGrants(thirdparty.GrantsConfig{
+		Store:               store.ThirdPartyGrantStore(),
+		KeyRing:             grantRing,
+		ClientRegistrations: []thirdparty.ClientRegistration{{Name: "gitlab", Provider: mock.NewProvider()}},
+		ConnectURL:          first.flow.URL,
+	})
+	require.NoError(t, err)
+	b := newBrowser()
+
+	page := signIn(t, b, identity, first, replica{flow: first.flow, grants: grants})
+
+	require.Equal(t, http.StatusBadRequest, page.Code)
+	require.Contains(t, page.Body.String(), "This connect link is not valid")
+	require.NotContains(t, page.Body.String(), "<form")
+	require.Empty(t, b.cookies, "the identity cookie is cleared")
+}
