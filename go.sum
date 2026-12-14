@@ -10,8 +10,6 @@ github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UF
 github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=
 github.com/felixge/httpsnoop v1.1.0 h1:3YtUj32ZZkqZtt3sZZsClsymw/QDuVfpNhoA31zeORc=
 github.com/felixge/httpsnoop v1.1.0/go.mod h1:Zqxgdd+1Rkcz8euOqdr7lqgCRJztwr5hp9vDSi5UZCE=
-github.com/giantswarm/pagekit v0.3.9-0.20261214102516-99a79951d212 h1:M1Q9BiQn3mXQjbEICYpFOqhYVXerGQlOcSRnlkvq7x8=
-github.com/giantswarm/pagekit v0.3.9-0.20261214102516-99a79951d212/go.mod h1:bXMRzjARa/TewLywz4naTh8YsGzbfSLUoGlEfM92oPQ=
 github.com/giantswarm/pagekit v0.3.9-0.20261214104421-601664c344db h1:ZqCN5qT7u0eXv+kSYhzXaGNy9l5OK9Dq0r+j6vG9oY0=
 github.com/giantswarm/pagekit v0.3.9-0.20261214104421-601664c344db/go.mod h1:bXMRzjARa/TewLywz4naTh8YsGzbfSLUoGlEfM92oPQ=
 github.com/go-jose/go-jose/v4 v4.1.9 h1:pKfeQkig1NmgK4hJrZYXLEYURXfoJB61Larw0uIW4gY=
