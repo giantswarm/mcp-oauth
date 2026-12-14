@@ -86,14 +86,14 @@ the access token when there is none. It then deletes the stored credentials
 (`grant_revoked`). When the provider refuses
 or cannot be reached the credentials stay stored and the call can be retried.
 
-`Grants.DeleteRefused` answers the resource server refusing a grant's access
-token (`401`, [RFC 6750 §3.1][invalid-token] `invalid_token`), as after the
-person revoked the authorization at the provider: it deletes the stored
-grant while it still holds that access token (`grant_deleted`), so the next
-`Token` returns `AuthorizationRequiredError`. A grant refreshed or saved
-since the token was read is kept, so a late refusal never deletes the grant
-that replaced it. It does not call the provider, which needs a valid token
-to revoke a grant.
+`Grants.DeleteInvalid` answers the resource server rejecting a grant's
+access token with `invalid_token` ([RFC 6750 §3.1][invalid-token], `401`), as
+after the person revoked the authorization at the provider: it deletes the
+stored grant while it still holds that access token (`grant_deleted`), so the
+next `Token` returns `AuthorizationRequiredError`. A grant refreshed or saved
+since the token was read is kept, so a late `invalid_token` never deletes the
+grant that replaced it. It does not call the provider, which needs a valid
+token to revoke a grant.
 
 A server that serves its own connect flow sets `ConnectURL` itself. Its
 connect URL must verify the same authenticated issuer and subject that

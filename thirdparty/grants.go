@@ -242,19 +242,20 @@ func (g *Grants) Revoke(ctx context.Context, key GrantKey) error {
 	}
 }
 
-// DeleteRefused deletes the grant of a verified owner and registered client
-// whose access token the third-party resource server refused (RFC 6750
-// section 3.1, invalid_token), so the next Token asks for authorization
-// again. It deletes only while the stored grant still holds accessToken: a
-// grant refreshed or replaced since is kept, and deleted reports false. It
-// does not call the provider, which needs a valid token to revoke the
-// grant: use Revoke to end a grant that still works.
-func (g *Grants) DeleteRefused(ctx context.Context, key GrantKey, accessToken string) (deleted bool, err error) {
+// DeleteInvalid deletes the grant of a verified owner and registered client
+// whose access token the third-party resource server answered with
+// invalid_token (RFC 6750 section 3.1: expired, revoked, malformed or
+// invalid), so the next Token asks for authorization again. It deletes only
+// while the stored grant still holds accessToken: a grant refreshed or
+// replaced since is kept, and deleted reports false. It does not call the
+// provider, which needs a valid token to revoke the grant: use Revoke to end
+// a grant that still works.
+func (g *Grants) DeleteInvalid(ctx context.Context, key GrantKey, accessToken string) (deleted bool, err error) {
 	if _, err := g.provider(key); err != nil {
 		return false, err
 	}
 	if accessToken == "" {
-		return false, errors.New("thirdparty: the refused access token is required")
+		return false, errors.New("thirdparty: the invalid access token is required")
 	}
 	stored, version, err := g.records.Load(ctx, grantKey(key))
 	if err != nil || version == "" {

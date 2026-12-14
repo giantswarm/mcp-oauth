@@ -11,30 +11,30 @@ import (
 	"github.com/giantswarm/mcp-oauth/thirdparty"
 )
 
-func TestDeleteRefused_DeletesTheGrantHoldingTheRefusedToken(t *testing.T) {
+func TestDeleteInvalid_DeletesTheGrantHoldingTheInvalidToken(t *testing.T) {
 	recorder := &revokeRecorder{}
 	grants, key := storedGrant(t, newRevokeProvider(recorder, &oauth2.Token{
 		AccessToken: "access", RefreshToken: "refresh", Expiry: time.Now().Add(time.Hour),
 	}))
 
-	deleted, err := grants.DeleteRefused(t.Context(), key, "access")
+	deleted, err := grants.DeleteInvalid(t.Context(), key, "access")
 	require.NoError(t, err)
 	require.True(t, deleted)
 	requireGrantGone(t, grants, key)
-	require.Empty(t, recorder.tokens, "the provider is not asked to revoke a refused token")
+	require.Empty(t, recorder.tokens, "the provider is not asked to revoke an invalid token")
 
-	deleted, err = grants.DeleteRefused(t.Context(), key, "access")
+	deleted, err = grants.DeleteInvalid(t.Context(), key, "access")
 	require.NoError(t, err)
 	require.False(t, deleted, "a grant already gone is not an error")
 }
 
-func TestDeleteRefused_KeepsTheGrantThatReplacedTheRefusedToken(t *testing.T) {
+func TestDeleteInvalid_KeepsTheGrantThatReplacedTheInvalidToken(t *testing.T) {
 	issued := &oauth2.Token{AccessToken: "old-access", Expiry: time.Now().Add(time.Hour)}
 	grants, key := storedGrant(t, newRevokeProvider(&revokeRecorder{}, issued))
 	*issued = oauth2.Token{AccessToken: "new-access", Expiry: time.Now().Add(time.Hour)}
 	require.NoError(t, grants.ExchangeCode(t.Context(), key, "code", oauth2.GenerateVerifier()))
 
-	deleted, err := grants.DeleteRefused(t.Context(), key, "old-access")
+	deleted, err := grants.DeleteInvalid(t.Context(), key, "old-access")
 	require.NoError(t, err)
 	require.False(t, deleted)
 	token, err := grants.Token(t.Context(), key)
@@ -42,15 +42,15 @@ func TestDeleteRefused_KeepsTheGrantThatReplacedTheRefusedToken(t *testing.T) {
 	require.Equal(t, "new-access", token.AccessToken)
 }
 
-func TestDeleteRefused_RefusesAnUnknownClientOrNoToken(t *testing.T) {
+func TestDeleteInvalid_RefusesAnUnknownClientOrNoToken(t *testing.T) {
 	grants, key := storedGrant(t, newRevokeProvider(&revokeRecorder{}, &oauth2.Token{AccessToken: "access", Expiry: time.Now().Add(time.Hour)}))
 
-	_, err := grants.DeleteRefused(t.Context(), thirdparty.GrantKey{Owner: key.Owner, Client: "gitlab"}, "access")
+	_, err := grants.DeleteInvalid(t.Context(), thirdparty.GrantKey{Owner: key.Owner, Client: "gitlab"}, "access")
 	require.Error(t, err)
-	_, err = grants.DeleteRefused(t.Context(), thirdparty.GrantKey{Owner: providers.SubjectIdentifier{}, Client: key.Client}, "access")
+	_, err = grants.DeleteInvalid(t.Context(), thirdparty.GrantKey{Owner: providers.SubjectIdentifier{}, Client: key.Client}, "access")
 	require.Error(t, err)
-	_, err = grants.DeleteRefused(t.Context(), key, "")
+	_, err = grants.DeleteInvalid(t.Context(), key, "")
 	require.Error(t, err)
 	_, err = grants.Token(t.Context(), key)
-	require.NoError(t, err, "a refused call deletes nothing")
+	require.NoError(t, err, "an invalid argument deletes nothing")
 }
