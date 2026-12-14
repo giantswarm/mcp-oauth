@@ -100,6 +100,20 @@ func TestNew_IdPAuthorizationServerRequirements(t *testing.T) {
 			options:   []Option{WithTrustedIssuers([]TrustedIssuer{{Issuer: idJAGTestIdP, IdPAuthorizationServer: true}})},
 			want:      "non-empty JwksURL",
 		},
+		"duplicate IdP Authorization Server": {
+			configure: func(c *Config) {},
+			options: []Option{WithIdPAuthorizationServers([]IdPAuthorizationServer{
+				{Issuer: idJAGTestIdP}, {Issuer: idJAGTestIdP},
+			})},
+			want: "is listed twice",
+		},
+		"invalid issuer identifier": {
+			configure: func(c *Config) {},
+			options: []Option{WithIdPAuthorizationServers([]IdPAuthorizationServer{
+				{Issuer: "http://issuer.example"},
+			})},
+			want: "issuer URL must use HTTPS",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := memory.New()
@@ -112,13 +126,26 @@ func TestNew_IdPAuthorizationServerRequirements(t *testing.T) {
 	}
 }
 
-func TestNew_IdPAuthorizationServerDiscoversJWKS(t *testing.T) {
+func TestNew_IdPAuthorizationServerConfiguresJWKSDiscovery(t *testing.T) {
 	store := memory.New()
 	t.Cleanup(func() { store.Stop() })
 	srv, err := New(mock.NewProvider(), store, store, store, idJAGTestConfig(t), nil,
 		WithIdPAuthorizationServers([]IdPAuthorizationServer{{Issuer: idJAGTestIdP}}))
 	require.NoError(t, err)
 	require.Contains(t, srv.idPAuthorizationServerValidator.metadataClients, idJAGTestIdP)
+}
+
+func TestNew_IdPAuthorizationServerAndBearerIssuer(t *testing.T) {
+	store := memory.New()
+	t.Cleanup(store.Stop)
+	keys := idJAGTestIdP + "/keys"
+	srv, err := New(mock.NewProvider(), store, store, store, idJAGTestConfig(t), nil,
+		WithIdPAuthorizationServers([]IdPAuthorizationServer{{Issuer: idJAGTestIdP, JwksURL: keys}}),
+		WithTrustedIssuers([]TrustedIssuer{{Issuer: idJAGTestIdP, JwksURL: keys}}),
+	)
+	require.NoError(t, err)
+	require.True(t, srv.AcceptsIDJAGs())
+	require.Contains(t, srv.trustedIssuerValidator.issuers, idJAGTestIdP)
 }
 
 func TestWithTrustedIssuers_LogsIdPAuthorizationServerDeprecation(t *testing.T) {

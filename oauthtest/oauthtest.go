@@ -57,6 +57,7 @@ const (
 	clientSecret = "oauthtest-secret" // #nosec G101 -- a fixture for a fake provider
 	serverIssuer = "https://server.test"
 	keyID        = "oauthtest"
+	issuerKey    = "issuer"
 )
 
 // IdP is a running fake OpenID Provider.
@@ -215,7 +216,7 @@ func (p *IdP) IdPAuthorizationServers(t testing.TB, more map[string]any) string 
 // CA, then the keys of fields, then those of more.
 func (p *IdP) issuerList(t testing.TB, fields, more map[string]any) string {
 	t.Helper()
-	entry := map[string]any{"issuer": p.Issuer, "caFile": p.CAFile}
+	entry := map[string]any{issuerKey: p.Issuer, "caFile": p.CAFile}
 	maps.Copy(entry, fields)
 	maps.Copy(entry, more)
 	raw, err := json.Marshal([]map[string]any{entry})
@@ -245,9 +246,16 @@ func Settings(t testing.TB, env map[string]string) oauthconfig.Settings {
 
 func (p *IdP) mux() *http.ServeMux {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /.well-known/oauth-authorization-server/dex", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{
+			issuerKey: p.Issuer, "jwks_uri": p.JWKSURI,
+			"token_endpoint":           p.Issuer + "/token",
+			"response_types_supported": []string{"code"},
+		})
+	})
 	mux.HandleFunc("GET /dex/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, map[string]any{
-			"issuer":                                p.Issuer,
+			issuerKey:                               p.Issuer,
 			"authorization_endpoint":                p.Issuer + "/auth",
 			"token_endpoint":                        p.Issuer + "/token",
 			"userinfo_endpoint":                     p.Issuer + "/userinfo",

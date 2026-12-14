@@ -114,10 +114,8 @@ func (entry trustedIssuer) resolve() (server.TrustedIssuer, error) {
 			return server.TrustedIssuer{}, err
 		}
 	}
-	switch entry.SubjectClaim {
-	case "", "sub", "email":
-	default:
-		return server.TrustedIssuer{}, fmt.Errorf("subjectClaim %q: want sub or email", entry.SubjectClaim)
+	if err := validateSubjectClaim(entry.SubjectClaim); err != nil {
+		return server.TrustedIssuer{}, err
 	}
 	roots, err := LoadRootCAs(entry.CAFile)
 	if err != nil {
@@ -135,6 +133,15 @@ func (entry trustedIssuer) resolve() (server.TrustedIssuer, error) {
 		OpenIDProvider:          entry.OpenIDProvider,
 		IdPAuthorizationServer:  entry.IdPAuthorizationServer, //nolint:staticcheck // the deprecated key still loads
 	}, nil
+}
+
+func validateSubjectClaim(claim string) error {
+	switch claim {
+	case "", "sub", "email":
+		return nil
+	default:
+		return fmt.Errorf("subjectClaim %q: want sub or email", claim)
+	}
 }
 
 // validateAudience accepts an RFC 7519 StringOrURI: any non-empty string, and

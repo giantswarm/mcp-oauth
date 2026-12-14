@@ -44,6 +44,16 @@ func ValidateHTTPSURL(rawURL, context string) error {
 	return nil
 }
 
+// ValidateJWKSURI checks the syntax of an HTTPS jwks_uri. The JWKS client
+// enforces address restrictions when it fetches the key set.
+func ValidateJWKSURI(rawURL string) error {
+	endpoint, err := url.Parse(rawURL)
+	if err != nil || endpoint.Scheme != schemeHTTPS || endpoint.Hostname() == "" || endpoint.User != nil || strings.Contains(rawURL, "#") {
+		return fmt.Errorf("jwks_uri must be an absolute HTTPS URL without user information or a fragment")
+	}
+	return nil
+}
+
 // ValidateIssuerURL validates an operator-configured OIDC Issuer Identifier.
 // OpenID Connect Core 1.0 section 1.2 defines it as an HTTPS URL with a host
 // and optional port and path, and no query or fragment components. Private

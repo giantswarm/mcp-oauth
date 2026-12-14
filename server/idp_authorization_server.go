@@ -11,7 +11,7 @@ import (
 )
 
 // IdPAuthorizationServer is an IdP Authorization Server
-// (draft-ietf-oauth-identity-assertion-authz-grant §1) whose Identity
+// (draft-ietf-oauth-identity-assertion-authz-grant §2.1) whose Identity
 // Assertion JWT Authorization Grants (ID-JAGs) a client may exchange for an
 // access token of this server (§4.4, [Server.ExchangeIDJAG]).
 //
@@ -26,8 +26,8 @@ type IdPAuthorizationServer struct {
 	// iss of its ID-JAGs.
 	Issuer string
 	// JwksURL is the JWKS endpoint of the issuer. Empty reads jwks_uri from
-	// the issuer's metadata (§4.4.1, §7.1), its OpenID Connect discovery
-	// document (RFC 8414 §5), cached for an hour.
+	// RFC 8414 metadata, with OpenID Connect discovery as a fallback when
+	// the OAuth endpoint is absent (draft §7.1). Metadata is cached for an hour.
 	JwksURL string
 	// AllowedScopes caps the scopes granted for its ID-JAGs, as
 	// [TrustedIssuer.AllowedScopes] does. Nil means no per-issuer restriction.
@@ -35,6 +35,9 @@ type IdPAuthorizationServer struct {
 	// AllowedClaims requires each named claim of an ID-JAG to match its
 	// pattern, with the syntax of [TrustedIssuer.AllowedClaims].
 	AllowedClaims map[string]string
+	// SubjectClaim maps a verified claim to the local subject, as
+	// [TrustedIssuer.SubjectClaim] does. Empty uses sub.
+	SubjectClaim string
 	// Actors restricts the acting parties an ID-JAG may name in its act
 	// claim, as [TrustedIssuer.Actors] does.
 	Actors *ActorPolicy
@@ -49,12 +52,25 @@ type IdPAuthorizationServer struct {
 	RootCAs *x509.CertPool
 }
 
+func (a IdPAuthorizationServer) validate() error {
+	if err := oidc.ValidateIssuerURL(a.Issuer); err != nil {
+		return fmt.Errorf("IdP Authorization Server issuer: %w", err)
+	}
+	if a.JwksURL != "" {
+		if err := oidc.ValidateJWKSURI(a.JwksURL); err != nil {
+			return fmt.Errorf("IdP Authorization Server %q: %w", a.Issuer, err)
+		}
+	}
+	return nil
+}
+
 func (a IdPAuthorizationServer) trustedIssuer() TrustedIssuer {
 	return TrustedIssuer{
 		Issuer:                  a.Issuer,
 		JwksURL:                 a.JwksURL,
 		AllowedScopes:           a.AllowedScopes,
 		AllowedClaims:           a.AllowedClaims,
+		SubjectClaim:            a.SubjectClaim,
 		Actors:                  a.Actors,
 		AllowPrivateIPJWKSHosts: a.AllowPrivateIPJWKSHosts,
 		RootCAs:                 a.RootCAs,
@@ -76,8 +92,18 @@ func WithIdPAuthorizationServers(servers []IdPAuthorizationServer) Option {
 			return
 		}
 		issuers := make([]TrustedIssuer, 0, len(servers))
-		for _, server := range servers {
-			issuers = append(issuers, server.trustedIssuer())
+		seen := make(map[string]struct{}, len(servers))
+		for _, idp := range servers {
+			if err := idp.validate(); err != nil {
+				s.initializationError = err
+				return
+			}
+			if _, duplicate := seen[idp.Issuer]; duplicate {
+				s.initializationError = fmt.Errorf("IdP Authorization Server %q is listed twice", idp.Issuer)
+				return
+			}
+			seen[idp.Issuer] = struct{}{}
+			issuers = append(issuers, idp.trustedIssuer())
 		}
 		validator, err := NewOIDCValidator(issuers)
 		if err != nil {
@@ -92,7 +118,10 @@ func WithIdPAuthorizationServers(servers []IdPAuthorizationServer) Option {
 // whose JWKS URL is discovered. The issuer is operator configuration, so its
 // own address may be private; the TLS roots are the issuer's.
 func newMetadataClient(ti TrustedIssuer) *oidc.DiscoveryClient {
-	return oidc.NewDiscoveryClient(oidc.NewDefaultDialHTTPClient(oidc.DefaultHTTPTimeout, ti.RootCAs), 0, nil)
+	return oidc.NewDiscoveryClientWithOptions(
+		oidc.NewDefaultDialHTTPClient(oidc.DefaultHTTPTimeout, ti.RootCAs), 0, nil,
+		oidc.WithAuthorizationServerMetadata(),
+	)
 }
 
 // jwksURL returns the configured JWKS URL of ti, or the jwks_uri of its

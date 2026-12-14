@@ -2,9 +2,8 @@ package oauthconfig
 
 import (
 	"fmt"
-	"net/url"
-	"strings"
 
+	"github.com/giantswarm/mcp-oauth/providers/oidc"
 	"github.com/giantswarm/mcp-oauth/server"
 )
 
@@ -14,6 +13,7 @@ type idPAuthorizationServer struct {
 	Issuer                  string            `json:"issuer"`
 	JWKSURI                 string            `json:"jwksURI,omitempty"`
 	AllowedClaims           map[string]string `json:"allowedClaims,omitempty"`
+	SubjectClaim            string            `json:"subjectClaim,omitempty"`
 	CAFile                  string            `json:"caFile,omitempty"`
 	AllowPrivateIPJWKSHosts []string          `json:"allowPrivateIPJWKSHosts,omitempty"`
 }
@@ -31,6 +31,7 @@ type idPAuthorizationServer struct {
 //   - issuer                   (required) https issuer identifier, no query or fragment
 //   - jwksURI                  https JWKS endpoint; empty reads jwks_uri from the issuer's metadata
 //   - allowedClaims            claim name to exact value or glob pattern
+//   - subjectClaim             "" or "sub" (the default), or "email" with email_verified: true
 //   - caFile                   PEM bundle verifying the metadata and JWKS endpoints
 //   - allowPrivateIPJWKSHosts  hostnames whose JWKS endpoint may resolve to a private address
 //
@@ -56,14 +57,16 @@ func (entry idPAuthorizationServer) resolve() (server.IdPAuthorizationServer, er
 	if entry.Issuer == "" {
 		return server.IdPAuthorizationServer{}, fmt.Errorf("issuer is required")
 	}
-	if err := validateIssuerIdentifier(entry.Issuer, false); err != nil {
+	if err := oidc.ValidateIssuerURL(entry.Issuer); err != nil {
 		return server.IdPAuthorizationServer{}, err
 	}
 	if entry.JWKSURI != "" {
-		jwks, err := url.Parse(entry.JWKSURI)
-		if err != nil || !strings.EqualFold(jwks.Scheme, "https") || jwks.Host == "" {
-			return server.IdPAuthorizationServer{}, fmt.Errorf("jwksURI %q must be an https URL", entry.JWKSURI)
+		if err := oidc.ValidateJWKSURI(entry.JWKSURI); err != nil {
+			return server.IdPAuthorizationServer{}, fmt.Errorf("jwksURI: %w", err)
 		}
+	}
+	if err := validateSubjectClaim(entry.SubjectClaim); err != nil {
+		return server.IdPAuthorizationServer{}, err
 	}
 	roots, err := LoadRootCAs(entry.CAFile)
 	if err != nil {
@@ -73,6 +76,7 @@ func (entry idPAuthorizationServer) resolve() (server.IdPAuthorizationServer, er
 		Issuer:                  entry.Issuer,
 		JwksURL:                 entry.JWKSURI,
 		AllowedClaims:           entry.AllowedClaims,
+		SubjectClaim:            entry.SubjectClaim,
 		AllowPrivateIPJWKSHosts: entry.AllowPrivateIPJWKSHosts,
 		RootCAs:                 roots,
 	}, nil

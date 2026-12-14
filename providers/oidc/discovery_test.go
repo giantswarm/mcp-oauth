@@ -81,6 +81,79 @@ func TestDiscoveryClient_Discover_IssuerMustMatch(t *testing.T) {
 	}
 }
 
+func TestAuthorizationServerMetadataDiscovery(t *testing.T) {
+	const (
+		oauthPath = "/.well-known/oauth-authorization-server/tenant%2Fname"
+		oidcPath  = "/tenant%2Fname/.well-known/openid-configuration"
+	)
+	for _, test := range []struct {
+		name         string
+		oauthStatus  int
+		issuerSuffix string
+		jwksURI      string
+		wantPaths    []string
+		wantError    string
+	}{
+		{
+			name: "OAuth metadata without OIDC endpoints", oauthStatus: http.StatusOK,
+			jwksURI: "https://idp.example/keys", wantPaths: []string{oauthPath},
+		},
+		{
+			name: "OIDC fallback", oauthStatus: http.StatusNotFound,
+			jwksURI: "https://idp.example/keys", wantPaths: []string{oauthPath, oidcPath},
+		},
+		{
+			name: "no fallback on server failure", oauthStatus: http.StatusServiceUnavailable,
+			wantPaths: []string{oauthPath}, wantError: "status 503",
+		},
+		{
+			name: "exact issuer including trailing slash", oauthStatus: http.StatusOK, issuerSuffix: "/different",
+			jwksURI: "https://idp.example/keys", wantPaths: []string{oauthPath}, wantError: "does not match",
+		},
+		{
+			name: "missing JWKS URI", oauthStatus: http.StatusOK,
+			wantPaths: []string{oauthPath}, wantError: "jwks_uri",
+		},
+		{
+			name: "HTTPS required for JWKS URI", oauthStatus: http.StatusOK,
+			jwksURI: "http://idp.example/keys", wantPaths: []string{oauthPath}, wantError: "jwks_uri",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			paths := make(chan string, 3)
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				path := r.URL.EscapedPath()
+				paths <- path
+				if path == oauthPath && test.oauthStatus != http.StatusOK {
+					w.WriteHeader(test.oauthStatus)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]string{
+					"issuer":   "https://" + r.Host + "/tenant%2Fname/" + test.issuerSuffix,
+					"jwks_uri": test.jwksURI,
+				})
+			}))
+			defer server.Close()
+			issuer := server.URL + "/tenant%2Fname/"
+			client := NewDiscoveryClientWithOptions(server.Client(), 0, nil, WithAuthorizationServerMetadata())
+			doc, err := client.Discover(t.Context(), issuer)
+			if test.wantError == "" {
+				require.NoError(t, err)
+				require.Equal(t, &DiscoveryDocument{Issuer: issuer, JWKSUri: test.jwksURI}, doc)
+				_, err = client.Discover(t.Context(), issuer)
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, test.wantError)
+			}
+			require.Len(t, paths, len(test.wantPaths))
+			for _, path := range test.wantPaths {
+				require.Equal(t, path, <-paths)
+			}
+		})
+	}
+}
+
 func TestNewDiscoveryClient(t *testing.T) {
 	t.Run("with default values", func(t *testing.T) {
 		client := NewDiscoveryClient(nil, 0, nil)

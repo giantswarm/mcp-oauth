@@ -132,7 +132,7 @@ func TestIDJAG(t *testing.T) {
 	env["OAUTH_ACCESS_TOKEN_FORMAT"] = "jwt"
 	env["OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS"] = string(documents)
 	env["OAUTH_IDP_AUTHORIZATION_SERVERS"] = idp.IdPAuthorizationServers(t,
-		map[string]any{"allowPrivateIPJWKSHosts": []string{oauthtest.IssuerHost}})
+		map[string]any{"allowPrivateIPJWKSHosts": []string{oauthtest.IssuerHost}, "subjectClaim": "email"})
 	settings := oauthtest.Settings(t, env)
 	settings.ProtectedPaths = []string{"/mcp"}
 	runtime, cleanup, err := oauthconfig.Setup(settings)
@@ -181,6 +181,7 @@ func TestIDJAG(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, code)
 	require.NotNil(t, user)
 	assert.Equal(t, oauthtest.Email, user.Email)
+	assert.Equal(t, oauthtest.Email, user.ID)
 
 	rec = accessTokenRequest(idp.IDJAG(t, "https://other.test", clientID, map[string]any{"resource": resource}))
 	assert.Equal(t, http.StatusBadRequest, rec.Code, "an ID-JAG for another authorization server is refused")
