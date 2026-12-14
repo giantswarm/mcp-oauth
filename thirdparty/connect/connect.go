@@ -25,13 +25,13 @@ import (
 	"github.com/giantswarm/pagekit"
 	"golang.org/x/oauth2"
 
-	"github.com/giantswarm/mcp-oauth/internal/helpers"
 	"github.com/giantswarm/mcp-oauth/internal/seal"
 	"github.com/giantswarm/mcp-oauth/providers"
 	"github.com/giantswarm/mcp-oauth/providers/dex"
 	"github.com/giantswarm/mcp-oauth/security"
 	"github.com/giantswarm/mcp-oauth/server"
 	"github.com/giantswarm/mcp-oauth/thirdparty"
+	"github.com/giantswarm/mcp-oauth/thirdparty/internal/grantaudit"
 )
 
 // defaultLinkTTL bounds how long a connect link opens.
@@ -419,13 +419,7 @@ func displayName(registration thirdparty.ClientRegistration) string {
 }
 
 func (c *Flow) audit(ctx context.Context, event string, key thirdparty.GrantKey) {
-	if c.auditor != nil {
-		c.auditor.LogEvent(ctx, security.Event{
-			Type:    event,
-			UserID:  helpers.EncodeStringTuple(key.Owner.Issuer, key.Owner.Subject),
-			Details: map[string]any{"client_registration": key.Client},
-		})
-	}
+	grantaudit.Log(ctx, c.auditor, event, key.Owner, key.Client)
 }
 
 func renderFailure(w http.ResponseWriter, status int, summary, errorCode string) {

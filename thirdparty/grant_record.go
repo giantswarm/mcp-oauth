@@ -13,6 +13,7 @@ import (
 	"github.com/giantswarm/mcp-oauth/internal/helpers"
 	"github.com/giantswarm/mcp-oauth/internal/seal"
 	"github.com/giantswarm/mcp-oauth/security"
+	"github.com/giantswarm/mcp-oauth/thirdparty/internal/grantaudit"
 )
 
 type grantKey GrantKey
@@ -92,7 +93,7 @@ func (r grantRepository) CompareAndSwap(ctx context.Context, key grantKey, versi
 	// The same ciphertext can be the result of a write whose response was lost.
 	if swapped || bytes.Equal(current, next.sealed) {
 		if next.refreshed {
-			auditGrant(ctx, r.auditor, "grant_tokens_refreshed", GrantKey(key))
+			grantaudit.Log(ctx, r.auditor, "grant_tokens_refreshed", key.Owner, key.Client)
 		}
 		return next, string(next.sealed), true, nil
 	}
