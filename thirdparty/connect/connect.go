@@ -89,6 +89,21 @@ type Config struct {
 	// Auditor records connect_owner_mismatch and connect_cancelled.
 	// Optional.
 	Auditor *security.Auditor
+	// OnGrantSaved is called with the grant's key once the redirection
+	// endpoint has saved it, before the person sees the page that says so.
+	// A cancelled or failed flow saves nothing and calls nothing. Optional.
+	//
+	// A server uses it to resume what waits on the grant. Under MCP
+	// 2025-11-25 it sends notifications/elicitation/complete for each URL
+	// mode elicitation it returned for key, to the client that elicitation
+	// went to; under MCP 2026-07-28, which has no such notification, it wakes
+	// a retried request that blocks until the interaction completes
+	// (client/elicitation, URL mode flow). An A2A server continues the tasks
+	// it moved to TASK_STATE_AUTH_REQUIRED for key (A2A section 7.6.1). It
+	// runs on the replica that serves the redirection endpoint, which need not
+	// hold that client's session, stream or request. Its context outlives the
+	// browser's request, and the person waits on it, so keep it short.
+	OnGrantSaved func(ctx context.Context, key thirdparty.GrantKey)
 	// Logger receives what the pages do not show. It defaults to
 	// slog.Default.
 	Logger *slog.Logger
@@ -104,6 +119,7 @@ type Flow struct {
 	ring         security.KeyRing
 	linkTTL      time.Duration
 	auditor      *security.Auditor
+	onGrantSaved func(ctx context.Context, key thirdparty.GrantKey)
 	logger       *slog.Logger
 }
 
@@ -133,7 +149,7 @@ func New(config Config) (*Flow, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Flow{url: config.URL, resourceName: config.ResourceName, identity: config.Identity, ring: config.KeyRing, linkTTL: ttl, auditor: config.Auditor, logger: logger}, nil
+	return &Flow{url: config.URL, resourceName: config.ResourceName, identity: config.Identity, ring: config.KeyRing, linkTTL: ttl, auditor: config.Auditor, onGrantSaved: config.OnGrantSaved, logger: logger}, nil
 }
 
 type connectLink struct {
@@ -382,6 +398,9 @@ func (c *Flow) RedirectionHandler(grants *thirdparty.Grants) http.Handler {
 			c.logger.WarnContext(r.Context(), "connect: authorization code exchange failed", "client_registration", key.Client, "error", err)
 			renderFailure(w, http.StatusBadGateway, name+" could not be connected to "+c.resourceName, "")
 			return
+		}
+		if c.onGrantSaved != nil {
+			c.onGrantSaved(context.WithoutCancel(r.Context()), key)
 		}
 		pagekit.Render(w, http.StatusOK, pagekit.Page{
 			Title:   name + " connected to " + c.resourceName,

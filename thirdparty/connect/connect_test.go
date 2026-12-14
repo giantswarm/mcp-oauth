@@ -85,6 +85,11 @@ type replica struct {
 
 func newReplicas(t *testing.T, identity connect.IdentityVerifier, github *fakeGitHub, count int) []replica {
 	t.Helper()
+	return newReplicasNotifying(t, identity, github, count, nil)
+}
+
+func newReplicasNotifying(t *testing.T, identity connect.IdentityVerifier, github *fakeGitHub, count int, onGrantSaved func(context.Context, thirdparty.GrantKey)) []replica {
+	t.Helper()
 	root, err := security.GenerateKey()
 	require.NoError(t, err)
 	ring := func(derive func([]byte) (security.Key, error)) security.KeyRing {
@@ -103,7 +108,9 @@ func newReplicas(t *testing.T, identity connect.IdentityVerifier, github *fakeGi
 
 	replicas := make([]replica, count)
 	for i := range replicas {
-		flow, err := connect.New(connect.Config{URL: u, ResourceName: "skill-manager", Identity: identity, KeyRing: connectRing})
+		flow, err := connect.New(connect.Config{
+			URL: u, ResourceName: "skill-manager", Identity: identity, KeyRing: connectRing, OnGrantSaved: onGrantSaved,
+		})
 		require.NoError(t, err)
 		grants, err := thirdparty.NewGrants(thirdparty.GrantsConfig{
 			Store:   store.ThirdPartyGrantStore(),
@@ -330,6 +337,60 @@ func TestNew_RequiresAResourceName(t *testing.T) {
 		_, err := connect.New(connect.Config{URL: u, ResourceName: name, Identity: &fakeIdentity{}})
 
 		require.ErrorContains(t, err, "resource name", "resource name %q", name)
+	}
+}
+
+func TestConnect_CallsOnGrantSavedOnceTheGrantIsSaved(t *testing.T) {
+	identity := &fakeIdentity{signedIn: owner}
+	var saved []thirdparty.GrantKey
+	var replicas []replica
+	onGrantSaved := func(ctx context.Context, k thirdparty.GrantKey) {
+		_, err := replicas[0].grants.Token(ctx, k)
+		require.NoError(t, err, "the grant is saved before the handler runs")
+		saved = append(saved, k)
+	}
+	replicas = newReplicasNotifying(t, identity, &fakeGitHub{}, 1, onGrantSaved)
+	r := replicas[0]
+	b := newBrowser()
+
+	rec := confirm(b, r, signIn(t, b, identity, r, r), "continue")
+	location, err := url.Parse(rec.Header().Get("Location"))
+	require.NoError(t, err)
+	redirect := connectURL + "/callback?" + url.Values{"code": {"gh-code"}, "state": {location.Query().Get("state")}}.Encode()
+	rec = b.do(r.flow.RedirectionHandler(r.grants), httptest.NewRequest(http.MethodGet, redirect, nil))
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, []thirdparty.GrantKey{key()}, saved)
+}
+
+func TestConnect_CallsNoOnGrantSavedWithoutAGrant(t *testing.T) {
+	testCases := []struct {
+		name     string
+		decision string
+		response url.Values
+	}{
+		{name: "cancelled", decision: "cancel"},
+		{name: "refused at the third party", decision: "continue", response: url.Values{"error": {"access_denied"}}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			identity := &fakeIdentity{signedIn: owner}
+			called := false
+			r := newReplicasNotifying(t, identity, &fakeGitHub{}, 1, func(context.Context, thirdparty.GrantKey) { called = true })[0]
+			b := newBrowser()
+
+			rec := confirm(b, r, signIn(t, b, identity, r, r), tc.decision)
+			if tc.response != nil {
+				location, err := url.Parse(rec.Header().Get("Location"))
+				require.NoError(t, err)
+				tc.response.Set("state", location.Query().Get("state"))
+				rec = b.do(r.flow.RedirectionHandler(r.grants), httptest.NewRequest(http.MethodGet, connectURL+"/callback?"+tc.response.Encode(), nil))
+				require.Equal(t, http.StatusBadRequest, rec.Code)
+			}
+
+			require.False(t, called)
+		})
 	}
 }
 
