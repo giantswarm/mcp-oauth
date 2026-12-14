@@ -36,15 +36,58 @@ equivalent, permits deletion of only the record that supplied that refresh
 token. The refresh path preserves the previous refresh token when the provider
 omits a new one ([RFC 6749 §6][refresh]).
 
-The application owns the connect and redirection endpoints. The connect URL
-must verify the same authenticated issuer and subject that requested
-authorization. The redirect handler must preserve that binding, verify OAuth
-`state` and supply the `code_verifier` from the authorization request's S256 PKCE
-challenge ([RFC 7636][pkce]) before calling `ExchangeCode`. Translate
-`AuthorizationRequiredError` into the protocol response at the application
-boundary. MCP uses URL mode elicitation. A2A uses a task in
-`TASK_STATE_AUTH_REQUIRED`, a status message unless the details were negotiated,
-and out-of-band credentials by default ([A2A §7.6][a2a-auth]).
+## Connect flow
+
+`thirdparty/connect` serves the browser side, so a server does not write its
+own:
+
+1. `connect.Flow.URL` is the `ConnectURL` builder of `GrantsConfig`. It
+   returns a link carrying the owner and client registration, sealed and
+   valid for `Config.LinkTTL` (10 minutes by default).
+2. `Flow.Handler` serves that link at `Config.URL`. It starts this server's
+   identity sign-in (`Server.StartIdentityFlow`, restricted to the owner's
+   Dex connector) and, on return, refuses anyone but the link's owner
+   (audited as `connect_owner_mismatch`).
+3. The owner confirms on a `pagekit` confirmation page that names the third
+   party and this server (`Config.ResourceName`, the `resource_name` of
+   [RFC 9728 §2][resource-name]): "Connect GitHub to skill-manager?". The
+   identity sign-in and the third party's own consent can both pass without
+   a prompt, so this page is where the person shows they started the flow.
+   Cancel connects nothing (`connect_cancelled`).
+4. Continue sends the browser to the third-party authorization server with a
+   new `state` and an S256 PKCE challenge ([RFC 7636][pkce]).
+5. `Flow.RedirectionHandler` serves the redirection endpoint
+   ([RFC 6749 §3.1.2][redirection]) at the provider's redirect URL. It
+   checks `state` and calls `ExchangeCode` with the verifier.
+
+Each step keeps its state in a sealed, per-state `__Host-` cookie (HttpOnly,
+SameSite=Lax, 10 minutes), so any replica can serve any step. The link and
+both cookies are sealed with one key, each with its own additional data, so a
+value sealed for one use does not open as another:
+`oauthconfig.NewThirdPartyConnectKeyRingFromEnv` derives it from the server's
+encryption key. `Config.URL` must be on the origin of the server's
+own issuer, which the identity sign-in returns to.
+
+`Grants.Revoke` ends a grant: it asks the provider to revoke the whole grant
+where it can (GitHub's `RevokeGrant`, after refreshing an expired access
+token, which names the grant), otherwise the refresh token, whose revocation
+also invalidates the grant's access tokens ([RFC 7009 §2.1][revocation]), or
+the access token when there is none. It then deletes the stored credentials
+(`grant_revoked`). When the provider refuses
+or cannot be reached the credentials stay stored and the call can be retried.
+
+A server that serves its own connect flow sets `ConnectURL` itself. Its
+connect URL must verify the same authenticated issuer and subject that
+requested authorization, and its redirection endpoint must preserve that
+binding, verify `state` and supply the S256 `code_verifier` before calling
+`ExchangeCode`.
+
+Translate `AuthorizationRequiredError` into the protocol response at the
+application boundary: match it with `errors.As` and pass `ConnectURL` on. MCP
+uses URL mode elicitation (mcp-toolkit `urlelicitation`, with
+`URLParams.URL` set to `ConnectURL`). A2A uses a task in
+`TASK_STATE_AUTH_REQUIRED`, a status message unless the details were
+negotiated, and out-of-band credentials by default ([A2A §7.6][a2a-auth]).
 
 Custom `GrantStore` implementations must handle `CompareAndSwap` with a nil
 expected value as insert-if-absent. `ExchangeCode` calls the registered provider
@@ -56,4 +99,7 @@ code. See [refresh coordination](refresh.md) for locking and write semantics.
 [iss-sub]: https://www.rfc-editor.org/rfc/rfc9493.html#section-3.2.3
 [refresh]: https://www.rfc-editor.org/rfc/rfc6749.html#section-6
 [pkce]: https://www.rfc-editor.org/rfc/rfc7636.html
+[redirection]: https://www.rfc-editor.org/rfc/rfc6749.html#section-3.1.2
+[revocation]: https://www.rfc-editor.org/rfc/rfc7009.html#section-2.1
+[resource-name]: https://www.rfc-editor.org/rfc/rfc9728.html#section-2
 [a2a-auth]: https://a2a-protocol.org/latest/specification/#76-in-task-authorization

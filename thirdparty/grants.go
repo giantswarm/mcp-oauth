@@ -23,6 +23,9 @@ type ClientRegistration struct {
 	// Provider must identify the third-party account via ValidateToken at an
 	// endpoint intended to receive the issued access token.
 	Provider providers.Provider
+	// DisplayName names the third party to people, such as "GitHub", for
+	// example on the connect pages.
+	DisplayName string
 }
 
 // GrantsConfig configures the grant lifecycle for one server.
@@ -33,7 +36,9 @@ type GrantsConfig struct {
 	Auditor             *security.Auditor
 
 	// ConnectURL builds the server's HTTPS connect URL for a verified owner.
-	// Opening the URL must require the browser to prove that same identity.
+	// Opening the URL must require the browser to prove that same identity:
+	// package thirdparty/connect serves such a flow, and its URL method
+	// builds the links.
 	ConnectURL func(GrantKey) (string, error)
 }
 
@@ -41,6 +46,7 @@ type GrantsConfig struct {
 type Grants struct {
 	providersByRegistration map[string]providers.Provider
 	records                 grantRepository
+	registrations           map[string]ClientRegistration
 	coordinator             *refresh.Coordinator[grantKey, grantRecord]
 	connectURL              func(GrantKey) (string, error)
 }
@@ -55,6 +61,7 @@ func NewGrants(config GrantsConfig) (*Grants, error) {
 	}
 	grants := &Grants{
 		providersByRegistration: make(map[string]providers.Provider, len(config.ClientRegistrations)),
+		registrations:           make(map[string]ClientRegistration, len(config.ClientRegistrations)),
 		records:                 grantRepository{store: config.Store, ring: config.KeyRing, auditor: config.Auditor},
 		connectURL:              config.ConnectURL,
 	}
@@ -66,6 +73,7 @@ func NewGrants(config GrantsConfig) (*Grants, error) {
 			return nil, fmt.Errorf("thirdparty: duplicate client registration %q", registration.Name)
 		}
 		grants.providersByRegistration[registration.Name] = registration.Provider
+		grants.registrations[registration.Name] = registration
 	}
 	coordinator, err := refresh.New(refresh.Config[grantKey, grantRecord]{
 		Store:   grants.records,
@@ -168,6 +176,74 @@ func (g *Grants) ExchangeCode(ctx context.Context, key GrantKey, code, codeVerif
 		}
 	}
 	return nil
+}
+
+// Registration returns the client registration named name.
+func (g *Grants) Registration(name string) (ClientRegistration, bool) {
+	registration, ok := g.registrations[name]
+	return registration, ok
+}
+
+// Revoke ends the grant of a verified owner and registered client: it asks the
+// third-party authorization server to revoke the grant, then deletes the
+// stored credentials. A provider that can revoke the whole grant, such as
+// GitHub's RevokeGrant, does so, with an expired access token refreshed first
+// since the grant is named by a valid one. Any other provider is sent the
+// refresh token, whose revocation also invalidates the access tokens of the
+// same grant (RFC 7009 section 2.1), or the access token when there is no
+// refresh token. A grant that is already gone is not an error. The
+// credentials stay stored when the provider refuses or cannot be reached, so
+// the call can be retried.
+func (g *Grants) Revoke(ctx context.Context, key GrantKey) error {
+	provider, err := g.provider(key)
+	if err != nil {
+		return err
+	}
+	revoker, revokesGrant := provider.(grantRevoker)
+	if revokesGrant {
+		switch _, err := g.usableGrant(ctx, grantKey(key)); {
+		case err == nil, errors.Is(err, errGrantHasNoRefreshToken), errors.Is(err, refresh.ErrVersionConflict):
+		case errors.Is(err, ErrGrantNotFound):
+			return nil
+		default:
+			return err
+		}
+	}
+	revoked := false
+	err = g.coordinator.Delete(ctx, grantKey(key), func(ctx context.Context, stored grantRecord) error {
+		revoked = true
+		token := stored.credentials.Token
+		var revokeErr error
+		switch {
+		case revokesGrant:
+			revokeErr = revoker.RevokeGrant(ctx, token.AccessToken)
+		case token.RefreshToken != "":
+			revokeErr = provider.RevokeToken(ctx, token.RefreshToken)
+		default:
+			revokeErr = provider.RevokeToken(ctx, token.AccessToken)
+		}
+		if revokeErr != nil {
+			return &operationError{"revoke grant", revokeErr}
+		}
+		return nil
+	})
+	switch {
+	case err == nil:
+		if revoked {
+			g.audit(ctx, "grant_revoked", key)
+		}
+		return nil
+	case errors.Is(err, refresh.ErrEntryNotFound), errors.Is(err, ErrGrantNotFound):
+		return nil
+	default:
+		return err
+	}
+}
+
+// grantRevoker is a provider that can revoke a whole grant, not only one
+// token, such as providers/github.
+type grantRevoker interface {
+	RevokeGrant(ctx context.Context, accessToken string) error
 }
 
 func exchangeGrantCredentials(ctx context.Context, provider providers.Provider, code, codeVerifier string) (grantCredentials, error) {
