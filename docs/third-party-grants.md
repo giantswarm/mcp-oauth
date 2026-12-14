@@ -59,6 +59,16 @@ own:
 5. `Flow.RedirectionHandler` serves the redirection endpoint
    ([RFC 6749 §3.1.2][redirection]) at the provider's redirect URL. It
    checks `state` and calls `ExchangeCode` with the verifier.
+6. Once the grant is saved, `Config.OnGrantSaved` is called with its key,
+   so the server can resume what waits on it. Under MCP 2025-11-25 that is
+   `notifications/elicitation/complete` for each URL mode elicitation it
+   returned for the key ([completion notifications][elicitation-complete]);
+   under MCP 2026-07-28, which dropped that notification, a retried request
+   that blocks until the interaction completes ([URL mode flow][url-mode-flow]).
+   An A2A server continues the tasks it moved to `TASK_STATE_AUTH_REQUIRED`
+   ([A2A §7.6.1][a2a-auth-agent]). It runs on the replica that serves the
+   redirection endpoint, which need not hold the client's session or request.
+   A cancelled or failed flow calls nothing.
 
 Each step keeps its state in a sealed, per-state `__Host-` cookie (HttpOnly,
 SameSite=Lax, 10 minutes), so any replica can serve any step. The link and
@@ -103,3 +113,6 @@ code. See [refresh coordination](refresh.md) for locking and write semantics.
 [revocation]: https://www.rfc-editor.org/rfc/rfc7009.html#section-2.1
 [resource-name]: https://www.rfc-editor.org/rfc/rfc9728.html#section-2
 [a2a-auth]: https://a2a-protocol.org/latest/specification/#76-in-task-authorization
+[a2a-auth-agent]: https://a2a-protocol.org/latest/specification/#761-in-task-authorization-agent-responsibilities
+[elicitation-complete]: https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation#completion-notifications-for-url-mode-elicitation
+[url-mode-flow]: https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation#url-mode-flow
