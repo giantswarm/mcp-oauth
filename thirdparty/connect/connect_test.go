@@ -103,7 +103,7 @@ func newReplicas(t *testing.T, identity connect.IdentityVerifier, github *fakeGi
 
 	replicas := make([]replica, count)
 	for i := range replicas {
-		flow, err := connect.New(connect.Config{URL: u, Identity: identity, KeyRing: connectRing})
+		flow, err := connect.New(connect.Config{URL: u, ResourceName: "skill-manager", Identity: identity, KeyRing: connectRing})
 		require.NoError(t, err)
 		grants, err := thirdparty.NewGrants(thirdparty.GrantsConfig{
 			Store:   store.ThirdPartyGrantStore(),
@@ -192,7 +192,9 @@ func TestConnect_StoresTheGrantAcrossReplicasAndRevokes(t *testing.T) {
 
 	page := signIn(t, b, identity, first, second)
 	require.Equal(t, http.StatusOK, page.Code)
-	require.Contains(t, page.Body.String(), "Connect GitHub?")
+	require.Contains(t, page.Body.String(), "<h1>Connect GitHub to skill-manager?</h1>")
+	require.Contains(t, page.Body.String(), "skill-manager will use your GitHub account on your behalf.")
+	require.Contains(t, page.Body.String(), "Only continue if you started this from skill-manager yourself.")
 	require.Contains(t, page.Header().Get("Content-Security-Policy"), "form-action 'self' https://github.example;")
 
 	rec := confirm(b, first, page, "continue")
@@ -207,7 +209,7 @@ func TestConnect_StoresTheGrantAcrossReplicasAndRevokes(t *testing.T) {
 	}.Encode()
 	rec = b.do(second.flow.RedirectionHandler(second.grants), httptest.NewRequest(http.MethodGet, redirect, nil))
 	require.Equal(t, http.StatusOK, rec.Code)
-	require.Contains(t, rec.Body.String(), "GitHub is now connected")
+	require.Contains(t, rec.Body.String(), "GitHub is now connected to skill-manager")
 	require.EqualValues(t, 1, github.exchanged.Load())
 	require.Equal(t, location.Query().Get("code_challenge"), oauth2.S256ChallengeFromVerifier(github.verifier.Load().(string)))
 	require.Empty(t, b.cookies, "every flow cookie is cleared")
@@ -244,7 +246,7 @@ func TestConnect_CancelConnectsNothing(t *testing.T) {
 	rec := confirm(b, r, signIn(t, b, identity, r, r), "cancel")
 
 	require.Equal(t, http.StatusOK, rec.Code)
-	require.Contains(t, rec.Body.String(), "Nothing was connected to GitHub")
+	require.Contains(t, rec.Body.String(), "GitHub was not connected to skill-manager")
 	require.Empty(t, rec.Header().Get("Location"))
 	require.Zero(t, github.exchanged.Load())
 }
@@ -315,7 +317,18 @@ func TestNew_RefusesAnInsecureConnectURL(t *testing.T) {
 	u, err := url.Parse("http://skill-manager.example.com/connect")
 	require.NoError(t, err)
 
-	_, err = connect.New(connect.Config{URL: u, Identity: &fakeIdentity{}})
+	_, err = connect.New(connect.Config{URL: u, ResourceName: "skill-manager", Identity: &fakeIdentity{}})
 
-	require.Error(t, err)
+	require.ErrorContains(t, err, "https")
+}
+
+func TestNew_RequiresAResourceName(t *testing.T) {
+	u, err := url.Parse(connectURL)
+	require.NoError(t, err)
+
+	for _, name := range []string{"", "  ", "skill\nmanager"} {
+		_, err := connect.New(connect.Config{URL: u, ResourceName: name, Identity: &fakeIdentity{}})
+
+		require.ErrorContains(t, err, "resource name", "resource name %q", name)
+	}
 }

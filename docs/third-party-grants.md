@@ -48,8 +48,12 @@ own:
    identity sign-in (`Server.StartIdentityFlow`, restricted to the owner's
    Dex connector) and, on return, refuses anyone but the link's owner
    (audited as `connect_owner_mismatch`).
-3. The owner confirms on a `pagekit` confirmation page. Cancel connects
-   nothing (`connect_cancelled`).
+3. The owner confirms on a `pagekit` confirmation page that names the third
+   party and this server (`Config.ResourceName`, the `resource_name` of
+   [RFC 9728 §2][resource-name]): "Connect GitHub to skill-manager?". The
+   identity sign-in and the third party's own consent can both pass without
+   a prompt, so this page is where the person shows they started the flow.
+   Cancel connects nothing (`connect_cancelled`).
 4. Continue sends the browser to the third-party authorization server with a
    new `state` and an S256 PKCE challenge ([RFC 7636][pkce]).
 5. `Flow.RedirectionHandler` serves the redirection endpoint
@@ -97,4 +101,5 @@ code. See [refresh coordination](refresh.md) for locking and write semantics.
 [pkce]: https://www.rfc-editor.org/rfc/rfc7636.html
 [redirection]: https://www.rfc-editor.org/rfc/rfc6749.html#section-3.1.2
 [revocation]: https://www.rfc-editor.org/rfc/rfc7009.html#section-2.1
+[resource-name]: https://www.rfc-editor.org/rfc/rfc9728.html#section-2
 [a2a-auth]: https://a2a-protocol.org/latest/specification/#76-in-task-authorization

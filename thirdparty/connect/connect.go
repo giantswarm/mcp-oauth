@@ -18,7 +18,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/giantswarm/pagekit"
 	"golang.org/x/oauth2"
@@ -69,6 +71,11 @@ type Config struct {
 	// origin of Identity's issuer, without query or fragment, since the
 	// identity sign-in returns to it.
 	URL *url.URL
+	// ResourceName names this server to people on the connect pages, such as
+	// "skill-manager": the resource_name of its protected resource metadata
+	// (RFC 9728 section 2). The confirmation asks whether to connect the
+	// third party to it. Required.
+	ResourceName string
 	// Identity proves that the person in the browser is the grant's owner.
 	Identity IdentityVerifier
 	// KeyRing seals the link and the flow's cookies, each with its own
@@ -91,12 +98,13 @@ type Config struct {
 // thirdparty.GrantsConfig.ConnectURL, then serve Handler at Config.URL and
 // RedirectionHandler at the redirect URL of every registered provider.
 type Flow struct {
-	url      *url.URL
-	identity IdentityVerifier
-	ring     security.KeyRing
-	linkTTL  time.Duration
-	auditor  *security.Auditor
-	logger   *slog.Logger
+	url          *url.URL
+	resourceName string
+	identity     IdentityVerifier
+	ring         security.KeyRing
+	linkTTL      time.Duration
+	auditor      *security.Auditor
+	logger       *slog.Logger
 }
 
 // New returns the connect flow for config.
@@ -104,6 +112,9 @@ func New(config Config) (*Flow, error) {
 	if config.URL == nil || config.URL.Scheme != "https" || config.URL.Host == "" || config.URL.User != nil ||
 		config.URL.RawQuery != "" || config.URL.Fragment != "" {
 		return nil, errors.New("connect: the connect URL must be an https URL without query or fragment")
+	}
+	if strings.TrimSpace(config.ResourceName) == "" || strings.ContainsFunc(config.ResourceName, unicode.IsControl) {
+		return nil, errors.New("connect: a resource name without control characters is required to connect")
 	}
 	if config.Identity == nil {
 		return nil, errors.New("connect: an identity verifier is required to connect")
@@ -122,7 +133,7 @@ func New(config Config) (*Flow, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Flow{url: config.URL, identity: config.Identity, ring: config.KeyRing, linkTTL: ttl, auditor: config.Auditor, logger: logger}, nil
+	return &Flow{url: config.URL, resourceName: config.ResourceName, identity: config.Identity, ring: config.KeyRing, linkTTL: ttl, auditor: config.Auditor, logger: logger}, nil
 }
 
 type connectLink struct {
@@ -283,10 +294,10 @@ func (c *Flow) finishIdentity(w http.ResponseWriter, r *http.Request, grants *th
 	}
 	name := displayName(registration)
 	pagekit.RenderConfirmation(w, pagekit.Confirmation{
-		Heading:         "Connect " + name + "?",
-		Summary:         "Continuing signs you in to " + name + " and lets this server use that account on your behalf.",
-		Message:         "You can disconnect it again at any time.",
-		Warning:         "Only continue if you started this yourself. If you did not, cancel: nothing is connected.",
+		Heading:         "Connect " + name + " to " + c.resourceName + "?",
+		Summary:         c.resourceName + " will use your " + name + " account on your behalf.",
+		Message:         "Next, " + name + " may ask you to sign in and approve access.",
+		Warning:         "Only continue if you started this from " + c.resourceName + " yourself. If you did not, cancel: nothing is connected.",
 		Action:          c.url.EscapedPath(),
 		Fields:          map[string]string{"state": state, "token": flow.Token},
 		ContinueLabel:   "Connect",
@@ -320,7 +331,7 @@ func (c *Flow) confirm(w http.ResponseWriter, r *http.Request, grants *thirdpart
 		c.audit(r.Context(), "connect_cancelled", key)
 		pagekit.Render(w, http.StatusOK, pagekit.Page{
 			Heading: "Cancelled",
-			Summary: "Nothing was connected to " + name,
+			Summary: name + " was not connected to " + c.resourceName,
 			Message: "You can close this tab.",
 		})
 		return
@@ -331,7 +342,7 @@ func (c *Flow) confirm(w http.ResponseWriter, r *http.Request, grants *thirdpart
 	}
 	if err := setFlowCookie(w, c.ring, authorizationCookieAD, authorizationCookieBase, authorization.State, authorization); err != nil {
 		c.logger.ErrorContext(r.Context(), "connect: authorization cookie", "error", err)
-		renderFailure(w, http.StatusInternalServerError, name+" could not be connected", "")
+		renderFailure(w, http.StatusInternalServerError, name+" could not be connected to "+c.resourceName, "")
 		return
 	}
 	http.Redirect(w, r, authorizationRequest(registration.Provider, authorization.State, authorization.Verifier), http.StatusSeeOther)
@@ -360,18 +371,18 @@ func (c *Flow) RedirectionHandler(grants *thirdparty.Grants) http.Handler {
 		registration, _ := grants.Registration(key.Client)
 		name := displayName(registration)
 		if errorCode := query.Get("error"); errorCode != "" {
-			renderFailure(w, http.StatusBadRequest, name+" was not connected", errorCode)
+			renderFailure(w, http.StatusBadRequest, name+" was not connected to "+c.resourceName, errorCode)
 			return
 		}
 		if err := grants.ExchangeCode(r.Context(), key, query.Get("code"), flow.Verifier); err != nil {
 			c.logger.WarnContext(r.Context(), "connect: authorization code exchange failed", "client_registration", key.Client, "error", err)
-			renderFailure(w, http.StatusBadGateway, name+" could not be connected", "")
+			renderFailure(w, http.StatusBadGateway, name+" could not be connected to "+c.resourceName, "")
 			return
 		}
 		pagekit.Render(w, http.StatusOK, pagekit.Page{
-			Title:   "Connected to " + name,
+			Title:   name + " connected to " + c.resourceName,
 			Heading: "Connected",
-			Summary: name + " is now connected",
+			Summary: name + " is now connected to " + c.resourceName,
 			Message: "You can close this tab and return to where you started.",
 		})
 	})
