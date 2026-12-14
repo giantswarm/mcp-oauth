@@ -41,7 +41,9 @@ type trustedIssuer struct {
 //     handler.ProviderIDTokenFromContext returns its bearers as the ID token
 //   - idPAuthorizationServer   true for an IdP Authorization Server whose Identity Assertion JWT
 //     Authorization Grants a client may exchange for an access token of this server
-//     (draft-ietf-oauth-identity-assertion-authz-grant); requires JWT access tokens
+//     (draft-ietf-oauth-identity-assertion-authz-grant); requires JWT access tokens.
+//     Deprecated: it also accepts the issuer's bearer tokens; list the issuer in
+//     OAUTH_IDP_AUTHORIZATION_SERVERS instead (see [IdPAuthorizationServersFromEnv])
 //
 // Trusted issuers are never advertised; OAUTH_AUTHORIZATION_SERVERS names the
 // ones a client should use. The list is a trust anchor: load it only from
@@ -57,32 +59,40 @@ func TrustedIssuersFromEnvWithPrefix(prefix string) ([]server.TrustedIssuer, err
 }
 
 func (env environment) trustedIssuers(prefix string) ([]server.TrustedIssuer, error) {
-	name := prefix + "TRUSTED_ISSUERS"
+	return issuerList(env, prefix+"TRUSTED_ISSUERS", trustedIssuer.resolve,
+		func(issuer server.TrustedIssuer) string { return issuer.Issuer })
+}
+
+// issuerList decodes the JSON array in the variable name and resolves each
+// entry, refusing an issuer listed twice. An unset variable or empty list
+// returns nil.
+func issuerList[Entry, Resolved any](env environment, name string, resolve func(Entry) (Resolved, error), issuerOf func(Resolved) string) ([]Resolved, error) {
 	raw := strings.TrimSpace(env.get(name))
 	if raw == "" {
 		return nil, nil
 	}
-	var entries []trustedIssuer
+	var entries []Entry
 	if err := decodeJSON(raw, &entries); err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 	if len(entries) == 0 {
 		return nil, nil
 	}
-	issuers := make([]server.TrustedIssuer, 0, len(entries))
+	resolved := make([]Resolved, 0, len(entries))
 	seen := make(map[string]bool, len(entries))
 	for i, entry := range entries {
-		issuer, err := entry.resolve()
+		item, err := resolve(entry)
 		if err != nil {
 			return nil, fmt.Errorf("%s[%d]: %w", name, i, err)
 		}
-		if seen[issuer.Issuer] {
-			return nil, fmt.Errorf("%s[%d]: issuer %q is listed twice", name, i, issuer.Issuer)
+		issuer := issuerOf(item)
+		if seen[issuer] {
+			return nil, fmt.Errorf("%s[%d]: issuer %q is listed twice", name, i, issuer)
 		}
-		seen[issuer.Issuer] = true
-		issuers = append(issuers, issuer)
+		seen[issuer] = true
+		resolved = append(resolved, item)
 	}
-	return issuers, nil
+	return resolved, nil
 }
 
 func (entry trustedIssuer) resolve() (server.TrustedIssuer, error) {
@@ -123,7 +133,7 @@ func (entry trustedIssuer) resolve() (server.TrustedIssuer, error) {
 		AllowPrivateIPJWKSHosts: entry.AllowPrivateIPJWKSHosts,
 		RootCAs:                 roots,
 		OpenIDProvider:          entry.OpenIDProvider,
-		IdPAuthorizationServer:  entry.IdPAuthorizationServer,
+		IdPAuthorizationServer:  entry.IdPAuthorizationServer, //nolint:staticcheck // the deprecated key still loads
 	}, nil
 }
 

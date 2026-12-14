@@ -216,7 +216,15 @@ type TrustedIssuer struct {
 	// the tenant (§6.1). It requires JWT access tokens and the authorization
 	// server. Grants carrying tenant or aud_tenant are refused because this
 	// server does not resolve multi-tenant identities.
+	//
+	// Deprecated: list the issuer in [WithIdPAuthorizationServers], which
+	// trusts its ID-JAGs without accepting its bearer tokens. The flag still
+	// works, and WithTrustedIssuers logs a deprecation warning.
 	IdPAuthorizationServer bool
+
+	// discoverJWKS reads JwksURL from the issuer's metadata. Only
+	// [IdPAuthorizationServer] entries set it.
+	discoverJWKS bool
 }
 
 // ActorPolicy lists the acting parties a trusted issuer may name as the
@@ -261,6 +269,9 @@ type OIDCValidator struct {
 	issuers       map[string]TrustedIssuer
 	safeClient    *oidc.JWKSClient
 	issuerClients map[string]*oidc.JWKSClient // per-issuer permissive clients (AllowPrivateIPJWKS / AllowPrivateIPJWKSHosts)
+	// metadataClients read the metadata of the issuers whose JWKS URL is
+	// discovered.
+	metadataClients map[string]*oidc.DiscoveryClient
 }
 
 // NewOIDCValidator constructs an OIDCValidator for the given trusted issuers.
@@ -286,7 +297,16 @@ func NewOIDCValidator(issuers []TrustedIssuer) (*OIDCValidator, error) {
 			RootCAs:             ti.RootCAs,
 		})
 	}
-	return newOIDCValidatorWithClients(issuers, safe, issuerClients)
+	validator, err := newOIDCValidatorWithClients(issuers, safe, issuerClients)
+	if err != nil {
+		return nil, err
+	}
+	for _, ti := range issuers {
+		if ti.discoverJWKS {
+			validator.metadataClients[ti.Issuer] = newMetadataClient(ti)
+		}
+	}
+	return validator, nil
 }
 
 // newOIDCValidatorWithClient is the internal constructor used by tests to inject
@@ -295,32 +315,41 @@ func newOIDCValidatorWithClient(issuers []TrustedIssuer, client *oidc.JWKSClient
 	return newOIDCValidatorWithClients(issuers, client, nil)
 }
 
+// validate refuses an entry that could not verify a token, or whose bearers
+// would be misclassified.
+func (ti TrustedIssuer) validate() error {
+	if ti.Issuer == "" {
+		return fmt.Errorf("trusted issuer must have a non-empty Issuer field")
+	}
+	if ti.JwksURL == "" && !ti.discoverJWKS {
+		return fmt.Errorf("trusted issuer %q must have a non-empty JwksURL", ti.Issuer)
+	}
+	if ti.OpenIDProvider && acceptsAccessTokenTyp(ti.AcceptedTypHeaders) {
+		return fmt.Errorf("trusted issuer %q: OpenIDProvider needs AcceptedTypHeaders without %q, since its bearers are returned as ID tokens", ti.Issuer, rfc9068TokenType)
+	}
+	if slices.Contains(ti.AcceptedTypHeaders, idJAGType) {
+		return fmt.Errorf("trusted issuer %q: AcceptedTypHeaders must not accept %q: an ID-JAG is an authorization grant, not a bearer", ti.Issuer, idJAGType)
+	}
+	if ti.Actors != nil {
+		if err := ti.Actors.validate(); err != nil {
+			return fmt.Errorf("trusted issuer %q: %w", ti.Issuer, err)
+		}
+	}
+	return nil
+}
+
 func newOIDCValidatorWithClients(issuers []TrustedIssuer, safeClient *oidc.JWKSClient, issuerClients map[string]*oidc.JWKSClient) (*OIDCValidator, error) {
 	if len(issuers) == 0 {
 		return nil, fmt.Errorf("at least one trusted issuer is required")
 	}
 	m := make(map[string]TrustedIssuer, len(issuers))
 	for _, ti := range issuers {
-		if ti.Issuer == "" {
-			return nil, fmt.Errorf("trusted issuer must have a non-empty Issuer field")
-		}
-		if ti.JwksURL == "" {
-			return nil, fmt.Errorf("trusted issuer %q must have a non-empty JwksURL", ti.Issuer)
-		}
-		if ti.OpenIDProvider && acceptsAccessTokenTyp(ti.AcceptedTypHeaders) {
-			return nil, fmt.Errorf("trusted issuer %q: OpenIDProvider needs AcceptedTypHeaders without %q, since its bearers are returned as ID tokens", ti.Issuer, rfc9068TokenType)
-		}
-		if slices.Contains(ti.AcceptedTypHeaders, idJAGType) {
-			return nil, fmt.Errorf("trusted issuer %q: AcceptedTypHeaders must not accept %q: an ID-JAG is an authorization grant, not a bearer", ti.Issuer, idJAGType)
-		}
-		if ti.Actors != nil {
-			if err := ti.Actors.validate(); err != nil {
-				return nil, fmt.Errorf("trusted issuer %q: %w", ti.Issuer, err)
-			}
+		if err := ti.validate(); err != nil {
+			return nil, err
 		}
 		m[ti.Issuer] = ti
 	}
-	return &OIDCValidator{issuers: m, safeClient: safeClient, issuerClients: issuerClients}, nil
+	return &OIDCValidator{issuers: m, safeClient: safeClient, issuerClients: issuerClients, metadataClients: map[string]*oidc.DiscoveryClient{}}, nil
 }
 
 // BearerTypHeaders returns the JWT typ header values accepted for Bearer
@@ -397,7 +426,11 @@ func (v *OIDCValidator) verify(ctx context.Context, tokenString string, ti Trust
 		jwksClient = client
 	}
 
-	claims, err := oidc.ValidateIDToken(ctx, tokenString, jwksClient, ti.JwksURL, ti.Issuer, audiences)
+	jwksURL, err := v.jwksURL(ctx, ti)
+	if err != nil {
+		return nil, err
+	}
+	claims, err := oidc.ValidateIDToken(ctx, tokenString, jwksClient, jwksURL, ti.Issuer, audiences)
 	if err != nil {
 		return nil, fmt.Errorf("token validation failed: %w", err)
 	}

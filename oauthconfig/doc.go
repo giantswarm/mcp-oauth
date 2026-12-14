@@ -114,6 +114,10 @@
 //   - OAUTH_TRUSTED_ISSUERS                   — JSON array of issuers whose JWTs are accepted;
 //     read by [TrustedIssuersFromEnv], never advertised
 //
+//   - OAUTH_IDP_AUTHORIZATION_SERVERS         — JSON array of IdP Authorization Servers whose
+//     ID-JAGs are exchanged for access tokens; read by [IdPAuthorizationServersFromEnv], never
+//     advertised; requires OAUTH_ACCESS_TOKEN_FORMAT=jwt
+//
 //   - OAUTH_REQUIRE_RESOURCE_ACCESS_TOKENS    (default false) — accept only tokens whose aud names
 //     this server's resource (server.Config.RequireResourceAccessTokens)
 //

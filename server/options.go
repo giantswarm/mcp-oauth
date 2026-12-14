@@ -161,6 +161,7 @@ func WithTrustedIssuers(issuers []TrustedIssuer) Option {
 			return
 		}
 		logTrustedIssuerPrivateIPDeprecations(issuers, s.Logger)
+		logTrustedIssuerIdPDeprecations(issuers, s.Logger)
 		validator, err := NewOIDCValidator(issuers)
 		if err != nil {
 			s.initializationError = fmt.Errorf("trusted issuers: %w", err)

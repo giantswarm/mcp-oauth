@@ -200,12 +200,23 @@ func (p *IdP) Env() map[string]string {
 // added last and replace any of these.
 func (p *IdP) TrustedIssuers(t testing.TB, audiences []string, more map[string]any) string {
 	t.Helper()
-	entry := map[string]any{
-		"issuer":    p.Issuer,
-		"jwksURI":   p.JWKSURI,
-		"audiences": audiences,
-		"caFile":    p.CAFile,
-	}
+	return p.issuerList(t, map[string]any{"jwksURI": p.JWKSURI, "audiences": audiences}, more)
+}
+
+// IdPAuthorizationServers returns an OAUTH_IDP_AUTHORIZATION_SERVERS value
+// for the provider, without jwksURI, so the server reads it from discovery.
+// Extra keys such as allowPrivateIPJWKSHosts go in more.
+func (p *IdP) IdPAuthorizationServers(t testing.TB, more map[string]any) string {
+	t.Helper()
+	return p.issuerList(t, nil, more)
+}
+
+// issuerList is a JSON array with one entry for this provider: its issuer and
+// CA, then the keys of fields, then those of more.
+func (p *IdP) issuerList(t testing.TB, fields, more map[string]any) string {
+	t.Helper()
+	entry := map[string]any{"issuer": p.Issuer, "caFile": p.CAFile}
+	maps.Copy(entry, fields)
 	maps.Copy(entry, more)
 	raw, err := json.Marshal([]map[string]any{entry})
 	must(t, err)

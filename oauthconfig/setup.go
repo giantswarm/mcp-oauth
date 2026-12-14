@@ -28,19 +28,22 @@ import (
 // Encryptor derives, or with a key generated at startup when there is no
 // Encryptor, which only in-memory storage allows.
 // TrustedIssuers are the issuers whose JWTs are accepted besides the server's
-// own tokens; see [TrustedIssuersFromEnv]. Logger is also the Dex provider's
-// logger unless Dex sets its own.
+// own tokens; see [TrustedIssuersFromEnv]. IdPAuthorizationServers are the
+// issuers whose ID-JAGs are exchanged for access tokens; see
+// [IdPAuthorizationServersFromEnv]. Logger is also the Dex provider's logger
+// unless Dex sets its own.
 type Settings struct {
-	Server          *server.Config
-	TrustedIssuers  []server.TrustedIssuer
-	Dex             *dex.Config
-	Google          *google.Config
-	GitHub          *github.Config
-	RootCAFile      string
-	Valkey          *valkey.Config
-	Encryptor       *security.Encryptor
-	Instrumentation *instrumentation.Instrumentation
-	Logger          *slog.Logger
+	Server                  *server.Config
+	TrustedIssuers          []server.TrustedIssuer
+	IdPAuthorizationServers []server.IdPAuthorizationServer
+	Dex                     *dex.Config
+	Google                  *google.Config
+	GitHub                  *github.Config
+	RootCAFile              string
+	Valkey                  *valkey.Config
+	Encryptor               *security.Encryptor
+	Instrumentation         *instrumentation.Instrumentation
+	Logger                  *slog.Logger
 	// ProtectedPaths are paths of the server, such as its MCP endpoint or a
 	// REST API prefix, that Setup describes as protected resources of their
 	// own (RFC 9728) when Server.ResourceMetadataByPath does not, ignoring a
@@ -84,7 +87,10 @@ func Setup(settings Settings, options ...server.Option) (*Runtime, func(context.
 	}
 	// Settings go first so that a caller's explicit options, such as
 	// server.WithSubjectTokenValidator, take precedence.
-	options = append([]server.Option{server.WithTrustedIssuers(settings.TrustedIssuers)}, options...)
+	options = append([]server.Option{
+		server.WithTrustedIssuers(settings.TrustedIssuers),
+		server.WithIdPAuthorizationServers(settings.IdPAuthorizationServers),
+	}, options...)
 	provider, err := configuredProvider(settings)
 	if err != nil {
 		return nil, nil, err

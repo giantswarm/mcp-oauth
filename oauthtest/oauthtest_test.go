@@ -131,8 +131,8 @@ func TestIDJAG(t *testing.T) {
 	env := idp.Env()
 	env["OAUTH_ACCESS_TOKEN_FORMAT"] = "jwt"
 	env["OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS"] = string(documents)
-	env["OAUTH_TRUSTED_ISSUERS"] = idp.TrustedIssuers(t, []string{"https://server.test/mcp"},
-		map[string]any{"idPAuthorizationServer": true, "allowPrivateIPJWKSHosts": []string{oauthtest.IssuerHost}})
+	env["OAUTH_IDP_AUTHORIZATION_SERVERS"] = idp.IdPAuthorizationServers(t,
+		map[string]any{"allowPrivateIPJWKSHosts": []string{oauthtest.IssuerHost}})
 	settings := oauthtest.Settings(t, env)
 	settings.ProtectedPaths = []string{"/mcp"}
 	runtime, cleanup, err := oauthconfig.Setup(settings)
@@ -187,6 +187,9 @@ func TestIDJAG(t *testing.T) {
 
 	code = callMux(t, mux, idp.IDJAG(t, issuer, clientID, map[string]any{"resource": resource}))
 	assert.Equal(t, http.StatusUnauthorized, code, "an ID-JAG is a grant, not an access token")
+
+	code = callMux(t, mux, idp.AccessToken(t, []string{resource}, nil))
+	assert.Equal(t, http.StatusUnauthorized, code, "an IdP Authorization Server is not a trusted issuer of bearer tokens")
 }
 
 func callMux(t *testing.T, mux http.Handler, bearer string) int {

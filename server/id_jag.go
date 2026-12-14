@@ -59,9 +59,12 @@ type IDJAGAccessTokenRequest struct {
 	DPoPJKT string
 }
 
-// AcceptsIDJAGs reports whether a trusted issuer is an IdP Authorization
-// Server, which enables the JWT bearer grant and the ID-JAG grant profile.
+// AcceptsIDJAGs reports whether an IdP Authorization Server is configured,
+// which enables the JWT bearer grant and the ID-JAG grant profile.
 func (s *Server) AcceptsIDJAGs() bool {
+	if s.idPAuthorizationServerValidator != nil {
+		return true
+	}
 	if s.trustedIssuerValidator == nil {
 		return false
 	}
@@ -77,8 +80,9 @@ func (s *Server) AcceptsIDJAGs() bool {
 // (draft-ietf-oauth-identity-assertion-authz-grant §4.4), and returns the token
 // and its granted scope.
 //
-// The ID-JAG must carry typ oauth-id-jag+jwt, be signed by a trusted issuer
-// marked IdPAuthorizationServer, name this server's issuer as its only aud and
+// The ID-JAG must carry typ oauth-id-jag+jwt, be signed by an IdP
+// Authorization Server ([WithIdPAuthorizationServers], or a trusted issuer
+// marked IdPAuthorizationServer), name this server's issuer as its only aud and
 // the authenticated client as client_id, and carry sub, iat, exp and jti. This
 // server requires the optional resource claim and refuses a resource it does
 // not serve. It accepts each jti once (§4.4.4) through the shared replay store,
@@ -102,7 +106,7 @@ func (s *Server) ExchangeIDJAG(ctx context.Context, request IDJAGAccessTokenRequ
 		return nil, "", err
 	}
 
-	identity, err := s.trustedIssuerValidator.verifyIDJAG(ctx, request.Assertion, s.Config.Issuer)
+	identity, err := s.verifyIDJAG(ctx, request.Assertion)
 	if errors.Is(err, ErrProviderUnavailable) || isTransientProviderError(err) {
 		return nil, "", s.providerUnavailable(ctx, "ID-JAG validation", "", request.ClientID, err)
 	}

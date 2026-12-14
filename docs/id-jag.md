@@ -9,22 +9,36 @@ extension uses this flow.
 
 ## Enabling it
 
-Mark the IdP Authorization Server among the trusted issuers. It requires JWT
-access tokens (`OAUTH_ACCESS_TOKEN_FORMAT=jwt`; `oauthconfig.Setup` provides the
+List the IdP Authorization Server with `WithIdPAuthorizationServers`. It requires
+JWT access tokens (`OAUTH_ACCESS_TOKEN_FORMAT=jwt`; `oauthconfig.Setup` provides the
 signing key, see [JWT access token signing key](configuration.md#jwt-access-token-signing-key))
 and the authorization server.
 
 ```go
-server.WithTrustedIssuers([]server.TrustedIssuer{{
-    Issuer:                 "https://dex.example.com",
-    JwksURL:                "https://dex.example.com/keys",
-    AllowedAudiences:       []string{"platform"},
-    IdPAuthorizationServer: true,
+server.WithIdPAuthorizationServers([]server.IdPAuthorizationServer{{
+    Issuer: "https://dex.example.com",
 }})
 ```
 
-With `oauthconfig`, set `"idPAuthorizationServer": true` on the entry in
-`OAUTH_TRUSTED_ISSUERS`.
+With `oauthconfig`, list it in `OAUTH_IDP_AUTHORIZATION_SERVERS`:
+
+```json
+[{"issuer": "https://dex.example.com", "caFile": "/etc/dex/ca.crt"}]
+```
+
+Without `JwksURL` (`jwksURI`), the server reads `jwks_uri` from the issuer's
+metadata (§4.4.1, §7.1), its OpenID Connect discovery document (RFC 8414 §5),
+cached for an hour. An ID-JAG names this server's issuer as `aud` and carries
+`typ: oauth-id-jag+jwt`, so neither audiences nor typ values are configured.
+
+Trusting an IdP Authorization Server accepts its ID-JAGs only. Its access or ID
+tokens are bearer tokens only when the issuer is also in `WithTrustedIssuers`
+(`OAUTH_TRUSTED_ISSUERS`).
+
+`TrustedIssuer.IdPAuthorizationServer` (`"idPAuthorizationServer": true` in
+`OAUTH_TRUSTED_ISSUERS`) is deprecated: it also accepts the issuer's bearer
+tokens. It still works and logs a deprecation warning. An issuer cannot be
+listed both ways.
 
 The server then accepts `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`
 at its token endpoint and advertises it in `grant_types_supported`, with
@@ -67,9 +81,8 @@ The response is a standard token response without a refresh token (§4.4.2,
 
 The request fails with `invalid_grant` unless the ID-JAG:
 
-- carries `typ: oauth-id-jag+jwt` (§3) and is signed by a trusted issuer
-  marked `IdPAuthorizationServer`, within the issuer's `AllowedClaims` and
-  `Actors`;
+- carries `typ: oauth-id-jag+jwt` (§3) and is signed by an IdP Authorization
+  Server, within its `AllowedClaims` and `Actors`;
 - names this server's issuer as its only `aud` (§4.4.1);
 - names the authenticated client as `client_id` (§4.4.1);
 - carries `sub`, `iat`, `exp` and `jti`, and is not expired;
