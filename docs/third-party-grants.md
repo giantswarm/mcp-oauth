@@ -86,6 +86,15 @@ the access token when there is none. It then deletes the stored credentials
 (`grant_revoked`). When the provider refuses
 or cannot be reached the credentials stay stored and the call can be retried.
 
+`Grants.DeleteRefused` answers the resource server refusing a grant's access
+token (`401`, [RFC 6750 §3.1][invalid-token] `invalid_token`), as after the
+person revoked the authorization at the provider: it deletes the stored
+grant while it still holds that access token (`grant_deleted`), so the next
+`Token` returns `AuthorizationRequiredError`. A grant refreshed or saved
+since the token was read is kept, so a late refusal never deletes the grant
+that replaced it. It does not call the provider, which needs a valid token
+to revoke a grant.
+
 A server that serves its own connect flow sets `ConnectURL` itself. Its
 connect URL must verify the same authenticated issuer and subject that
 requested authorization, and its redirection endpoint must preserve that
@@ -107,6 +116,7 @@ code. See [refresh coordination](refresh.md) for locking and write semantics.
 
 [mcp-elicitation]: https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation#url-mode-elicitation-for-oauth-flows
 [iss-sub]: https://www.rfc-editor.org/rfc/rfc9493.html#section-3.2.3
+[invalid-token]: https://www.rfc-editor.org/rfc/rfc6750.html#section-3.1
 [refresh]: https://www.rfc-editor.org/rfc/rfc6749.html#section-6
 [pkce]: https://www.rfc-editor.org/rfc/rfc7636.html
 [redirection]: https://www.rfc-editor.org/rfc/rfc6749.html#section-3.1.2
