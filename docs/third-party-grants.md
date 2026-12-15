@@ -39,14 +39,28 @@ omits a new one ([RFC 6749 §6][refresh]).
 ## Connect flow
 
 `thirdparty/connect` serves the browser side, so a server does not write its
-own:
+own. Build the flow with the server's own issuer (`Config.Issuer`): it serves
+each client registration below it, so every server lays the flow out the same
+way:
+
+| Path | What it is |
+|---|---|
+| `<issuer>/connect/<registration>` | the connect URL |
+| `<issuer>/connect/<registration>/callback` | the registration's redirection endpoint ([RFC 6749 §3.1.2][redirection]) |
+
+Create the flow first, build each provider with `Flow.RedirectURL` of its
+registration (and register that URL at the third party, such as a GitHub App's
+callback URL), create `Grants` with `ConnectURL: flow.URL`, then mount the flow
+with `Flow.Handle(mux, grants)`. A path for a registration `Grants` does not
+have is `404`.
 
 1. `connect.Flow.URL` is the `ConnectURL` builder of `GrantsConfig`. It
-   returns a link carrying the owner and client registration, sealed and
-   valid for `Config.LinkTTL` (10 minutes by default).
-2. `Flow.Handler` serves that link at `Config.URL`. It starts this server's
-   identity sign-in (`Server.StartIdentityFlow`, restricted to the owner's
-   Dex connector) and, on return, refuses anyone but the link's owner
+   returns the registration's connect URL with a link carrying the owner and
+   client registration, sealed and valid for `Config.LinkTTL` (10 minutes by
+   default).
+2. The connect URL opens only links for its own registration. It starts this
+   server's identity sign-in (`Server.StartIdentityFlow`, restricted to the
+   owner's Dex connector) and, on return, refuses anyone but the link's owner
    (audited as `connect_owner_mismatch`).
 3. The owner confirms on a `pagekit` confirmation page that names the third
    party and this server (`Config.ResourceName`, the `resource_name` of
@@ -56,9 +70,15 @@ own:
    Cancel connects nothing (`connect_cancelled`).
 4. Continue sends the browser to the third-party authorization server with a
    new `state` and an S256 PKCE challenge ([RFC 7636][pkce]).
-5. `Flow.RedirectionHandler` serves the redirection endpoint
-   ([RFC 6749 §3.1.2][redirection]) at the provider's redirect URL. It
-   checks `state` and calls `ExchangeCode` with the verifier.
+5. The redirection endpoint checks `state`, then refuses a response that
+   arrives at another registration's endpoint: one redirection endpoint per
+   authorization server is the mix-up defense of
+   [RFC 9700 §4.4.2][mix-up]. For a registration with an `Issuer`, it also
+   refuses a response whose `iss` is missing or differs
+   ([RFC 9207 §2.4][iss]); set it for an authorization server whose metadata
+   sets `authorization_response_iss_parameter_supported`, such as github.com
+   (`github.Issuer`). Both checks run before the response's `error` or `code`
+   is read. It then calls `ExchangeCode` with the verifier.
 6. Once the grant is saved, `Config.OnGrantSaved` is called with its key,
    so the server can resume what waits on it. Under MCP 2025-11-25 that is
    `notifications/elicitation/complete` for each URL mode elicitation it
@@ -75,8 +95,13 @@ SameSite=Lax, 10 minutes), so any replica can serve any step. The link and
 both cookies are sealed with one key, each with its own additional data, so a
 value sealed for one use does not open as another:
 `oauthconfig.NewThirdPartyConnectKeyRingFromEnv` derives it from the server's
-encryption key. `Config.URL` must be on the origin of the server's
-own issuer, which the identity sign-in returns to.
+encryption key. The connect URLs are on the origin of the server's own
+issuer, which the identity sign-in returns to.
+
+`Config.URL`, `Flow.Handler` and `Flow.RedirectionHandler` are deprecated:
+they serve one connect URL for every registration and leave each redirection
+endpoint to the caller, without the per-registration check. `New` refuses a
+`Config.URL` whose path does not start with `/`.
 
 `Grants.Revoke` ends a grant: it asks the provider to revoke the whole grant
 where it can (GitHub's `RevokeGrant`, after refreshing an expired access
@@ -120,6 +145,8 @@ code. See [refresh coordination](refresh.md) for locking and write semantics.
 [refresh]: https://www.rfc-editor.org/rfc/rfc6749.html#section-6
 [pkce]: https://www.rfc-editor.org/rfc/rfc7636.html
 [redirection]: https://www.rfc-editor.org/rfc/rfc6749.html#section-3.1.2
+[mix-up]: https://www.rfc-editor.org/rfc/rfc9700.html#section-4.4.2
+[iss]: https://www.rfc-editor.org/rfc/rfc9207.html#section-2.4
 [revocation]: https://www.rfc-editor.org/rfc/rfc7009.html#section-2.1
 [resource-name]: https://www.rfc-editor.org/rfc/rfc9728.html#section-2
 [a2a-auth]: https://a2a-protocol.org/latest/specification/#76-in-task-authorization

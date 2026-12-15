@@ -25,6 +25,14 @@ var _ providers.Provider = (*Provider)(nil)
 // providerName is the name returned by Provider.Name().
 const providerName = "github"
 
+// Issuer is the issuer identifier of github.com's OAuth authorization server
+// (RFC 8414 metadata at
+// https://github.com/.well-known/oauth-authorization-server/login/oauth). Its
+// metadata sets authorization_response_iss_parameter_supported, so set it as
+// thirdparty.ClientRegistration.Issuer: RFC 9207 section 2.4 requires the
+// client to check the iss parameter of its authorization responses.
+const Issuer = "https://github.com/login/oauth"
+
 // ErrRefreshNotSupported is returned when RefreshToken gets no refresh token.
 // GitHub issues refresh tokens only to GitHub Apps with expiring user access
 // tokens; OAuth Apps, and GitHub Apps that opt out of expiration, issue
