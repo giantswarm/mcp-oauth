@@ -263,6 +263,7 @@ func TestProviderRefresh_IsProviderTokenFresh(t *testing.T) {
 	}{
 		{"nil shared entry", nil, &oauth2.Token{RefreshToken: "rt-0", Expiry: near}, false},
 		{"rotation identity: refresh token rotated", &oauth2.Token{RefreshToken: "rt-1", Expiry: near}, &oauth2.Token{RefreshToken: "rt-0", Expiry: near}, true},
+		{"rotation identity: refused refresh token dropped", &oauth2.Token{Expiry: near}, &oauth2.Token{RefreshToken: "rt-0", Expiry: near}, false},
 		{"real expiry: beyond threshold, nothing observed", &oauth2.Token{RefreshToken: "rt-0", Expiry: far}, nil, true},
 		{"write-back identity: same RT, expiry changed inside threshold", &oauth2.Token{RefreshToken: "rt-0", Expiry: changed}, &oauth2.Token{RefreshToken: "rt-0", Expiry: near}, true},
 		{"self comparison: same snapshot twice", sameSnapshot, sameSnapshot, false},

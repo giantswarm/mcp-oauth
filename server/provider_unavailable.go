@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 
 	"golang.org/x/oauth2"
 
@@ -45,16 +46,20 @@ const auditReasonProviderUnavailable = "provider_unavailable"
 // isTransientProviderError reports whether a provider error means the
 // provider did not answer rather than rejected the grant or the bearer: an
 // OAuth error response, a discovery, userinfo or JWKS answer with status 5xx
-// or 429, a timeout or cancellation, or a network error. Any other status
-// (invalid_grant, a userinfo 401 and the other 4xx rejections) is permanent,
-// and so is the SSRF guard's refusal to dial a restricted address, which
-// reaches here as a network error.
+// or 429, an OAuth error response with a transientOAuthErrorCodes code
+// whatever its status, a timeout or cancellation, or a network error. Any
+// other status (invalid_grant, a userinfo 401 and the other 4xx rejections)
+// is permanent, and so is the SSRF guard's refusal to dial a restricted
+// address, which reaches here as a network error.
 func isTransientProviderError(err error) bool {
 	if errors.Is(err, oidc.ErrRestrictedAddress) {
 		return false
 	}
 	var retrieveErr *oauth2.RetrieveError
 	if errors.As(err, &retrieveErr) {
+		if slices.Contains(transientOAuthErrorCodes, retrieveErr.ErrorCode) {
+			return true
+		}
 		return retrieveErr.Response != nil && isTransientStatus(retrieveErr.Response.StatusCode)
 	}
 	var userInfoErr *providers.UserInfoStatusError
@@ -79,6 +84,12 @@ func isTransientProviderError(err error) bool {
 	var netErr net.Error
 	return errors.As(err, &netErr)
 }
+
+// transientOAuthErrorCodes are the OAuth error codes with which a provider
+// says it could not serve the request rather than refused it (RFC 6749
+// §4.1.2.1). Some providers answer them from the token endpoint with status
+// 400, which alone would read as a refusal.
+var transientOAuthErrorCodes = []string{"temporarily_unavailable", "server_error"}
 
 // isTransientStatus reports whether an IdP answer with this status means the
 // IdP did not serve the request (5xx, 429) rather than rejected it.

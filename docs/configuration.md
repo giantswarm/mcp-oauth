@@ -598,7 +598,18 @@ config := &server.Config{
 2. AND the token has a refresh token
 3. Server refreshes it with the provider in the background; validation continues with the stored token, which is still valid
 4. On success: Updated token saved and `TokenRefreshHandler` fired
-5. On failure: Logged and audited; validation is unaffected
+5. On failure: Logged and audited; validation is unaffected. This server sends no other proactive refresh for that provider token for 30 seconds, so a provider outage does not draw one refresh per request
+
+### A Refresh Token the Provider Refuses
+
+A provider that answers a refresh with `invalid_grant` has refused the refresh token for good: it expired, was revoked, or was replaced, as Dex replaces a user's refresh token for a client on each new sign-in. Only a new sign-in can fix it, so the server sends a refused refresh token once and never again:
+
+- The stored provider token keeps its access token and loses its refresh token, on every replica that shares the store. Validation accepts the access token until it expires and does not try to refresh it.
+- A provider token whose access token has expired as well is deleted.
+- Later refresh grants for the user are answered `400 invalid_grant` without a call to the provider. The client has to sign in again.
+- A new sign-in of the user stores a new provider token. With a store that keeps one provider token per user (`storage.UserProviderTokenStore`, as the in-tree stores do), the user's other sessions refresh with it again.
+
+A provider that does not answer (a timeout, a network error, status 5xx or 429, or the error code `temporarily_unavailable` or `server_error` whatever the status) has refused nothing: the stored token is kept and the refresh grant is answered `503` with `Retry-After`.
 
 ### Validation Deadline
 
@@ -611,7 +622,7 @@ config := &server.Config{
 }
 ```
 
-A provider that does not answer within it, or answers 5xx or 429, has rejected nothing, so the bearer is answered `503 Service Unavailable` with `Retry-After: 5` (see [Behaviour During a Storage Outage](#behaviour-during-a-storage-outage) for the response shape) instead of `401 invalid_token`. Keep the deadline below the request timeout of the clients in front of the server so they see the 503 and back off. A provider-token refresh that starts during validation finishes in the background after the deadline and stores its result, so a provider that rotates refresh tokens never loses a rotation. Sign-in, the token endpoint and revocation keep the provider's own request timeout.
+A provider that does not answer within it, or answers 5xx or 429 (or `temporarily_unavailable` or `server_error`), has rejected nothing, so the bearer is answered `503 Service Unavailable` with `Retry-After: 5` (see [Behaviour During a Storage Outage](#behaviour-during-a-storage-outage) for the response shape) instead of `401 invalid_token`. Keep the deadline below the request timeout of the clients in front of the server so they see the 503 and back off. A provider-token refresh that starts during validation finishes in the background after the deadline and stores its result, so a provider that rotates refresh tokens never loses a rotation. Sign-in, the token endpoint and revocation keep the provider's own request timeout.
 
 ### Token Lifetimes
 

@@ -127,6 +127,7 @@ func (s *Server) refreshProviderDuringValidation(ctx context.Context, accessToke
 		defer cancel()
 		newProviderToken, err := s.provider.RefreshToken(refreshCtx, storedToken.RefreshToken)
 		if err != nil {
+			s.retireLegacyProviderToken(refreshCtx, accessToken, storedToken, err)
 			return nil, err
 		}
 		newProviderToken = preserveRefreshToken(newProviderToken, storedToken.RefreshToken)
@@ -142,6 +143,26 @@ func (s *Server) refreshProviderDuringValidation(ctx context.Context, accessToke
 		return res.Val.(*oauth2.Token), nil
 	case <-ctx.Done():
 		return nil, fmt.Errorf("gave up waiting for in-flight provider refresh: %w", ctx.Err())
+	}
+}
+
+// retireLegacyProviderToken replaces the provider token copy accessToken holds
+// (legacy layout) when the provider refused its refresh token for good, the
+// way rejectedProviderToken replaces the shared entry: so the next validation
+// of accessToken does not send the refused refresh token again.
+func (s *Server) retireLegacyProviderToken(ctx context.Context, accessToken string, stored *oauth2.Token, refreshErr error) {
+	rejection := rejectedProviderToken(stored, refreshErr)
+	if rejection == nil {
+		return
+	}
+	var err error
+	if rejection.Remove {
+		err = s.tokenStore.DeleteToken(ctx, accessToken)
+	} else {
+		err = s.tokenStore.SaveToken(ctx, accessToken, rejection.Replacement)
+	}
+	if err != nil {
+		s.Logger.Warn("Failed to drop refused provider refresh token for access key", logKeyError, err)
 	}
 }
 
@@ -252,10 +273,12 @@ func (s *Server) attemptProactiveRefresh(ctx context.Context, accessToken string
 	newProviderToken, err := s.refreshProviderDuringValidation(ctx, accessToken, storedToken)
 	if err != nil {
 		// Refresh failed - log warning but continue with validation (graceful degradation)
+		s.proactiveRefreshBackoff.failed(storedToken, time.Now())
 		s.Logger.Warn("Proactive token refresh failed, falling back to validation",
 			logKeyError, err,
 			"token_suffix", helpers.TokenSuffix(accessToken, 8),
-			"time_until_expiry", timeUntilExpiry)
+			"time_until_expiry", timeUntilExpiry,
+			"retry_after", proactiveRefreshRetryInterval)
 
 		s.Auditor.LogEvent(ctx, security.Event{
 			Type: security.EventProactiveRefreshFailed,
@@ -268,6 +291,7 @@ func (s *Server) attemptProactiveRefresh(ctx context.Context, accessToken string
 		return
 	}
 
+	s.proactiveRefreshBackoff.succeeded(storedToken)
 	s.fireTokenRefreshHandler(ctx, accessToken, newProviderToken)
 
 	s.Logger.Debug("Token proactively refreshed",
@@ -591,8 +615,9 @@ func (s *Server) validateStoredToken(ctx context.Context, accessToken string) (*
 
 	// PROACTIVE REFRESH: the stored token is still valid and is what the
 	// provider check below presents, so the refresh runs in the background
-	// instead of spending the validation deadline.
-	if s.shouldProactivelyRefresh(storedToken) {
+	// instead of spending the validation deadline. After a failed attempt the
+	// next one waits for proactiveRefreshRetryInterval.
+	if s.shouldProactivelyRefresh(storedToken) && s.proactiveRefreshBackoff.due(storedToken, time.Now()) {
 		go s.attemptProactiveRefresh(context.WithoutCancel(ctx), accessToken, storedToken)
 	}
 
