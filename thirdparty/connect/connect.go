@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -67,9 +68,22 @@ type IdentityVerifier interface {
 
 // Config configures the connect flow of one server.
 type Config struct {
-	// URL is where ConnectHandler is served. It must be an https URL on the
-	// origin of Identity's issuer, without query or fragment, since the
-	// identity sign-in returns to it.
+	// Issuer is this server's own issuer, which the identity sign-in returns
+	// to: an https URL without query or fragment. The flow serves each client
+	// registration below it, at <Issuer>/connect/<registration> (the connect
+	// URL) and <Issuer>/connect/<registration>/callback (its redirection
+	// endpoint, RFC 6749 section 3.1.2). One redirection endpoint per
+	// registration is the mix-up defense of RFC 9700 section 4.4.2: the flow
+	// refuses an authorization response that arrives at another
+	// registration's endpoint. Set Issuer or URL, not both.
+	Issuer *url.URL
+	// URL is where Handler is served, for every client registration. It must
+	// be an https URL on the origin of Identity's issuer, with a path and
+	// without query or fragment, since the identity sign-in returns to it.
+	//
+	// Deprecated: set Issuer, so the flow builds the connect URL and the
+	// redirection endpoint of each registration, and serve them with
+	// Flow.Handle.
 	URL *url.URL
 	// ResourceName names this server to people on the connect pages, such as
 	// "skill-manager": the resource_name of its protected resource metadata
@@ -109,10 +123,11 @@ type Config struct {
 	Logger *slog.Logger
 }
 
-// Flow is the connect flow of one server. Pass its URL method as
-// thirdparty.GrantsConfig.ConnectURL, then serve Handler at Config.URL and
-// RedirectionHandler at the redirect URL of every registered provider.
+// Flow is the connect flow of one server. Build each provider with
+// RedirectURL of its registration, pass URL as
+// thirdparty.GrantsConfig.ConnectURL, then serve the flow with Handle.
 type Flow struct {
+	issuer       *url.URL
 	url          *url.URL
 	resourceName string
 	identity     IdentityVerifier
@@ -125,9 +140,9 @@ type Flow struct {
 
 // New returns the connect flow for config.
 func New(config Config) (*Flow, error) {
-	if config.URL == nil || config.URL.Scheme != "https" || config.URL.Host == "" || config.URL.User != nil ||
-		config.URL.RawQuery != "" || config.URL.Fragment != "" {
-		return nil, errors.New("connect: the connect URL must be an https URL without query or fragment")
+	issuer, err := flowIssuer(config)
+	if err != nil {
+		return nil, err
 	}
 	if strings.TrimSpace(config.ResourceName) == "" || strings.ContainsFunc(config.ResourceName, unicode.IsControl) {
 		return nil, errors.New("connect: a resource name without control characters is required to connect")
@@ -149,7 +164,100 @@ func New(config Config) (*Flow, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Flow{url: config.URL, resourceName: config.ResourceName, identity: config.Identity, ring: config.KeyRing, linkTTL: ttl, auditor: config.Auditor, onGrantSaved: config.OnGrantSaved, logger: logger}, nil
+	return &Flow{issuer: issuer, url: config.URL, resourceName: config.ResourceName, identity: config.Identity, ring: config.KeyRing, linkTTL: ttl, auditor: config.Auditor, onGrantSaved: config.OnGrantSaved, logger: logger}, nil
+}
+
+// flowIssuer checks where config serves the flow: the issuer it returns,
+// without a trailing slash, or nil for the deprecated Config.URL.
+func flowIssuer(config Config) (*url.URL, error) {
+	switch {
+	case config.Issuer != nil && config.URL != nil:
+		return nil, errors.New("connect: set the issuer or the connect URL, not both")
+	case config.Issuer != nil:
+		if !isHTTPSBase(config.Issuer) || (config.Issuer.Path != "" && !strings.HasPrefix(config.Issuer.Path, "/")) {
+			return nil, errors.New("connect: the issuer must be an https URL without query or fragment")
+		}
+		u := *config.Issuer
+		u.Path = strings.TrimRight(u.Path, "/")
+		u.RawPath = ""
+		return &u, nil
+	case config.URL != nil:
+		if !isHTTPSBase(config.URL) || !strings.HasPrefix(config.URL.EscapedPath(), "/") {
+			return nil, errors.New("connect: the connect URL must be an https URL with a path that starts with a slash, without query or fragment")
+		}
+		return nil, nil
+	default:
+		return nil, errors.New("connect: the issuer is required to connect")
+	}
+}
+
+func isHTTPSBase(u *url.URL) bool {
+	return u.Scheme == "https" && u.Host != "" && u.User == nil && u.RawQuery == "" && !u.ForceQuery && u.Fragment == ""
+}
+
+// registrationPath matches the client registration names the flow serves: one
+// path segment.
+var registrationPath = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// connectURL is where the flow serves registration's connect URL: below the
+// issuer, or Config.URL for every registration.
+func (c *Flow) connectURL(registration string) (*url.URL, error) {
+	if c.issuer == nil {
+		return c.url, nil
+	}
+	if !registrationPath.MatchString(registration) {
+		return nil, fmt.Errorf("connect: client registration %q is not one path segment", registration)
+	}
+	u := *c.issuer
+	u.Path += "/connect/" + registration
+	return &u, nil
+}
+
+// RedirectURL returns the redirection endpoint (RFC 6749 section 3.1.2) of
+// registration: <Issuer>/connect/<registration>/callback. Build the
+// registration's provider with it and register it at the third party, such
+// as a GitHub App's callback URL.
+func (c *Flow) RedirectURL(registration string) (string, error) {
+	if c.issuer == nil {
+		return "", errors.New("connect: the flow was built with a connect URL; each provider's redirect URL is the caller's")
+	}
+	u, err := c.connectURL(registration)
+	if err != nil {
+		return "", err
+	}
+	return u.JoinPath("callback").String(), nil
+}
+
+// Handle serves the flow on mux below the issuer: the connect URL of each of
+// grants' client registrations and its redirection endpoint. A request for a
+// registration grants does not have is 404.
+func (c *Flow) Handle(mux *http.ServeMux, grants *thirdparty.Grants) error {
+	if c.issuer == nil {
+		return errors.New("connect: the flow was built with a connect URL; serve Handler and RedirectionHandler")
+	}
+	base := c.issuer.EscapedPath() + "/connect/{registration}"
+	mux.Handle(base, c.registrationHandler(grants, c.connectHandler))
+	mux.Handle(base+"/callback", c.registrationHandler(grants, c.redirectionHandler))
+	return nil
+}
+
+// registrationHandler resolves the request's client registration from its
+// path and passes it, with its connect URL, to next. Both are built from the
+// configured registration, not from the request.
+func (c *Flow) registrationHandler(grants *thirdparty.Grants, next func(*thirdparty.Grants, string, *url.URL) http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		clientRegistration, ok := grants.Registration(r.PathValue("registration"))
+		if !ok {
+			renderFailure(w, http.StatusNotFound, "This connect link is not valid", "")
+			return
+		}
+		self, err := c.connectURL(clientRegistration.Name)
+		if err != nil {
+			renderFailure(w, http.StatusNotFound, "This connect link is not valid", "")
+			return
+		}
+		next(grants, clientRegistration.Name, self).ServeHTTP(w, r)
+	})
 }
 
 type connectLink struct {
@@ -190,6 +298,10 @@ func (c *Flow) URL(key thirdparty.GrantKey) (string, error) {
 	if err := key.Validate(); err != nil {
 		return "", err
 	}
+	self, err := c.connectURL(key.Client)
+	if err != nil {
+		return "", err
+	}
 	link := connectLink{
 		Issuer: key.Owner.Issuer, Subject: key.Owner.Subject, Client: key.Client,
 		Expiry: time.Now().Add(c.linkTTL).Unix(),
@@ -198,7 +310,7 @@ func (c *Flow) URL(key thirdparty.GrantKey) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	u := *c.url
+	u := *self
 	u.RawQuery = url.Values{"link": {sealed}}.Encode()
 	return u.String(), nil
 }
@@ -206,26 +318,40 @@ func (c *Flow) URL(key thirdparty.GrantKey) (string, error) {
 // Handler serves the connect URL: the person opens the link, signs in to
 // this server's identity provider as the grant's owner, confirms, and is
 // sent to the third-party authorization server.
+//
+// Deprecated: build the flow with Config.Issuer and serve it with Handle.
 func (c *Flow) Handler(grants *thirdparty.Grants) http.Handler {
+	return c.connectHandler(grants, "", c.url)
+}
+
+// connectHandler serves the connect URL self. A registration other than ""
+// is the only client registration whose links self opens.
+func (c *Flow) connectHandler(grants *thirdparty.Grants, registration string, self *url.URL) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		switch {
 		case r.Method == http.MethodPost:
-			c.confirm(w, r, grants)
+			c.confirm(w, r, grants, registration, self)
 		case r.Method != http.MethodGet && r.Method != http.MethodHead:
 			w.Header().Set("Allow", "GET, HEAD, POST")
 			http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 		case query.Has("link"):
-			c.startIdentity(w, r, grants, query.Get("link"))
+			c.startIdentity(w, r, grants, query.Get("link"), registration, self)
 		case query.Has("state"):
-			c.finishIdentity(w, r, grants, query)
+			c.finishIdentity(w, r, grants, query, registration, self)
 		default:
 			renderFailure(w, http.StatusBadRequest, "This connect link is incomplete", "")
 		}
 	})
 }
 
-func (c *Flow) startIdentity(w http.ResponseWriter, r *http.Request, grants *thirdparty.Grants, sealedLink string) {
+// servedBy reports whether a flow for client may continue where registration
+// is served: anywhere for the deprecated single connect URL.
+func servedBy(registration, client string) bool {
+	return registration == "" || registration == client
+}
+
+func (c *Flow) startIdentity(w http.ResponseWriter, r *http.Request, grants *thirdparty.Grants, sealedLink, registration string, self *url.URL) {
 	var link connectLink
 	if err := openJSON(c.ring, linkAD, sealedLink, &link); err != nil {
 		renderFailure(w, http.StatusBadRequest, "This connect link is not valid", "")
@@ -235,7 +361,7 @@ func (c *Flow) startIdentity(w http.ResponseWriter, r *http.Request, grants *thi
 		renderFailure(w, http.StatusBadRequest, "This connect link has expired", "")
 		return
 	}
-	if _, ok := grants.Registration(link.Client); !ok {
+	if _, ok := grants.Registration(link.Client); !ok || !servedBy(registration, link.Client) {
 		renderFailure(w, http.StatusBadRequest, "This connect link is not valid", "")
 		return
 	}
@@ -245,7 +371,7 @@ func (c *Flow) startIdentity(w http.ResponseWriter, r *http.Request, grants *thi
 	if connectorID, ok := dex.ConnectorFromSubject(link.Subject); ok {
 		opts = append(opts, server.WithIdentityConnector(connectorID))
 	}
-	signIn, err := c.identity.StartIdentityFlow(r.Context(), c.url, oauth2.S256ChallengeFromVerifier(verifier), state, opts...)
+	signIn, err := c.identity.StartIdentityFlow(r.Context(), self, oauth2.S256ChallengeFromVerifier(verifier), state, opts...)
 	if err != nil {
 		c.logger.ErrorContext(r.Context(), "connect: identity sign-in did not start", "error", err)
 		renderFailure(w, http.StatusInternalServerError, "The sign-in could not start", "")
@@ -260,11 +386,11 @@ func (c *Flow) startIdentity(w http.ResponseWriter, r *http.Request, grants *thi
 	http.Redirect(w, r, signIn, http.StatusFound)
 }
 
-func (c *Flow) finishIdentity(w http.ResponseWriter, r *http.Request, grants *thirdparty.Grants, query url.Values) {
+func (c *Flow) finishIdentity(w http.ResponseWriter, r *http.Request, grants *thirdparty.Grants, query url.Values, registration string, self *url.URL) {
 	state := query.Get("state")
 	var flow identityFlow
 	if err := openFlowCookie(r, c.ring, identityCookieAD, identityCookieBase, state, &flow); err != nil ||
-		flow.State != state || time.Now().Unix() >= flow.Expiry || flow.Token != "" {
+		flow.State != state || time.Now().Unix() >= flow.Expiry || flow.Token != "" || !servedBy(registration, flow.Link.Client) {
 		renderFailure(w, http.StatusBadRequest, "This sign-in expired or was started in another browser", "")
 		return
 	}
@@ -273,7 +399,7 @@ func (c *Flow) finishIdentity(w http.ResponseWriter, r *http.Request, grants *th
 		renderFailure(w, http.StatusBadRequest, "The sign-in did not complete", errorCode)
 		return
 	}
-	who, err := c.identity.ExchangeIdentity(r.Context(), query.Get("code"), c.url, flow.Verifier)
+	who, err := c.identity.ExchangeIdentity(r.Context(), query.Get("code"), self, flow.Verifier)
 	if err != nil {
 		clearFlowCookie(w, identityCookieBase, state)
 		c.logger.WarnContext(r.Context(), "connect: identity code refused", "error", err)
@@ -287,7 +413,7 @@ func (c *Flow) finishIdentity(w http.ResponseWriter, r *http.Request, grants *th
 		renderFailure(w, http.StatusForbidden, "You signed in as someone else than the person this link was made for", "")
 		return
 	}
-	registration, ok := grants.Registration(key.Client)
+	clientRegistration, ok := grants.Registration(key.Client)
 	if !ok {
 		clearFlowCookie(w, identityCookieBase, state)
 		renderFailure(w, http.StatusBadRequest, "This connect link is not valid", "")
@@ -296,7 +422,7 @@ func (c *Flow) finishIdentity(w http.ResponseWriter, r *http.Request, grants *th
 	flow.Token = rand.Text()
 	flow.AuthorizationState = oauth2.GenerateVerifier()
 	flow.AuthorizationVerifier = oauth2.GenerateVerifier()
-	redirectOrigin, err := originOf(authorizationRequest(registration.Provider, flow.AuthorizationState, flow.AuthorizationVerifier))
+	redirectOrigin, err := originOf(authorizationRequest(clientRegistration.Provider, flow.AuthorizationState, flow.AuthorizationVerifier))
 	if err != nil {
 		clearFlowCookie(w, identityCookieBase, state)
 		c.logger.ErrorContext(r.Context(), "connect: authorization endpoint", "client_registration", key.Client, "error", err)
@@ -308,21 +434,21 @@ func (c *Flow) finishIdentity(w http.ResponseWriter, r *http.Request, grants *th
 		renderFailure(w, http.StatusInternalServerError, "The sign-in could not continue", "")
 		return
 	}
-	name := displayName(registration)
+	name := displayName(clientRegistration)
 	pagekit.RenderConfirmation(w, pagekit.Confirmation{
 		Heading:         "Connect " + name + " to " + c.resourceName + "?",
 		Summary:         c.resourceName + " will use your " + name + " account on your behalf.",
 		Message:         "Next, " + name + " may ask you to sign in and approve access.",
 		Warning:         "Only continue if you started this from " + c.resourceName + " yourself. If you did not, cancel: nothing is connected.",
-		Action:          c.url.EscapedPath(),
+		Action:          self.EscapedPath(),
 		Fields:          map[string]string{"state": state, "token": flow.Token},
 		ContinueLabel:   "Connect",
 		RedirectOrigins: []string{redirectOrigin},
 	})
 }
 
-func (c *Flow) confirm(w http.ResponseWriter, r *http.Request, grants *thirdparty.Grants) {
-	decision, fields, err := pagekit.ReadConfirmation(w, r, c.url.Scheme+"://"+c.url.Host)
+func (c *Flow) confirm(w http.ResponseWriter, r *http.Request, grants *thirdparty.Grants, registration string, self *url.URL) {
+	decision, fields, err := pagekit.ReadConfirmation(w, r, self.Scheme+"://"+self.Host)
 	if err != nil {
 		renderFailure(w, http.StatusBadRequest, "This confirmation is not valid", "")
 		return
@@ -331,18 +457,18 @@ func (c *Flow) confirm(w http.ResponseWriter, r *http.Request, grants *thirdpart
 	var flow identityFlow
 	if err := openFlowCookie(r, c.ring, identityCookieAD, identityCookieBase, state, &flow); err != nil ||
 		flow.State != state || time.Now().Unix() >= flow.Expiry || flow.Token == "" || flow.AuthorizationState == "" ||
-		subtle.ConstantTimeCompare([]byte(flow.Token), []byte(fields.Get("token"))) != 1 {
+		subtle.ConstantTimeCompare([]byte(flow.Token), []byte(fields.Get("token"))) != 1 || !servedBy(registration, flow.Link.Client) {
 		renderFailure(w, http.StatusBadRequest, "This confirmation expired or was started in another browser", "")
 		return
 	}
 	clearFlowCookie(w, identityCookieBase, state)
 	key := flow.Link.key()
-	registration, ok := grants.Registration(key.Client)
+	clientRegistration, ok := grants.Registration(key.Client)
 	if !ok {
 		renderFailure(w, http.StatusBadRequest, "This connect link is not valid", "")
 		return
 	}
-	name := displayName(registration)
+	name := displayName(clientRegistration)
 	if decision == pagekit.Cancel {
 		c.audit(r.Context(), "connect_cancelled", key)
 		pagekit.Render(w, http.StatusOK, pagekit.Page{
@@ -361,13 +487,25 @@ func (c *Flow) confirm(w http.ResponseWriter, r *http.Request, grants *thirdpart
 		renderFailure(w, http.StatusInternalServerError, name+" could not be connected to "+c.resourceName, "")
 		return
 	}
-	http.Redirect(w, r, authorizationRequest(registration.Provider, authorization.State, authorization.Verifier), http.StatusSeeOther)
+	http.Redirect(w, r, authorizationRequest(clientRegistration.Provider, authorization.State, authorization.Verifier), http.StatusSeeOther)
 }
 
 // RedirectionHandler serves the redirection endpoint (RFC 6749 section
 // 3.1.2) registered at the third-party authorization server: it exchanges
 // the authorization code of a flow Handler started and saves the grant.
+//
+// Deprecated: build the flow with Config.Issuer and serve it with Handle,
+// which serves one redirection endpoint per client registration.
 func (c *Flow) RedirectionHandler(grants *thirdparty.Grants) http.Handler {
+	return c.redirectionHandler(grants, "", nil)
+}
+
+// redirectionHandler serves the redirection endpoint of registration, or of
+// every client registration when it is "". The response is refused, before
+// its error or code is read, when it arrives at another registration's
+// endpoint (RFC 9700 section 4.4.2) or, for a registration with an Issuer,
+// when its iss parameter is not that issuer (RFC 9207 section 2.4).
+func (c *Flow) redirectionHandler(grants *thirdparty.Grants, registration string, _ *url.URL) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", "GET")
@@ -384,12 +522,15 @@ func (c *Flow) RedirectionHandler(grants *thirdparty.Grants) http.Handler {
 		}
 		clearFlowCookie(w, authorizationCookieBase, state)
 		key := flow.Link.key()
-		registration, ok := grants.Registration(key.Client)
+		clientRegistration, ok := grants.Registration(key.Client)
 		if !ok {
 			renderFailure(w, http.StatusBadRequest, "This connect link is not valid", "")
 			return
 		}
-		name := displayName(registration)
+		if !c.fromRegistration(w, r, registration, clientRegistration, query) {
+			return
+		}
+		name := displayName(clientRegistration)
 		if errorCode := query.Get("error"); errorCode != "" {
 			renderFailure(w, http.StatusBadRequest, name+" was not connected to "+c.resourceName, errorCode)
 			return
@@ -409,6 +550,27 @@ func (c *Flow) RedirectionHandler(grants *thirdparty.Grants) http.Handler {
 			Message: "You can close this tab and return to where you started.",
 		})
 	})
+}
+
+// fromRegistration reports whether the authorization response in query
+// belongs to clientRegistration, and answers it when not: it must arrive at
+// that registration's redirection endpoint (RFC 9700 section 4.4.2) and, for
+// a registration with an Issuer, carry that issuer as iss (RFC 9207 section
+// 2.4).
+func (c *Flow) fromRegistration(w http.ResponseWriter, r *http.Request, registration string, clientRegistration thirdparty.ClientRegistration, query url.Values) bool {
+	if !servedBy(registration, clientRegistration.Name) {
+		c.logger.WarnContext(r.Context(), "connect: authorization response at another client registration's redirection endpoint",
+			"client_registration", clientRegistration.Name, "redirection_endpoint", registration)
+		renderFailure(w, http.StatusBadRequest, "This authorization came back to the wrong address", "")
+		return false
+	}
+	if clientRegistration.Issuer != "" && query.Get("iss") != clientRegistration.Issuer {
+		c.logger.WarnContext(r.Context(), "connect: authorization response from another issuer",
+			"client_registration", clientRegistration.Name, "has_iss", query.Has("iss"))
+		renderFailure(w, http.StatusBadRequest, "This authorization did not come from "+displayName(clientRegistration), "")
+		return false
+	}
+	return true
 }
 
 func displayName(registration thirdparty.ClientRegistration) string {

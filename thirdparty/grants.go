@@ -28,6 +28,14 @@ type ClientRegistration struct {
 	// DisplayName names the third party to people, such as "GitHub", for
 	// example on the connect pages.
 	DisplayName string
+	// Issuer is the authorization server's issuer identifier, for one that
+	// returns it in the iss parameter of its authorization responses (RFC
+	// 9207). The connect flow then refuses a response whose iss is missing or
+	// differs, as RFC 9207 section 2.4 requires of a client that knows its
+	// authorization server supports it. Leave it empty for one that does not
+	// return iss, such as an authorization server whose metadata omits
+	// authorization_response_iss_parameter_supported.
+	Issuer string
 }
 
 // GrantsConfig configures the grant lifecycle for one server.
