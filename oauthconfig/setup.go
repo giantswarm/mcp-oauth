@@ -19,6 +19,7 @@ import (
 	"github.com/giantswarm/mcp-oauth/storage"
 	"github.com/giantswarm/mcp-oauth/storage/memory"
 	"github.com/giantswarm/mcp-oauth/storage/valkey"
+	"github.com/giantswarm/mcp-oauth/thirdparty"
 )
 
 // Settings contains resolved configuration. Exactly one provider must be set,
@@ -57,6 +58,21 @@ type Settings struct {
 type Runtime struct {
 	Server  *server.Server
 	Handler *handler.Handler
+	store   grantStorage
+}
+
+// ThirdPartyGrantStore returns a store for the server's third-party grants in
+// the storage that holds its tokens: the same Valkey client, ACL user and key
+// prefix, or the same process memory. Use it with thirdparty.NewGrants. It
+// stays usable until cleanup runs.
+func (r *Runtime) ThirdPartyGrantStore() thirdparty.GrantStore {
+	return r.store.ThirdPartyGrantStore()
+}
+
+// grantStorage is a token store that also keeps third-party grants.
+type grantStorage interface {
+	storage.Combined
+	ThirdPartyGrantStore() thirdparty.GrantStore
 }
 
 // Setup constructs OAuth resources without reading environment variables.
@@ -118,7 +134,7 @@ func Setup(settings Settings, options ...server.Option) (*Runtime, func(context.
 		})
 		return cleanupError
 	}
-	return &Runtime{Server: authorizationServer, Handler: handler.New(authorizationServer, logger)}, cleanup, nil
+	return &Runtime{Server: authorizationServer, Handler: handler.New(authorizationServer, logger), store: store}, cleanup, nil
 }
 
 // applyRootCAs points the provider and the forwarded-token JWKS client at
@@ -140,7 +156,7 @@ func applyRootCAs(settings *Settings, serverConfig *server.Config) error {
 	return nil
 }
 
-func configuredStorage(configuration *valkey.Config, encryptor *security.Encryptor, telemetry *instrumentation.Instrumentation, logger *slog.Logger) (storage.Combined, func(), error) {
+func configuredStorage(configuration *valkey.Config, encryptor *security.Encryptor, telemetry *instrumentation.Instrumentation, logger *slog.Logger) (grantStorage, func(), error) {
 	if configuration == nil {
 		store := memory.New(memory.WithEncryptor(encryptor), memory.WithInstrumentation(telemetry))
 		return store, store.Stop, nil

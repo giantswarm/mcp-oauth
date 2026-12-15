@@ -17,7 +17,11 @@ Register providers whose `ValidateToken` can identify the third-party account
 at an endpoint intended to receive the access token. GitHub's authenticated
 user endpoint supplies the account ID for GitHub App user access tokens.
 
-Use the memory or Valkey backend's `ThirdPartyGrantStore()` accessor and a
+A server built with `oauthconfig.Setup` passes `Runtime.ThirdPartyGrantStore()`
+to `thirdparty.NewGrants`. Its grants then share the token storage's Valkey
+client, ACL user and key prefix, so a server needs one Valkey user, limited to
+its own key prefix. Without `oauthconfig`, use the memory or Valkey backend's
+`ThirdPartyGrantStore()` accessor. Either way, pair it with a
 purpose-specific key ring. `oauthconfig.NewThirdPartyGrantKeyRingFromEnv` derives
 that ring from `OAUTH_ENCRYPTION_KEY` or `OAUTH_ENCRYPTION_KEY_FILE`. Use shared
 Valkey storage and the same grant keys across replicas. The

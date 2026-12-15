@@ -20,10 +20,12 @@ import (
 
 	"github.com/giantswarm/mcp-oauth/handler"
 	"github.com/giantswarm/mcp-oauth/oauthconfig"
+	"github.com/giantswarm/mcp-oauth/providers"
 	"github.com/giantswarm/mcp-oauth/providers/dex"
 	"github.com/giantswarm/mcp-oauth/providers/google"
 	"github.com/giantswarm/mcp-oauth/server"
 	"github.com/giantswarm/mcp-oauth/storage/valkey"
+	"github.com/giantswarm/mcp-oauth/thirdparty"
 )
 
 func resolvedGoogleSettings() oauthconfig.Settings {
@@ -215,4 +217,54 @@ func TestSetupProtectedPaths(t *testing.T) {
 		"/api/v1": {AuthorizationServers: []string{"https://dex.example.test"}},
 	}, runtime.Server.Config.ResourceMetadataByPath)
 	require.Len(t, settings.Server.ResourceMetadataByPath, 2, "the caller's configuration is not changed")
+}
+
+func TestSetupThirdPartyGrantStoreInMemory(t *testing.T) {
+	runtime, cleanup, err := oauthconfig.Setup(resolvedGoogleSettings())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, cleanup(context.WithoutCancel(t.Context()))) })
+	key := testGrantKey()
+	require.NoError(t, runtime.ThirdPartyGrantStore().Save(t.Context(), key, []byte("sealed"), time.Hour))
+	sealed, err := runtime.ThirdPartyGrantStore().Get(t.Context(), key)
+	require.NoError(t, err)
+	require.Equal(t, []byte("sealed"), sealed)
+}
+
+func TestSetupThirdPartyGrantStoreValkeyLive(t *testing.T) {
+	address := os.Getenv("VALKEY_TEST_ADDR")
+	if address == "" {
+		t.Skip("set VALKEY_TEST_ADDR to run")
+	}
+	t.Setenv("OAUTH_ENCRYPTION_KEY", validKeyB64)
+	encryptor, err := oauthconfig.NewEncryptorFromEnv()
+	require.NoError(t, err)
+	prefix := fmt.Sprintf("setup-grant-test:%d:", time.Now().UnixNano())
+	replica := func(keyPrefix string) *oauthconfig.Runtime {
+		settings := resolvedGoogleSettings()
+		settings.Valkey = &valkey.Config{Address: address, KeyPrefix: keyPrefix}
+		settings.Encryptor = encryptor
+		runtime, cleanup, err := oauthconfig.Setup(settings)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, cleanup(context.WithoutCancel(t.Context()))) })
+		return runtime
+	}
+	writer, reader, other := replica(prefix), replica(prefix), replica(prefix+"other:")
+	key := testGrantKey()
+	t.Cleanup(func() {
+		require.NoError(t, writer.ThirdPartyGrantStore().Delete(context.WithoutCancel(t.Context()), key))
+	})
+
+	require.NoError(t, writer.ThirdPartyGrantStore().Save(t.Context(), key, []byte("sealed"), time.Hour))
+	sealed, err := reader.ThirdPartyGrantStore().Get(t.Context(), key)
+	require.NoError(t, err, "a replica with the same key prefix reads the grant")
+	require.Equal(t, []byte("sealed"), sealed)
+	_, err = other.ThirdPartyGrantStore().Get(t.Context(), key)
+	require.ErrorIs(t, err, thirdparty.ErrGrantNotFound, "a server with another key prefix does not")
+}
+
+func testGrantKey() thirdparty.GrantKey {
+	return thirdparty.GrantKey{
+		Owner:  providers.SubjectIdentifier{Issuer: "https://dex.example.test", Subject: "owner"},
+		Client: "github",
+	}
 }
