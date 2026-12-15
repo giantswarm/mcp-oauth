@@ -220,7 +220,7 @@ func TestValidateToken_ForwardedToken_MetadataMissLoggedAtDebug(t *testing.T) {
 	if e["token_source"] != string(providers.TokenSourceTrustedIssuer) {
 		t.Errorf("token_source = %v, want %q", e["token_source"], providers.TokenSourceTrustedIssuer)
 	}
-	if _, has := e["token_suffix"]; has {
+	if _, has := e["token_hash"]; has {
 		t.Error("the metadata-miss line must not carry token material (CodeQL go/clear-text-logging)")
 	}
 	if strings.Contains(buf.String(), token) {

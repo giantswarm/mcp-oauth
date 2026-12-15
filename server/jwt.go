@@ -360,7 +360,7 @@ func (s *Server) logSelfIssuedJWTAccepted(ctx context.Context, tokenString strin
 	s.Logger.Debug("Self-issued JWT access token validated",
 		"user_id", userInfo.ID,
 		claimJTI, jti,
-		"token_suffix", helpers.TokenSuffix(tokenString, 8))
+		"token_hash", helpers.HashForLogging(tokenString))
 
 	s.Auditor.LogEvent(ctx, security.Event{
 		Type:   security.EventSelfIssuedJWTAccepted,
@@ -386,7 +386,7 @@ func (s *Server) revokeSelfIssuedJWT(ctx context.Context, tokenString, clientID,
 		// suspicious (forged or expired). Treat as success per RFC 7009.
 		s.Logger.Debug("Self-issued JWT revocation: signature/parse failed",
 			logKeyError, err,
-			"token_suffix", helpers.TokenSuffix(tokenString, 8))
+			"token_hash", helpers.HashForLogging(tokenString))
 		return true, nil
 	}
 	jti, _ := claims[claimJTI].(string)
@@ -396,7 +396,7 @@ func (s *Server) revokeSelfIssuedJWT(ctx context.Context, tokenString, clientID,
 	expVal, _ := claims["exp"].(float64)
 	if jti == "" || expVal == 0 {
 		s.Logger.Debug("Self-issued JWT missing jti or exp during revocation",
-			"token_suffix", helpers.TokenSuffix(tokenString, 8))
+			"token_hash", helpers.HashForLogging(tokenString))
 		return true, nil
 	}
 	expiresAt := time.Unix(int64(expVal), 0).Add(time.Duration(s.Config.ClockSkewGracePeriod) * time.Second)
@@ -436,6 +436,6 @@ func (s *Server) revokeSelfIssuedJWT(ctx context.Context, tokenString, clientID,
 func (s *Server) logSelfIssuedJWTAuthFailure(ctx context.Context, reason, tokenString string) {
 	s.Logger.Debug("Self-issued JWT access token rejected",
 		logKeyReason, reason,
-		"token_suffix", helpers.TokenSuffix(tokenString, 8))
+		"token_hash", helpers.HashForLogging(tokenString))
 	s.Auditor.LogAuthFailure(ctx, "", "", "", reason)
 }
