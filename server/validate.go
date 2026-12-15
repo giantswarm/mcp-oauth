@@ -167,11 +167,10 @@ func (s *Server) storeLegacyRejection(ctx context.Context, accessToken string, s
 			_, _, _, err = store.CompareAndSwap(ctx, key, version, rejection.Replacement)
 		}
 	}
-	// The error is left out: a store error can name its key, here the access
-	// token. The storage span records it.
+	// Neither the error nor the key is logged: a store error can name its key,
+	// here the access token. The storage span records the error.
 	if err != nil && !storage.IsNotFoundError(err) {
-		s.Logger.Warn("Failed to drop a rejected provider refresh token for access key",
-			"token_suffix", helpers.TokenSuffix(accessToken, 8))
+		s.Logger.Warn("Failed to drop a rejected provider refresh token from an access token's provider token copy")
 	}
 }
 
