@@ -25,6 +25,7 @@ var providerRefreshFailures = []struct {
 	{"provider 503", &oauth2.RetrieveError{Response: &http.Response{StatusCode: http.StatusServiceUnavailable}}},
 	{"provider 429", &oauth2.RetrieveError{Response: &http.Response{StatusCode: http.StatusTooManyRequests}}},
 	{"provider timeout", context.DeadlineExceeded},
+	{"provider 400 temporarily_unavailable", &oauth2.RetrieveError{Response: &http.Response{StatusCode: http.StatusBadRequest}, ErrorCode: "temporarily_unavailable"}},
 }
 
 // loginWithStaleProviderToken logs in with a provider token inside the refresh
@@ -90,6 +91,44 @@ func TestServeToken_RefreshGrant_ProviderRejects(t *testing.T) {
 	require.Equal(t, constants.ErrorCodeInvalidGrant, body["error"])
 	require.Empty(t, w.Header().Get("Retry-After"))
 	require.Contains(t, e.logs.String(), "provider_refresh_failed")
+}
+
+// TestServeToken_RefreshGrant_ProviderRejects_CallsProviderOnce: once the
+// provider answered invalid_grant for the user's provider refresh token, a
+// client that keeps presenting its refresh token is answered 400
+// invalid_grant at once, without another provider call, until a new sign-in
+// stores a provider token that works.
+func TestServeToken_RefreshGrant_ProviderRejects_CallsProviderOnce(t *testing.T) {
+	e := newOutageEnv(t)
+	rt := e.loginWithStaleProviderToken(t)
+	var calls atomic.Int32
+	e.provider.RefreshTokenFunc = func(context.Context, string) (*oauth2.Token, error) {
+		calls.Add(1)
+		return nil, &oauth2.RetrieveError{Response: &http.Response{StatusCode: http.StatusBadRequest}, ErrorCode: "invalid_grant"}
+	}
+
+	for attempt := range 5 {
+		w := e.postToken(e.refreshForm(rt))
+		require.Equal(t, http.StatusBadRequest, w.Code, "attempt %d: %s", attempt, w.Body.String())
+		var body map[string]string
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		require.Equal(t, constants.ErrorCodeInvalidGrant, body["error"], "attempt %d", attempt)
+		require.Empty(t, w.Header().Get("Retry-After"), "attempt %d", attempt)
+	}
+	require.EqualValues(t, 1, calls.Load(), "only the first refresh grant reaches the provider")
+
+	// A new sign-in replaces the user's provider token; the client's refresh
+	// token works again with it.
+	e.provider.ExchangeCodeFunc = func(context.Context, string, string) (*oauth2.Token, error) {
+		return &oauth2.Token{
+			AccessToken: "provider-at-relogin", TokenType: "Bearer", RefreshToken: "provider-rt-relogin",
+			Expiry: time.Now().Add(time.Hour),
+		}, nil
+	}
+	e.login(t)
+	w := e.postToken(e.refreshForm(rt))
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	require.EqualValues(t, 1, calls.Load())
 }
 
 // TestServeTokenIntrospection_ProviderUnavailable: introspecting an opaque

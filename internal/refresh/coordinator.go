@@ -59,6 +59,13 @@ type Config[K fmt.Stringer, V any] struct {
 	// within the refresh deadline. Nil disables retries.
 	IsRetryableWriteError func(error) bool
 
+	// Rejected returns what replaces stored when err, its refresh request's
+	// failure, shows the request can never succeed, or nil when it can. The
+	// replacement is written only while the entry still holds the version
+	// the request was made from, so a value stored since then is never
+	// replaced. Nil leaves the entry unchanged on every failure.
+	Rejected func(stored V, err error) *Rejection[V]
+
 	// Usable reports whether stored can be returned without a refresh
 	// request: it changed since the caller observed it, or it does not
 	// expire soon. observed is the zero value when the caller saw nothing.
@@ -82,6 +89,16 @@ type Config[K fmt.Stringer, V any] struct {
 	// "key": give K a LogValue method when String exposes personal data.
 	// Nil discards them.
 	Logger *slog.Logger
+}
+
+// Rejection replaces a value whose refresh request can never succeed, so no
+// caller sends that request again.
+type Rejection[V any] struct {
+	// Replacement is stored in place of the refused value.
+	Replacement V
+
+	// Remove deletes the entry instead of storing Replacement.
+	Remove bool
 }
 
 // Coordinator serializes refresh requests per key in one process and,
@@ -260,9 +277,39 @@ func (c *Coordinator[K, V]) loadOrRefresh(ctx context.Context, key K, observed V
 
 	next, err := c.config.Refresh(refreshCtx, key, stored)
 	if err != nil {
+		c.storeRejection(refreshCtx, key, version, stored, err)
 		return zero, err
 	}
 	return c.storeRefreshResult(refreshCtx, key, version, next)
+}
+
+// storeRejection replaces a value whose refresh request failed for good, as
+// Rejected says, so no later caller, in this process or a replica, sends that
+// request again. A failed write is logged only: the caller's answer is the
+// refresh request's error either way.
+func (c *Coordinator[K, V]) storeRejection(ctx context.Context, key K, version string, stored V, refreshErr error) {
+	if c.config.Rejected == nil {
+		return
+	}
+	rejection := c.config.Rejected(stored, refreshErr)
+	if rejection == nil {
+		return
+	}
+	var replaced bool
+	var err error
+	if rejection.Remove {
+		replaced, err = c.config.Store.CompareAndDelete(ctx, key, version)
+	} else {
+		_, _, replaced, err = c.compareAndSwap(ctx, key, version, rejection.Replacement)
+	}
+	switch {
+	case err != nil:
+		c.config.Logger.Warn("Could not replace a refused value", "key", key, "error", err)
+	case replaced:
+		c.config.Logger.Debug("Replaced a refused value", "key", key, "removed", rejection.Remove)
+	default:
+		c.config.Logger.Debug("Kept a value stored since the refused refresh request", "key", key)
+	}
 }
 
 func (c *Coordinator[K, V]) storeRefreshResult(ctx context.Context, key K, version string, next V) (V, error) {

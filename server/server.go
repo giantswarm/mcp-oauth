@@ -106,6 +106,7 @@ type Server struct {
 	tokenPairs                    sync.Map                                // Maps client access token -> client refresh token for paired updates
 	tokenPairsByRefresh           sync.Map                                // Maps client refresh token -> client access token for pair cleanup
 	refreshGroup                  singleflight.Group                      // Deduplicates concurrent provider token refreshes per access token (legacy copy-per-token layout)
+	proactiveRefreshBackoff       proactiveRefreshBackoff                 // Pauses the proactive refresh of a provider token after it failed
 	providerRefreshOnce           sync.Once
 	providerRefreshCoordinator    *refresh.Coordinator[providerTokenKey, *oauth2.Token]
 	providerRefreshInitErr        error
