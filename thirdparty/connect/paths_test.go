@@ -15,6 +15,7 @@ import (
 
 	"github.com/giantswarm/mcp-oauth/providers"
 	"github.com/giantswarm/mcp-oauth/providers/mock"
+	"github.com/giantswarm/mcp-oauth/providers/oidc"
 	"github.com/giantswarm/mcp-oauth/security"
 	"github.com/giantswarm/mcp-oauth/storage/memory"
 	"github.com/giantswarm/mcp-oauth/thirdparty"
@@ -25,6 +26,7 @@ import (
 // authorization endpoint is below authorize.
 type fakeAuthorizationServer struct {
 	authorize string
+	issuer    string
 	exchanged atomic.Int32
 }
 
@@ -39,6 +41,11 @@ func (s *fakeAuthorizationServer) provider() *mock.Provider {
 	}
 	p.ValidateTokenFunc = func(context.Context, string) (*providers.UserInfo, error) {
 		return &providers.UserInfo{ID: "1234"}, nil
+	}
+	if s.issuer != "" {
+		p.AuthorizationServerMetadataFunc = func() oidc.DiscoveryDocument {
+			return oidc.DiscoveryDocument{Issuer: s.issuer, AuthorizationResponseIssParameterSupported: true}
+		}
 	}
 	return p
 }
@@ -55,7 +62,16 @@ type issuerFlow struct {
 	gitlab   *fakeAuthorizationServer
 }
 
+// newIssuerFlow builds the flow below issuer. GitHub's authorization server
+// metadata has githubIssuer and sets authorization_response_iss_parameter_supported
+// when githubIssuer is set; a registrationIssuer sets the deprecated
+// ClientRegistration.Issuer instead.
 func newIssuerFlow(t *testing.T, issuer, githubIssuer string) *issuerFlow {
+	t.Helper()
+	return newIssuerFlowWith(t, issuer, githubIssuer, "")
+}
+
+func newIssuerFlowWith(t *testing.T, issuer, githubIssuer, registrationIssuer string) *issuerFlow {
 	t.Helper()
 	root, err := security.GenerateKey()
 	require.NoError(t, err)
@@ -71,7 +87,7 @@ func newIssuerFlow(t *testing.T, issuer, githubIssuer string) *issuerFlow {
 	f := &issuerFlow{
 		issuer:   strings.TrimRight(issuer, "/"),
 		identity: &fakeIdentity{signedIn: owner},
-		github:   &fakeAuthorizationServer{authorize: "https://github.example/login/oauth/authorize"},
+		github:   &fakeAuthorizationServer{authorize: "https://github.example/login/oauth/authorize", issuer: githubIssuer},
 		gitlab:   &fakeAuthorizationServer{authorize: "https://gitlab.example/oauth/authorize"},
 		mux:      http.NewServeMux(),
 	}
@@ -83,7 +99,7 @@ func newIssuerFlow(t *testing.T, issuer, githubIssuer string) *issuerFlow {
 		Store:   store.ThirdPartyGrantStore(),
 		KeyRing: ring(security.ThirdPartyGrantKey),
 		ClientRegistrations: []thirdparty.ClientRegistration{
-			{Name: "github", Provider: f.github.provider(), DisplayName: "GitHub", Issuer: githubIssuer},
+			{Name: "github", Provider: f.github.provider(), DisplayName: "GitHub", Issuer: registrationIssuer},
 			{Name: "gitlab", Provider: f.gitlab.provider(), DisplayName: "GitLab"},
 		},
 		ConnectURL: f.flow.URL,
@@ -238,7 +254,7 @@ func TestHandle_RefusesAnAuthorizationResponseAtAnotherRegistrationsEndpoint(t *
 	require.Zero(t, f.gitlab.exchanged.Load())
 }
 
-func TestHandle_ChecksTheIssParameterOfARegistrationWithAnIssuer(t *testing.T) {
+func TestHandle_ChecksTheIssOfAnAuthorizationServerThatReturnsIt(t *testing.T) {
 	const githubIssuer = "https://github.example"
 	for name, tc := range map[string]struct {
 		response url.Values
@@ -268,9 +284,23 @@ func TestHandle_ChecksTheIssParameterOfARegistrationWithAnIssuer(t *testing.T) {
 	}
 }
 
-// A registration without an Issuer is not asked for iss: its authorization
-// server does not return it.
-func TestHandle_RegistrationWithoutAnIssuerNeedsNoIss(t *testing.T) {
+// The deprecated ClientRegistration.Issuer still sets the issuer iss must
+// carry, for a provider that does not report its authorization server's
+// metadata.
+func TestHandle_ChecksTheIssOfTheDeprecatedRegistrationIssuer(t *testing.T) {
+	f := newIssuerFlowWith(t, "https://skill-manager.example.com", "", "https://github.example")
+	b := newBrowser()
+	location := f.toAuthorization(t, b, "github")
+
+	rec := f.callback(b, "github", url.Values{"code": {"code"}, "state": {location.Query().Get("state")}})
+
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Zero(t, f.github.exchanged.Load())
+}
+
+// An authorization server whose metadata does not set
+// authorization_response_iss_parameter_supported is not asked for iss.
+func TestHandle_AuthorizationServerThatDoesNotReturnIssNeedsNoIss(t *testing.T) {
 	f := newIssuerFlow(t, "https://skill-manager.example.com", "")
 	b := newBrowser()
 	location := f.toAuthorization(t, b, "gitlab")

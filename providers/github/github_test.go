@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/giantswarm/mcp-oauth/providers"
 )
 
@@ -243,6 +245,22 @@ func TestProvider_Name(t *testing.T) {
 	if got := provider.Name(); got != "github" {
 		t.Errorf("Name() = %q, want %q", got, "github")
 	}
+}
+
+// The provider reports github.com's published metadata, which sets
+// authorization_response_iss_parameter_supported.
+func TestProvider_AuthorizationServerMetadata(t *testing.T) {
+	provider, err := NewProvider(&Config{
+		ClientID:     testClientID,
+		ClientSecret: testClientSecret,
+		RedirectURL:  testCallbackURL,
+	})
+	require.NoError(t, err)
+
+	metadata := providers.AuthorizationServerMetadataOf(provider)
+	require.Equal(t, "https://github.com/login/oauth", metadata.Issuer)
+	require.True(t, metadata.AuthorizationResponseIssParameterSupported)
+	require.Equal(t, "https://github.com/login/oauth/authorize", metadata.AuthorizationEndpoint)
 }
 
 func TestProvider_DefaultScopes(t *testing.T) {

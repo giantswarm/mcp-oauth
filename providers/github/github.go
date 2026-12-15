@@ -20,17 +20,16 @@ import (
 )
 
 // Compile-time check that Provider implements the providers.Provider interface.
-var _ providers.Provider = (*Provider)(nil)
+var _ providers.AuthorizationServerMetadataProvider = (*Provider)(nil)
 
 // providerName is the name returned by Provider.Name().
 const providerName = "github"
 
 // Issuer is the issuer identifier of github.com's OAuth authorization server
 // (RFC 8414 metadata at
-// https://github.com/.well-known/oauth-authorization-server/login/oauth). Its
-// metadata sets authorization_response_iss_parameter_supported, so set it as
-// thirdparty.ClientRegistration.Issuer: RFC 9207 section 2.4 requires the
-// client to check the iss parameter of its authorization responses.
+// https://github.com/.well-known/oauth-authorization-server/login/oauth),
+// which returns it as the iss parameter of its authorization responses: the
+// metadata sets authorization_response_iss_parameter_supported (RFC 9207).
 const Issuer = "https://github.com/login/oauth"
 
 // ErrRefreshNotSupported is returned when RefreshToken gets no refresh token.
@@ -220,6 +219,19 @@ func validateOrganizations(orgs []string) ([]string, error) {
 // Name returns the provider name.
 func (p *Provider) Name() string {
 	return providerName
+}
+
+// AuthorizationServerMetadata returns the metadata github.com publishes for
+// its authorization server, with the endpoints the provider sends requests to.
+func (p *Provider) AuthorizationServerMetadata() oidc.DiscoveryDocument {
+	return oidc.DiscoveryDocument{
+		Issuer:                        Issuer,
+		AuthorizationEndpoint:         p.Endpoint.AuthURL,
+		TokenEndpoint:                 p.Endpoint.TokenURL,
+		ResponseTypesSupported:        []string{"code"},
+		CodeChallengeMethodsSupported: []string{"S256"},
+		AuthorizationResponseIssParameterSupported: true,
+	}
 }
 
 // DefaultScopes returns a deep copy of the provider's configured default

@@ -10,6 +10,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/giantswarm/mcp-oauth/providers"
+	"github.com/giantswarm/mcp-oauth/providers/oidc"
 )
 
 // Provider is a mock implementation of the Provider interface for testing.
@@ -44,6 +45,12 @@ type Provider struct {
 
 	// IssuerURLFunc is called when IssuerURL() is invoked (for JWKSProvider interface)
 	IssuerURLFunc func() string
+
+	// AuthorizationServerMetadataFunc is called when
+	// AuthorizationServerMetadata() is invoked (for
+	// AuthorizationServerMetadataProvider). Nil reports no metadata, as for
+	// an authorization server the provider does not know.
+	AuthorizationServerMetadataFunc func() oidc.DiscoveryDocument
 
 	// CallCounts tracks how many times each method was called
 	CallCounts map[string]int
@@ -274,5 +281,20 @@ func (m *Provider) IssuerURL() string {
 	return fn()
 }
 
-// Verify Provider implements JWKSProvider interface at compile time
-var _ providers.JWKSProvider = (*Provider)(nil)
+// AuthorizationServerMetadata implements
+// providers.AuthorizationServerMetadataProvider.
+func (m *Provider) AuthorizationServerMetadata() oidc.DiscoveryDocument {
+	m.mu.Lock()
+	m.CallCounts["AuthorizationServerMetadata"]++
+	fn := m.AuthorizationServerMetadataFunc
+	m.mu.Unlock()
+	if fn == nil {
+		return oidc.DiscoveryDocument{}
+	}
+	return fn()
+}
+
+var (
+	_ providers.JWKSProvider                        = (*Provider)(nil)
+	_ providers.AuthorizationServerMetadataProvider = (*Provider)(nil)
+)

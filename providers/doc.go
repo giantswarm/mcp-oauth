@@ -18,10 +18,10 @@
 // # Implementations
 //
 // Implementations are provided in subpackages:
-//   - providers/google: Google OAuth 2.0 provider (implements JWKSProvider)
-//   - providers/github: GitHub OAuth provider
-//   - providers/dex: Dex OIDC provider (implements JWKSProvider, supports multiple connectors)
-//   - providers/mock: Mock provider for testing (implements JWKSProvider)
+//   - providers/google: Google OAuth 2.0 provider (implements JWKSProvider and AuthorizationServerMetadataProvider)
+//   - providers/github: GitHub OAuth provider (implements AuthorizationServerMetadataProvider)
+//   - providers/dex: Dex OIDC provider (implements JWKSProvider and AuthorizationServerMetadataProvider, supports multiple connectors)
+//   - providers/mock: Mock provider for testing (implements JWKSProvider and AuthorizationServerMetadataProvider)
 //   - providers/oidc: Generic OIDC discovery and validation utilities
 //
 // # Provider Capabilities
