@@ -94,7 +94,7 @@ type Config[K fmt.Stringer, V any] struct {
 // Rejection replaces a value whose refresh request can never succeed, so no
 // caller sends that request again.
 type Rejection[V any] struct {
-	// Replacement is stored in place of the refused value.
+	// Replacement is stored in place of the rejected value.
 	Replacement V
 
 	// Remove deletes the entry instead of storing Replacement.
@@ -304,11 +304,11 @@ func (c *Coordinator[K, V]) storeRejection(ctx context.Context, key K, version s
 	}
 	switch {
 	case err != nil:
-		c.config.Logger.Warn("Could not replace a refused value", "key", key, "error", err)
+		c.config.Logger.Warn("Could not replace a rejected value", "key", key, "error", err)
 	case replaced:
-		c.config.Logger.Debug("Replaced a refused value", "key", key, "removed", rejection.Remove)
+		c.config.Logger.Debug("Replaced a rejected value", "key", key, "removed", rejection.Remove)
 	default:
-		c.config.Logger.Debug("Kept a value stored since the refused refresh request", "key", key)
+		c.config.Logger.Debug("Kept a value stored since the rejected refresh request", "key", key)
 	}
 }
 
