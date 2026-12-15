@@ -56,7 +56,7 @@ func (s *Server) validateAndParseForwardedIDToken(ctx context.Context, tokenStri
 
 	s.Logger.Debug("JWT audience matches TrustedAudiences, validating via JWKS",
 		"matched_audience", matchedAudience,
-		"token_suffix", helpers.TokenSuffix(tokenString, 8))
+		"token_hash", helpers.HashForLogging(tokenString))
 
 	jwksProvider, ok := s.provider.(providers.JWKSProvider)
 	if !ok {
@@ -72,7 +72,7 @@ func (s *Server) validateAndParseForwardedIDToken(ctx context.Context, tokenStri
 	if expectedIssuer != "" {
 		s.Logger.Debug("Validating JWT issuer against provider",
 			"expected_issuer", expectedIssuer,
-			"token_suffix", helpers.TokenSuffix(tokenString, 8))
+			"token_hash", helpers.HashForLogging(tokenString))
 	}
 
 	idTokenClaims, err := oidc.ValidateIDToken(

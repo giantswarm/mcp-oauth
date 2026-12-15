@@ -170,7 +170,7 @@ func (s *Server) handleSharedProviderTokenError(ctx context.Context, err error, 
 	}
 	s.Logger.Warn(msg,
 		"user_id", userID, paramClientID, clientID, logKeyReason, err.Error(),
-		"token_suffix", helpers.TokenSuffix(refreshToken, 8))
+		"token_hash", helpers.HashForLogging(refreshToken))
 	s.Auditor.LogEvent(ctx, security.Event{
 		Type: security.EventAuthFailure, UserID: userID, ClientID: clientID,
 		Details: map[string]any{
@@ -209,7 +209,7 @@ func (s *Server) handleRefreshTokenError(ctx context.Context, err error, refresh
 	// again still meets reuse detection.
 	if errors.Is(err, storage.ErrTokenUndecryptable) {
 		s.Logger.Warn("Refresh token record cannot be decrypted - re-login required",
-			paramClientID, clientID, logKeyReason, err.Error(), "token_suffix", helpers.TokenSuffix(refreshToken, 8))
+			paramClientID, clientID, logKeyReason, err.Error(), "token_hash", helpers.HashForLogging(refreshToken))
 		s.Auditor.LogAuthFailure(ctx, "", clientID, "", "token_undecryptable")
 		return errInvalidGrant
 	}
@@ -223,7 +223,7 @@ func (s *Server) handleRefreshTokenError(ctx context.Context, err error, refresh
 
 	// Regular invalid token error
 	s.Logger.Debug("Refresh token validation failed",
-		logKeyReason, err.Error(), paramClientID, clientID, "token_suffix", helpers.TokenSuffix(refreshToken, 8))
+		logKeyReason, err.Error(), paramClientID, clientID, "token_hash", helpers.HashForLogging(refreshToken))
 	s.Auditor.LogAuthFailure(ctx, "", clientID, "", "invalid_refresh_token")
 	return errInvalidGrant
 }

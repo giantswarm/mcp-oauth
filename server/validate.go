@@ -206,13 +206,13 @@ func (s *Server) fireTokenRefreshHandler(ctx context.Context, accessToken string
 			metadataReadFailed = true
 			s.Logger.Warn("Dropping token refresh handler event: token metadata read failed",
 				logKeyError, err,
-				"token_suffix", helpers.TokenSuffix(accessToken, 8))
+				"token_hash", helpers.HashForLogging(accessToken))
 		}
 	}
 
 	if userID == "" || familyID == "" {
 		// Debug: an absent metadata record is an expected shape. The read-error
-		// case already logged at Warn above, with the token suffix.
+		// case already logged at Warn above, with the token hash.
 		s.Logger.Debug("Skipping token refresh handler: unattributable refresh event",
 			"has_user_id", userID != "",
 			"has_family_id", familyID != "",
@@ -274,7 +274,7 @@ func (s *Server) attemptProactiveRefresh(ctx context.Context, accessToken string
 		"expiry", storedToken.Expiry,
 		"time_until_expiry", timeUntilExpiry,
 		"refresh_threshold", refreshThreshold,
-		"token_suffix", helpers.TokenSuffix(accessToken, 8))
+		"token_hash", helpers.HashForLogging(accessToken))
 
 	// Refresh the provider token — coordinated through the per-user
 	// single-flight lock in the unified layout, direct in the legacy layout.
@@ -284,7 +284,7 @@ func (s *Server) attemptProactiveRefresh(ctx context.Context, accessToken string
 		s.proactiveRefreshPause.failed(storedToken, time.Now())
 		s.Logger.Warn("Proactive token refresh failed, falling back to validation",
 			logKeyError, err,
-			"token_suffix", helpers.TokenSuffix(accessToken, 8),
+			"token_hash", helpers.HashForLogging(accessToken),
 			"time_until_expiry", timeUntilExpiry,
 			"retry_in", proactiveRefreshRetryInterval)
 
@@ -305,7 +305,7 @@ func (s *Server) attemptProactiveRefresh(ctx context.Context, accessToken string
 	s.Logger.Debug("Token proactively refreshed",
 		"old_expiry", storedToken.Expiry,
 		"new_expiry", newProviderToken.Expiry,
-		"token_suffix", helpers.TokenSuffix(accessToken, 8))
+		"token_hash", helpers.HashForLogging(accessToken))
 
 	s.Auditor.LogEvent(ctx, security.Event{
 		Type: security.EventTokenProactivelyRefreshed,
@@ -555,7 +555,7 @@ func (s *Server) refreshExpiredProviderToken(ctx context.Context, accessToken st
 			"expiry", storedToken.Expiry,
 			"grace_period_seconds", s.Config.ClockSkewGracePeriod,
 			"refresh_error", res.err,
-			"token_suffix", helpers.TokenSuffix(accessToken, 8))
+			"token_hash", helpers.HashForLogging(accessToken))
 
 		s.Auditor.LogAuthFailure(ctx, "", "", "", "token_expired_locally")
 
@@ -565,7 +565,7 @@ func (s *Server) refreshExpiredProviderToken(ctx context.Context, accessToken st
 	s.Logger.Debug("Expired provider token refreshed during validation",
 		"old_expiry", storedToken.Expiry,
 		"new_expiry", res.token.Expiry,
-		"token_suffix", helpers.TokenSuffix(accessToken, 8))
+		"token_hash", helpers.HashForLogging(accessToken))
 	return res.token, nil
 }
 
@@ -603,7 +603,7 @@ func (s *Server) validateStoredToken(ctx context.Context, accessToken string) (*
 			s.Logger.Debug("Token expired locally",
 				"expiry", storedToken.Expiry,
 				"grace_period_seconds", s.Config.ClockSkewGracePeriod,
-				"token_suffix", helpers.TokenSuffix(accessToken, 8))
+				"token_hash", helpers.HashForLogging(accessToken))
 
 			s.Auditor.LogAuthFailure(ctx, "", "", "", "token_expired_locally")
 
@@ -678,7 +678,7 @@ func (s *Server) validateTokenAudience(ctx context.Context, accessToken string, 
 	if slices.ContainsFunc(accepted, func(resource string) bool { return resourcesMatch(metadata.Audience, resource) }) {
 		s.Logger.Debug("Token audience validation passed",
 			paramAudience, metadata.Audience,
-			"token_suffix", helpers.TokenSuffix(accessToken, 8))
+			"token_hash", helpers.HashForLogging(accessToken))
 		return nil
 	}
 
@@ -755,7 +755,7 @@ func (s *Server) logAudienceMismatch(ctx context.Context, accessToken string, me
 		s.Logger.Warn("Token audience mismatch - token not intended for this resource server",
 			"token_audience", metadata.Audience,
 			"server_identifier", expectedAudience,
-			"token_suffix", helpers.TokenSuffix(accessToken, 8),
+			"token_hash", helpers.HashForLogging(accessToken),
 			"user_id", metadata.UserID,
 			paramClientID, metadata.ClientID)
 	}

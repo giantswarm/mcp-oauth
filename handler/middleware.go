@@ -46,7 +46,7 @@ func (h *Handler) ValidateToken(next http.Handler) http.Handler {
 		if err := validateDPoPBinding(r, accessToken, metadata); err != nil {
 			var v dpopViolation
 			if errors.As(err, &v) {
-				h.logger.Warn(v.logMsg, "ip", clientIP, "token_suffix", accessToken[max(0, len(accessToken)-8):])
+				h.logger.Warn(v.logMsg, "ip", clientIP, "token_hash", helpers.HashForLogging(accessToken))
 				h.server.Auditor.LogAuthFailure(r.Context(), "", "", clientIP, v.auditReason)
 			}
 			h.writeUnauthorizedError(w, r, constants.ErrorCodeInvalidToken, err.Error())
