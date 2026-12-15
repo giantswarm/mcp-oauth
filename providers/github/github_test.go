@@ -247,9 +247,9 @@ func TestProvider_Name(t *testing.T) {
 	}
 }
 
-// github.com's metadata sets authorization_response_iss_parameter_supported,
-// so the provider reports the issuer its authorization responses carry.
-func TestProvider_AuthorizationResponseIssuer(t *testing.T) {
+// The provider reports github.com's published metadata, which sets
+// authorization_response_iss_parameter_supported.
+func TestProvider_AuthorizationServerMetadata(t *testing.T) {
 	provider, err := NewProvider(&Config{
 		ClientID:     testClientID,
 		ClientSecret: testClientSecret,
@@ -257,7 +257,10 @@ func TestProvider_AuthorizationResponseIssuer(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.Equal(t, "https://github.com/login/oauth", providers.AuthorizationResponseIssuerOf(provider))
+	metadata := providers.AuthorizationServerMetadataOf(provider)
+	require.Equal(t, "https://github.com/login/oauth", metadata.Issuer)
+	require.True(t, metadata.AuthorizationResponseIssParameterSupported)
+	require.Equal(t, "https://github.com/login/oauth/authorize", metadata.AuthorizationEndpoint)
 }
 
 func TestProvider_DefaultScopes(t *testing.T) {

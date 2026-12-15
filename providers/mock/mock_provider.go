@@ -10,6 +10,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/giantswarm/mcp-oauth/providers"
+	"github.com/giantswarm/mcp-oauth/providers/oidc"
 )
 
 // Provider is a mock implementation of the Provider interface for testing.
@@ -45,10 +46,11 @@ type Provider struct {
 	// IssuerURLFunc is called when IssuerURL() is invoked (for JWKSProvider interface)
 	IssuerURLFunc func() string
 
-	// AuthorizationResponseIssuerFunc is called when AuthorizationResponseIssuer()
-	// is invoked (for IssuerIdentificationProvider). Nil reports no issuer, as
-	// for an authorization server that does not return iss.
-	AuthorizationResponseIssuerFunc func() string
+	// AuthorizationServerMetadataFunc is called when
+	// AuthorizationServerMetadata() is invoked (for
+	// AuthorizationServerMetadataProvider). Nil reports no metadata, as for
+	// an authorization server the provider does not know.
+	AuthorizationServerMetadataFunc func() oidc.DiscoveryDocument
 
 	// CallCounts tracks how many times each method was called
 	CallCounts map[string]int
@@ -279,19 +281,20 @@ func (m *Provider) IssuerURL() string {
 	return fn()
 }
 
-// AuthorizationResponseIssuer implements providers.IssuerIdentificationProvider.
-func (m *Provider) AuthorizationResponseIssuer() string {
+// AuthorizationServerMetadata implements
+// providers.AuthorizationServerMetadataProvider.
+func (m *Provider) AuthorizationServerMetadata() oidc.DiscoveryDocument {
 	m.mu.Lock()
-	m.CallCounts["AuthorizationResponseIssuer"]++
-	fn := m.AuthorizationResponseIssuerFunc
+	m.CallCounts["AuthorizationServerMetadata"]++
+	fn := m.AuthorizationServerMetadataFunc
 	m.mu.Unlock()
 	if fn == nil {
-		return ""
+		return oidc.DiscoveryDocument{}
 	}
 	return fn()
 }
 
 var (
-	_ providers.JWKSProvider                 = (*Provider)(nil)
-	_ providers.IssuerIdentificationProvider = (*Provider)(nil)
+	_ providers.JWKSProvider                        = (*Provider)(nil)
+	_ providers.AuthorizationServerMetadataProvider = (*Provider)(nil)
 )

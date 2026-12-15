@@ -347,3 +347,18 @@ func (p *Provider) JWKSURI(_ context.Context) (string, error) {
 func (p *Provider) IssuerURL() string {
 	return googleIssuerURL
 }
+
+// AuthorizationServerMetadata returns the metadata Google publishes for its
+// authorization server, which sets authorization_response_iss_parameter_supported
+// (RFC 9207), with the endpoints the provider sends requests to.
+func (p *Provider) AuthorizationServerMetadata() oidc.DiscoveryDocument {
+	return oidc.DiscoveryDocument{
+		Issuer:                googleIssuerURL,
+		AuthorizationEndpoint: p.Endpoint.AuthURL,
+		TokenEndpoint:         p.Endpoint.TokenURL,
+		JWKSUri:               googleJWKSURI,
+		AuthorizationResponseIssParameterSupported: true,
+	}
+}
+
+var _ providers.AuthorizationServerMetadataProvider = (*Provider)(nil)

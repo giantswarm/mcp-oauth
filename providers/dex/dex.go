@@ -51,6 +51,9 @@ type Provider struct {
 	maxGroups       int
 	logger          *slog.Logger
 
+	// metadata is the discovery document read when the provider was built.
+	metadata oidc.DiscoveryDocument
+
 	// audienceResolver is Config.AudienceResolver. Nil means only the static
 	// Scopes set applies.
 	audienceResolver func() []string
@@ -205,6 +208,7 @@ func NewProvider(cfg *Config) (*Provider, error) {
 		},
 		discoveryClient: discoveryClient,
 		issuerURL:       cfg.IssuerURL,
+		metadata:        *doc,
 		connectorID:     cfg.ConnectorID,
 		httpClient:      httpClient,
 		requestTimeout:  requestTimeout,
@@ -719,3 +723,11 @@ func (p *Provider) JWKSURI(ctx context.Context) (string, error) {
 func (p *Provider) IssuerURL() string {
 	return p.issuerURL
 }
+
+// AuthorizationServerMetadata returns the discovery document read when the
+// provider was built.
+func (p *Provider) AuthorizationServerMetadata() oidc.DiscoveryDocument {
+	return p.metadata
+}
+
+var _ providers.AuthorizationServerMetadataProvider = (*Provider)(nil)

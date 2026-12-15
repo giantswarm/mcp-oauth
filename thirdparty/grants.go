@@ -13,6 +13,7 @@ import (
 	"github.com/giantswarm/mcp-oauth/internal/helpers"
 	"github.com/giantswarm/mcp-oauth/internal/refresh"
 	"github.com/giantswarm/mcp-oauth/providers"
+	"github.com/giantswarm/mcp-oauth/providers/oidc"
 	"github.com/giantswarm/mcp-oauth/security"
 	"github.com/giantswarm/mcp-oauth/thirdparty/internal/grantaudit"
 )
@@ -31,20 +32,20 @@ type ClientRegistration struct {
 	// Issuer is the authorization server's issuer identifier its
 	// authorization responses carry (RFC 9207).
 	//
-	// Deprecated: the provider reports it through
-	// providers.IssuerIdentificationProvider, as providers/github does. Set,
-	// it still takes the provider's place.
+	// Deprecated: the provider reports its authorization server's metadata
+	// through providers.AuthorizationServerMetadataProvider, as
+	// providers/github does. Set, it takes the place of that metadata, as an
+	// authorization server that returns iss.
 	Issuer string
 }
 
-// AuthorizationResponseIssuer returns the issuer identifier the iss parameter
-// of the authorization server's responses must carry (RFC 9207 section 2.4),
-// or "" when it returns none.
-func (r ClientRegistration) AuthorizationResponseIssuer() string {
+// AuthorizationServerMetadata returns the metadata (RFC 8414) of the
+// authorization server the registration's provider sends requests to.
+func (r ClientRegistration) AuthorizationServerMetadata() oidc.DiscoveryDocument {
 	if r.Issuer != "" {
-		return r.Issuer
+		return oidc.DiscoveryDocument{Issuer: r.Issuer, AuthorizationResponseIssParameterSupported: true}
 	}
-	return providers.AuthorizationResponseIssuerOf(r.Provider)
+	return providers.AuthorizationServerMetadataOf(r.Provider)
 }
 
 // GrantsConfig configures the grant lifecycle for one server.

@@ -15,6 +15,7 @@ import (
 
 	"github.com/giantswarm/mcp-oauth/providers"
 	"github.com/giantswarm/mcp-oauth/providers/mock"
+	"github.com/giantswarm/mcp-oauth/providers/oidc"
 	"github.com/giantswarm/mcp-oauth/security"
 	"github.com/giantswarm/mcp-oauth/storage/memory"
 	"github.com/giantswarm/mcp-oauth/thirdparty"
@@ -42,7 +43,9 @@ func (s *fakeAuthorizationServer) provider() *mock.Provider {
 		return &providers.UserInfo{ID: "1234"}, nil
 	}
 	if s.issuer != "" {
-		p.AuthorizationResponseIssuerFunc = func() string { return s.issuer }
+		p.AuthorizationServerMetadataFunc = func() oidc.DiscoveryDocument {
+			return oidc.DiscoveryDocument{Issuer: s.issuer, AuthorizationResponseIssParameterSupported: true}
+		}
 	}
 	return p
 }
@@ -60,8 +63,9 @@ type issuerFlow struct {
 }
 
 // newIssuerFlow builds the flow below issuer. GitHub's authorization server
-// identifies itself with githubIssuer when it is set; a registrationIssuer
-// sets the deprecated ClientRegistration.Issuer instead.
+// metadata has githubIssuer and sets authorization_response_iss_parameter_supported
+// when githubIssuer is set; a registrationIssuer sets the deprecated
+// ClientRegistration.Issuer instead.
 func newIssuerFlow(t *testing.T, issuer, githubIssuer string) *issuerFlow {
 	t.Helper()
 	return newIssuerFlowWith(t, issuer, githubIssuer, "")
@@ -250,7 +254,7 @@ func TestHandle_RefusesAnAuthorizationResponseAtAnotherRegistrationsEndpoint(t *
 	require.Zero(t, f.gitlab.exchanged.Load())
 }
 
-func TestHandle_ChecksTheIssOfAnAuthorizationServerThatIdentifiesItself(t *testing.T) {
+func TestHandle_ChecksTheIssOfAnAuthorizationServerThatReturnsIt(t *testing.T) {
 	const githubIssuer = "https://github.example"
 	for name, tc := range map[string]struct {
 		response url.Values
@@ -281,7 +285,8 @@ func TestHandle_ChecksTheIssOfAnAuthorizationServerThatIdentifiesItself(t *testi
 }
 
 // The deprecated ClientRegistration.Issuer still sets the issuer iss must
-// carry, for a provider that does not report it.
+// carry, for a provider that does not report its authorization server's
+// metadata.
 func TestHandle_ChecksTheIssOfTheDeprecatedRegistrationIssuer(t *testing.T) {
 	f := newIssuerFlowWith(t, "https://skill-manager.example.com", "", "https://github.example")
 	b := newBrowser()
@@ -293,9 +298,9 @@ func TestHandle_ChecksTheIssOfTheDeprecatedRegistrationIssuer(t *testing.T) {
 	require.Zero(t, f.github.exchanged.Load())
 }
 
-// An authorization server that does not identify itself is not asked for
-// iss: it does not return it.
-func TestHandle_AuthorizationServerThatDoesNotIdentifyItselfNeedsNoIss(t *testing.T) {
+// An authorization server whose metadata does not set
+// authorization_response_iss_parameter_supported is not asked for iss.
+func TestHandle_AuthorizationServerThatDoesNotReturnIssNeedsNoIss(t *testing.T) {
 	f := newIssuerFlow(t, "https://skill-manager.example.com", "")
 	b := newBrowser()
 	location := f.toAuthorization(t, b, "gitlab")

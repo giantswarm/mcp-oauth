@@ -503,9 +503,8 @@ func (c *Flow) RedirectionHandler(grants *thirdparty.Grants) http.Handler {
 // redirectionHandler serves the redirection endpoint of registration, or of
 // every client registration when it is "". The response is refused, before
 // its error or code is read, when it arrives at another registration's
-// endpoint (RFC 9700 section 4.4.2) or, from an authorization server that
-// identifies itself, when its iss parameter is not that issuer (RFC 9207
-// section 2.4).
+// endpoint (RFC 9700 section 4.4.2) or when its iss parameter does not match
+// the authorization server's metadata (RFC 9207 section 2.4).
 func (c *Flow) redirectionHandler(grants *thirdparty.Grants, registration string, _ *url.URL) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -555,9 +554,9 @@ func (c *Flow) redirectionHandler(grants *thirdparty.Grants, registration string
 
 // fromRegistration reports whether the authorization response in query
 // belongs to clientRegistration, and answers it when not: it must arrive at
-// that registration's redirection endpoint (RFC 9700 section 4.4.2) and, for
-// an authorization server that identifies itself, carry its issuer as iss
-// (RFC 9207 section 2.4).
+// that registration's redirection endpoint (RFC 9700 section 4.4.2) and its
+// iss parameter must match the authorization server's metadata (RFC 9207
+// section 2.4).
 func (c *Flow) fromRegistration(w http.ResponseWriter, r *http.Request, registration string, clientRegistration thirdparty.ClientRegistration, query url.Values) bool {
 	if !servedBy(registration, clientRegistration.Name) {
 		c.logger.WarnContext(r.Context(), "connect: authorization response at another client registration's redirection endpoint",
@@ -565,7 +564,7 @@ func (c *Flow) fromRegistration(w http.ResponseWriter, r *http.Request, registra
 		renderFailure(w, http.StatusBadRequest, "This authorization came back to the wrong address", "")
 		return false
 	}
-	if err := providers.VerifyAuthorizationResponseIssuer(clientRegistration.AuthorizationResponseIssuer(), query); err != nil {
+	if err := providers.VerifyAuthorizationResponseIssuer(clientRegistration.AuthorizationServerMetadata(), query); err != nil {
 		c.logger.WarnContext(r.Context(), "connect: authorization response from another issuer",
 			"client_registration", clientRegistration.Name, "has_iss", query.Has("iss"))
 		renderFailure(w, http.StatusBadRequest, "This authorization did not come from "+displayName(clientRegistration), "")

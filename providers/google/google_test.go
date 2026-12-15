@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 
 	"github.com/giantswarm/mcp-oauth/internal/testutil"
@@ -1102,4 +1103,19 @@ func TestProvider_AuthorizationURL_IdentityOnly(t *testing.T) {
 	if query.Has("prompt") {
 		t.Errorf("prompt = %q, want none", query.Get("prompt"))
 	}
+}
+
+// The provider reports Google's published metadata, which sets
+// authorization_response_iss_parameter_supported.
+func TestProvider_AuthorizationServerMetadata(t *testing.T) {
+	provider, err := NewProvider(&Config{
+		ClientID:     "test-client-id",
+		ClientSecret: "test-client-secret",
+		RedirectURL:  "https://example.com/callback",
+	})
+	require.NoError(t, err)
+
+	metadata := providers.AuthorizationServerMetadataOf(provider)
+	require.Equal(t, "https://accounts.google.com", metadata.Issuer)
+	require.True(t, metadata.AuthorizationResponseIssParameterSupported)
 }

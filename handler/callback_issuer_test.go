@@ -12,13 +12,14 @@ import (
 
 	"github.com/giantswarm/mcp-oauth/internal/testutil"
 	"github.com/giantswarm/mcp-oauth/providers/mock"
+	"github.com/giantswarm/mcp-oauth/providers/oidc"
 )
 
-// The callback of a provider whose authorization server identifies itself
-// (RFC 9207) uses the response only when its iss is that issuer: any other
-// response is refused before its error or code is used, and the client is not
-// redirected to.
-func TestHandler_ServeCallback_ChecksTheIssOfAnIdentityProviderThatIdentifiesItself(t *testing.T) {
+// The callback of a provider whose authorization server metadata sets
+// authorization_response_iss_parameter_supported (RFC 9207) uses the response
+// only when its iss is that issuer: any other response is refused before its
+// error or code is used, and the client is not redirected to.
+func TestHandler_ServeCallback_ChecksTheIssOfAnAuthorizationServerThatReturnsIt(t *testing.T) {
 	const providerIssuer = "https://idp.example/login/oauth"
 	for name, tc := range map[string]struct {
 		response url.Values
@@ -28,10 +29,13 @@ func TestHandler_ServeCallback_ChecksTheIssOfAnIdentityProviderThatIdentifiesIts
 		"missing iss":               {url.Values{"code": {"provider-auth-code"}}, http.StatusBadRequest},
 		"another issuer":            {url.Values{"code": {"provider-auth-code"}, "iss": {"https://attacker.example"}}, http.StatusBadRequest},
 		"error from another issuer": {url.Values{"error": {"access_denied"}, "iss": {"https://attacker.example"}}, http.StatusBadRequest},
+		"a repeated iss":            {url.Values{"code": {"provider-auth-code"}, "iss": {providerIssuer, "https://attacker.example"}}, http.StatusBadRequest},
 	} {
 		t.Run(name, func(t *testing.T) {
 			provider := mock.NewProvider()
-			provider.AuthorizationResponseIssuerFunc = func() string { return providerIssuer }
+			provider.AuthorizationServerMetadataFunc = func() oidc.DiscoveryDocument {
+				return oidc.DiscoveryDocument{Issuer: providerIssuer, AuthorizationResponseIssParameterSupported: true}
+			}
 			handler, store := setupTestHandlerWithProvider(t, provider)
 			defer store.Stop()
 			ctx := t.Context()

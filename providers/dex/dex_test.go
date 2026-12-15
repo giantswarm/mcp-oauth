@@ -142,6 +142,8 @@ type discoveryDocument struct {
 	ResponseTypesSupported        []string `json:"response_types_supported"`
 	GrantTypesSupported           []string `json:"grant_types_supported,omitempty"`
 	CodeChallengeMethodsSupported []string `json:"code_challenge_methods_supported,omitempty"`
+
+	AuthorizationResponseIssParameterSupported bool `json:"authorization_response_iss_parameter_supported,omitempty"`
 }
 
 type dexUserInfo struct {
@@ -179,6 +181,25 @@ func TestNewProvider(t *testing.T) {
 
 	if provider.Name() != "dex" {
 		t.Errorf("Name() = %q, want %q", provider.Name(), "dex")
+	}
+}
+
+// The provider reports the discovery document it read, so the iss check
+// follows what the Dex instance advertises.
+func TestAuthorizationServerMetadata(t *testing.T) {
+	for _, supported := range []bool{false, true} {
+		var cfg *mockDexConfig
+		server := setupMockDexServer(t, func(c *mockDexConfig) { cfg = c })
+		defer server.Close()
+		cfg.discoveryDoc.AuthorizationResponseIssParameterSupported = supported
+
+		provider, err := NewProvider(testConfig(server))
+		require.NoError(t, err)
+
+		metadata := providers.AuthorizationServerMetadataOf(provider)
+		require.Equal(t, server.URL, metadata.Issuer)
+		require.Equal(t, supported, metadata.AuthorizationResponseIssParameterSupported)
+		require.Equal(t, server.URL+"/auth", metadata.AuthorizationEndpoint)
 	}
 }
 
