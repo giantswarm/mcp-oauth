@@ -580,6 +580,15 @@ func (s *Server) resolveAuthorizationNonce(clientID, scope string, authOpts *pro
 // HandleProviderCallback handles the callback from the OAuth provider
 // Returns: (authorizationCode, clientState, error)
 // clientState is the original state parameter from the client for CSRF validation
+// VerifyAuthorizationResponseIssuer checks the iss parameter of an
+// authorization response the provider sent to the callback against the issuer
+// its authorization server identifies itself with (RFC 9207 section 2.4),
+// before the response's error or code is used. A provider whose authorization
+// server does not identify itself checks nothing.
+func (s *Server) VerifyAuthorizationResponseIssuer(response url.Values) error {
+	return providers.VerifyAuthorizationResponseIssuer(providers.AuthorizationResponseIssuerOf(s.provider), response)
+}
+
 func (s *Server) HandleProviderCallback(ctx context.Context, providerState, code string) (*storage.AuthorizationCode, string, error) {
 	result, err := s.completeProviderCallback(ctx, providerState, code, "", false)
 	if err != nil {

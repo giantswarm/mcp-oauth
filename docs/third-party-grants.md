@@ -73,11 +73,12 @@ have is `404`.
 5. The redirection endpoint checks `state`, then refuses a response that
    arrives at another registration's endpoint: one redirection endpoint per
    authorization server is the mix-up defense of
-   [RFC 9700 §4.4.2][mix-up]. For a registration with an `Issuer`, it also
-   refuses a response whose `iss` is missing or differs
-   ([RFC 9207 §2.4][iss]); set it for an authorization server whose metadata
-   sets `authorization_response_iss_parameter_supported`, such as github.com
-   (`github.Issuer`). Both checks run before the response's `error` or `code`
+   [RFC 9700 §4.4.2][mix-up]. When the provider's authorization server
+   identifies itself (`providers.IssuerIdentificationProvider`, implemented
+   by `providers/github`), it also refuses a response whose `iss` is missing
+   or differs ([RFC 9207 §2.4][iss]). The deprecated
+   `ClientRegistration.Issuer` still sets that issuer for a provider that does
+   not report it. Both checks run before the response's `error` or `code`
    is read. It then calls `ExchangeCode` with the verifier.
 6. Once the grant is saved, `Config.OnGrantSaved` is called with its key,
    so the server can resume what waits on it. Under MCP 2025-11-25 that is

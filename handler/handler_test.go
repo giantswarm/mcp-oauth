@@ -16,6 +16,7 @@ import (
 
 	oauth "github.com/giantswarm/mcp-oauth"
 	"github.com/giantswarm/mcp-oauth/internal/constants"
+	"github.com/giantswarm/mcp-oauth/providers"
 	"github.com/giantswarm/mcp-oauth/providers/mock"
 	"github.com/giantswarm/mcp-oauth/server"
 	"github.com/giantswarm/mcp-oauth/storage"
@@ -32,9 +33,13 @@ const (
 
 func setupTestHandler(t *testing.T) (*Handler, *memory.Store) {
 	t.Helper()
+	return setupTestHandlerWithProvider(t, mock.NewProvider())
+}
+
+func setupTestHandlerWithProvider(t *testing.T, provider providers.Provider) (*Handler, *memory.Store) {
+	t.Helper()
 
 	store := memory.New()
-	provider := mock.NewProvider()
 
 	config := &server.Config{
 		Issuer: testIssuer,

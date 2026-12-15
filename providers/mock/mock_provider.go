@@ -45,6 +45,11 @@ type Provider struct {
 	// IssuerURLFunc is called when IssuerURL() is invoked (for JWKSProvider interface)
 	IssuerURLFunc func() string
 
+	// AuthorizationResponseIssuerFunc is called when AuthorizationResponseIssuer()
+	// is invoked (for IssuerIdentificationProvider). Nil reports no issuer, as
+	// for an authorization server that does not return iss.
+	AuthorizationResponseIssuerFunc func() string
+
 	// CallCounts tracks how many times each method was called
 	CallCounts map[string]int
 
@@ -274,5 +279,19 @@ func (m *Provider) IssuerURL() string {
 	return fn()
 }
 
-// Verify Provider implements JWKSProvider interface at compile time
-var _ providers.JWKSProvider = (*Provider)(nil)
+// AuthorizationResponseIssuer implements providers.IssuerIdentificationProvider.
+func (m *Provider) AuthorizationResponseIssuer() string {
+	m.mu.Lock()
+	m.CallCounts["AuthorizationResponseIssuer"]++
+	fn := m.AuthorizationResponseIssuerFunc
+	m.mu.Unlock()
+	if fn == nil {
+		return ""
+	}
+	return fn()
+}
+
+var (
+	_ providers.JWKSProvider                 = (*Provider)(nil)
+	_ providers.IssuerIdentificationProvider = (*Provider)(nil)
+)

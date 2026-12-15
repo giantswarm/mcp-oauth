@@ -639,6 +639,15 @@ func (h *Handler) ServeCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := h.server.VerifyAuthorizationResponseIssuer(r.URL.Query()); err != nil {
+		h.logger.Warn("Callback rejected: authorization response from another issuer", "ip", clientIP, "has_iss", r.URL.Query().Has("iss"))
+		h.recordHTTPMetrics(r.Context(), endpointCallback, http.MethodGet, http.StatusBadRequest, startTime)
+		h.recordCallbackProcessed(r.Context(), "", false)
+		instrumentation.SetSpanError(span, "authorization response issuer")
+		h.writeError(w, constants.ErrorCodeInvalidRequest, "the authorization response did not come from the identity provider", http.StatusBadRequest)
+		return
+	}
+
 	if errorParam != "" {
 		h.cancelBrowserCallback(w, r, span, startTime, state, errorParam)
 		return
