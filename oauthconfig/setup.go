@@ -58,11 +58,15 @@ type Settings struct {
 type Runtime struct {
 	Server  *server.Server
 	Handler *handler.Handler
-	// ThirdPartyGrantStore keeps the server's third-party grants in the
-	// storage that holds its tokens: the same Valkey client, ACL user and key
-	// prefix, or the same process memory. Use it with thirdparty.NewGrants.
-	// It stays usable until cleanup runs.
-	ThirdPartyGrantStore thirdparty.GrantStore
+	store   grantStorage
+}
+
+// ThirdPartyGrantStore returns a store for the server's third-party grants in
+// the storage that holds its tokens: the same Valkey client, ACL user and key
+// prefix, or the same process memory. Use it with thirdparty.NewGrants. It
+// stays usable until cleanup runs.
+func (r *Runtime) ThirdPartyGrantStore() thirdparty.GrantStore {
+	return r.store.ThirdPartyGrantStore()
 }
 
 // grantStorage is a token store that also keeps third-party grants.
@@ -130,11 +134,7 @@ func Setup(settings Settings, options ...server.Option) (*Runtime, func(context.
 		})
 		return cleanupError
 	}
-	return &Runtime{
-		Server:               authorizationServer,
-		Handler:              handler.New(authorizationServer, logger),
-		ThirdPartyGrantStore: store.ThirdPartyGrantStore(),
-	}, cleanup, nil
+	return &Runtime{Server: authorizationServer, Handler: handler.New(authorizationServer, logger), store: store}, cleanup, nil
 }
 
 // applyRootCAs points the provider and the forwarded-token JWKS client at

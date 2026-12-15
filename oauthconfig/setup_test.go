@@ -223,10 +223,9 @@ func TestSetupThirdPartyGrantStoreInMemory(t *testing.T) {
 	runtime, cleanup, err := oauthconfig.Setup(resolvedGoogleSettings())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, cleanup(context.WithoutCancel(t.Context()))) })
-	require.NotNil(t, runtime.ThirdPartyGrantStore)
 	key := testGrantKey()
-	require.NoError(t, runtime.ThirdPartyGrantStore.Save(t.Context(), key, []byte("sealed"), time.Hour))
-	sealed, err := runtime.ThirdPartyGrantStore.Get(t.Context(), key)
+	require.NoError(t, runtime.ThirdPartyGrantStore().Save(t.Context(), key, []byte("sealed"), time.Hour))
+	sealed, err := runtime.ThirdPartyGrantStore().Get(t.Context(), key)
 	require.NoError(t, err)
 	require.Equal(t, []byte("sealed"), sealed)
 }
@@ -252,14 +251,14 @@ func TestSetupThirdPartyGrantStoreValkeyLive(t *testing.T) {
 	writer, reader, other := replica(prefix), replica(prefix), replica(prefix+"other:")
 	key := testGrantKey()
 	t.Cleanup(func() {
-		require.NoError(t, writer.ThirdPartyGrantStore.Delete(context.WithoutCancel(t.Context()), key))
+		require.NoError(t, writer.ThirdPartyGrantStore().Delete(context.WithoutCancel(t.Context()), key))
 	})
 
-	require.NoError(t, writer.ThirdPartyGrantStore.Save(t.Context(), key, []byte("sealed"), time.Hour))
-	sealed, err := reader.ThirdPartyGrantStore.Get(t.Context(), key)
+	require.NoError(t, writer.ThirdPartyGrantStore().Save(t.Context(), key, []byte("sealed"), time.Hour))
+	sealed, err := reader.ThirdPartyGrantStore().Get(t.Context(), key)
 	require.NoError(t, err, "a replica with the same key prefix reads the grant")
 	require.Equal(t, []byte("sealed"), sealed)
-	_, err = other.ThirdPartyGrantStore.Get(t.Context(), key)
+	_, err = other.ThirdPartyGrantStore().Get(t.Context(), key)
 	require.ErrorIs(t, err, thirdparty.ErrGrantNotFound, "a server with another key prefix does not")
 }
 
