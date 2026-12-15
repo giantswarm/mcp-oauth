@@ -1,8 +1,8 @@
 package server
 
-// Tests for a provider refresh token the provider refused for good
+// Tests for a provider refresh token the provider rejected for good
 // (invalid_grant), as Dex refuses one a newer sign-in of the same user and
-// client replaced. Only a new sign-in can fix it, so the refused refresh token
+// client replaced. Only a new sign-in can fix it, so the rejected refresh token
 // is sent to the provider once and never again: neither validation's
 // proactive or expired-token refresh, on any replica, nor a refresh grant
 // (see handler's TestServeToken_RefreshGrant_ProviderRejects_CallsProviderOnce).
@@ -66,7 +66,7 @@ func newRejectedTestStore(t *testing.T) *memory.Store {
 }
 
 // TestValidateToken_ProactiveRefreshRejected_CallsProviderOnce: validations of
-// a token inside the proactive threshold send the refused refresh token once.
+// a token inside the proactive threshold send the rejected refresh token once.
 // The access token keeps validating until it expires, on the replica that met
 // the refusal and on one that did not.
 func TestValidateToken_ProactiveRefreshRejected_CallsProviderOnce(t *testing.T) {
@@ -84,7 +84,7 @@ func TestValidateToken_ProactiveRefreshRejected_CallsProviderOnce(t *testing.T) 
 	require.Eventually(t, func() bool {
 		shared, err := store.GetUserProviderToken(ctx, refreshTestUserID)
 		return err == nil && shared.RefreshToken == ""
-	}, 5*time.Second, 5*time.Millisecond, "the refused refresh token must be dropped from the shared entry")
+	}, 5*time.Second, 5*time.Millisecond, "the rejected refresh token must be dropped from the shared entry")
 
 	for range 10 {
 		for _, replica := range []*Server{replicaA, replicaB} {
@@ -100,7 +100,7 @@ func TestValidateToken_ProactiveRefreshRejected_CallsProviderOnce(t *testing.T) 
 }
 
 // TestValidateToken_ExpiredRefreshRejected_CallsProviderOnce: validations of
-// a token past expiry send the refused refresh token once; the useless entry
+// a token past expiry send the rejected refresh token once; the useless entry
 // is removed and later validations fail without a provider call.
 func TestValidateToken_ExpiredRefreshRejected_CallsProviderOnce(t *testing.T) {
 	ctx := context.Background()
@@ -137,13 +137,13 @@ func TestRefreshUserProviderToken_RejectedThenSignIn(t *testing.T) {
 	_, err := srv.refreshUserProviderToken(ctx, refreshTestUserID, observed)
 	require.ErrorIs(t, err, providers.ErrRefreshTokenRejected)
 
-	retired, err := store.GetUserProviderToken(ctx, refreshTestUserID)
+	dropped, err := store.GetUserProviderToken(ctx, refreshTestUserID)
 	require.NoError(t, err)
 	for range 5 {
-		_, err = srv.refreshUserProviderToken(ctx, refreshTestUserID, retired)
+		_, err = srv.refreshUserProviderToken(ctx, refreshTestUserID, dropped)
 		require.ErrorIs(t, err, errProviderRefreshTokenMissing)
 		_, err = srv.refreshUserProviderToken(ctx, refreshTestUserID, observed)
-		require.ErrorIs(t, err, errProviderRefreshTokenMissing, "a retired entry is not a rotated one")
+		require.ErrorIs(t, err, errProviderRefreshTokenMissing, "an entry without a refresh token has not rotated")
 	}
 	require.EqualValues(t, 1, refusing.calls.Load())
 
@@ -157,7 +157,7 @@ func TestRefreshUserProviderToken_RejectedThenSignIn(t *testing.T) {
 }
 
 // TestValidateToken_ProactiveRefreshRejected_LegacyLayout: in the legacy
-// layout the access token's own provider token copy drops the refused refresh
+// layout the access token's own provider token copy drops the rejected refresh
 // token.
 func TestValidateToken_ProactiveRefreshRejected_LegacyLayout(t *testing.T) {
 	ctx := context.Background()
@@ -186,9 +186,13 @@ func TestValidateToken_ProactiveRefreshRejected_LegacyLayout(t *testing.T) {
 	require.Eventually(t, func() bool {
 		copied, err := mem.GetToken(ctx, rejectedTestAccessToken)
 		return err == nil && copied.RefreshToken == ""
-	}, 5*time.Second, 5*time.Millisecond, "the refused refresh token must be dropped from the access token's copy")
+	}, 5*time.Second, 5*time.Millisecond, "the rejected refresh token must be dropped from the access token's copy")
 
-	srv.proactiveRefreshBackoff = proactiveRefreshBackoff{}
+	rejected := &oauth2.Token{RefreshToken: "dex-rt"}
+	require.Eventually(t, func() bool {
+		return !srv.proactiveRefreshPause.due(rejected, time.Now())
+	}, 5*time.Second, 5*time.Millisecond, "the failed proactive refresh must be recorded")
+	srv.proactiveRefreshPause.succeeded(rejected)
 	for range 5 {
 		_, err := srv.ValidateToken(ctx, rejectedTestAccessToken)
 		require.NoError(t, err)
@@ -196,10 +200,54 @@ func TestValidateToken_ProactiveRefreshRejected_LegacyLayout(t *testing.T) {
 	require.EqualValues(t, 1, dex.calls.Load())
 }
 
-// TestValidateToken_ProactiveRefreshOutage_Backoff: a provider that does not
+// TestValidateToken_ProactiveRefreshRejected_LegacyLayoutKeepsRotation: in
+// the legacy layout a copy another replica rotated while the rejected request
+// was out is kept, not replaced by the copy without a refresh token.
+func TestValidateToken_ProactiveRefreshRejected_LegacyLayoutKeepsRotation(t *testing.T) {
+	ctx := context.Background()
+	mem := newRejectedTestStore(t)
+	store := legacyLayoutStore{
+		Combined: mem, RefreshTokenFamilyStore: mem, TokenRevocationStore: mem,
+		TokenFamilyRevocationStore: mem, TokenMetadataStore: mem, TokenMetadataGetter: mem,
+		ProviderRefreshLockStore: mem,
+	}
+	rotated := &oauth2.Token{
+		AccessToken: "dex-at-2", TokenType: "Bearer", RefreshToken: "dex-rt-2", Expiry: time.Now().Add(time.Hour),
+	}
+	refresh := func(context.Context, string) (*oauth2.Token, error) {
+		// Another replica rotated the copy with the same refresh token first.
+		if err := mem.SaveToken(ctx, rejectedTestAccessToken, rotated); err != nil {
+			return nil, err
+		}
+		return nil, dexInvalidGrant()
+	}
+	srv := newValidatingRefreshTestServer(t, store, refresh)
+
+	registerTestClient(t, mem, "test-client")
+	stored := &oauth2.Token{
+		AccessToken: "dex-at", TokenType: "Bearer", RefreshToken: "dex-rt", Expiry: time.Now().Add(2 * time.Minute),
+	}
+	require.NoError(t, mem.SaveToken(ctx, rejectedTestAccessToken, stored))
+	require.NoError(t, mem.SaveTokenMetadata(ctx, rejectedTestAccessToken, storage.TokenMetadata{
+		UserID: refreshTestUserID, ClientID: "test-client", TokenType: "access",
+		ExpiresAt: time.Now().Add(time.Hour), Audience: "https://auth.example.com",
+	}))
+
+	_, err := srv.ValidateToken(ctx, rejectedTestAccessToken)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		return !srv.proactiveRefreshPause.due(stored, time.Now())
+	}, 5*time.Second, 5*time.Millisecond, "the failed proactive refresh must be recorded")
+
+	copied, err := mem.GetToken(ctx, rejectedTestAccessToken)
+	require.NoError(t, err)
+	require.Equal(t, "dex-rt-2", copied.RefreshToken, "the rotated copy must be kept")
+}
+
+// TestValidateToken_ProactiveRefreshOutage_Pause: a provider that does not
 // answer the proactive refresh is asked again only after
 // proactiveRefreshRetryInterval, and keeps its refresh token.
-func TestValidateToken_ProactiveRefreshOutage_Backoff(t *testing.T) {
+func TestValidateToken_ProactiveRefreshOutage_Pause(t *testing.T) {
 	ctx := context.Background()
 	store := newRejectedTestStore(t)
 	dex := &refusingProvider{err: &oauth2.RetrieveError{Response: &http.Response{StatusCode: http.StatusServiceUnavailable}}}
@@ -212,7 +260,7 @@ func TestValidateToken_ProactiveRefreshOutage_Backoff(t *testing.T) {
 	_, err := srv.ValidateToken(ctx, rejectedTestAccessToken)
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
-		return !srv.proactiveRefreshBackoff.due(stored, time.Now())
+		return !srv.proactiveRefreshPause.due(stored, time.Now())
 	}, 5*time.Second, 5*time.Millisecond, "the failed proactive refresh must pause the next one")
 
 	for range 10 {
@@ -265,23 +313,23 @@ func TestRejectedProviderToken(t *testing.T) {
 	}
 }
 
-func TestProactiveRefreshBackoff(t *testing.T) {
-	var backoff proactiveRefreshBackoff
+func TestProactiveRefreshPause(t *testing.T) {
+	var pause proactiveRefreshPause
 	now := time.Now()
 	token := &oauth2.Token{RefreshToken: "rt-1"}
 	other := &oauth2.Token{RefreshToken: "rt-2"}
 
-	require.True(t, backoff.due(token, now))
-	backoff.failed(token, now)
-	require.False(t, backoff.due(token, now))
-	require.False(t, backoff.due(token, now.Add(proactiveRefreshRetryInterval-time.Second)))
-	require.True(t, backoff.due(token, now.Add(proactiveRefreshRetryInterval)))
-	require.True(t, backoff.due(other, now), "a rotated or new refresh token is due at once")
+	require.True(t, pause.due(token, now))
+	pause.failed(token, now)
+	require.False(t, pause.due(token, now))
+	require.False(t, pause.due(token, now.Add(proactiveRefreshRetryInterval-time.Second)))
+	require.True(t, pause.due(token, now.Add(proactiveRefreshRetryInterval)))
+	require.True(t, pause.due(other, now), "a rotated or new refresh token is due at once")
 
-	backoff.succeeded(token)
-	require.True(t, backoff.due(token, now))
+	pause.succeeded(token)
+	require.True(t, pause.due(token, now))
 
-	backoff.failed(token, now)
-	backoff.failed(other, now.Add(proactiveRefreshRetryInterval))
-	require.Len(t, backoff.until, 1, "a pause that is over is forgotten")
+	pause.failed(token, now)
+	pause.failed(other, now.Add(proactiveRefreshRetryInterval))
+	require.Len(t, pause.until, 1, "a pause that is over is forgotten")
 }

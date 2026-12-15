@@ -56,7 +56,7 @@ func (s *Server) providerRefreshLocker() (storage.ProviderRefreshLockStore, bool
 //     the one the caller observed. A sibling session refreshed in the
 //     meantime; the entry is the newest credential there is. An entry with
 //     no refresh token has not rotated: its refresh token was dropped after
-//     the provider refused it (rejectedProviderToken).
+//     the provider rejected it (rejectedProviderToken).
 //   - Write-back identity: the shared entry's expiry differs from the one the
 //     caller observed. Every winner write-back (and every login re-issue)
 //     stamps the provider's new expiry, so a changed expiry means the entry
@@ -185,13 +185,13 @@ func (s *Server) sendProviderRefreshRequest(ctx context.Context, _ providerToken
 }
 
 // errProviderRefreshTokenMissing means the stored provider token has no
-// refresh token: the provider issued none, or refused the last one for good
+// refresh token: the provider issued none, or rejected the last one for good
 // and rejectedProviderToken dropped it. Only a new sign-in stores a provider
 // token that can be refreshed again.
 var errProviderRefreshTokenMissing = errors.New("provider token has no refresh token, the user has to sign in again")
 
 // rejectedProviderToken is the coordinator's Rejected hook. A refresh token
-// the provider refused for good (isRefreshTokenRejected) is dropped from the
+// the provider rejected for good (isRefreshTokenRejected) is dropped from the
 // stored provider token, so no session of the user, on any replica, sends it
 // to the provider again: validation keeps using the access token until it
 // expires and skips the proactive refresh, and a refresh grant fails with
@@ -210,7 +210,7 @@ func rejectedProviderToken(stored *oauth2.Token, err error) *refresh.Rejection[*
 }
 
 // isRefreshTokenRejected reports whether a provider refresh failed because the
-// provider refused the refresh token for good: the in-tree providers return
+// provider rejected the refresh token for good: the in-tree providers return
 // providers.ErrRefreshTokenRejected, and a token endpoint error another
 // provider returns unclassified is classified here.
 func isRefreshTokenRejected(err error) bool {
@@ -219,9 +219,9 @@ func isRefreshTokenRejected(err error) bool {
 
 // withoutRefreshToken returns a copy of token without its refresh token.
 func withoutRefreshToken(token *oauth2.Token) *oauth2.Token {
-	retired := *token
-	retired.RefreshToken = ""
-	return &retired
+	copied := *token
+	copied.RefreshToken = ""
+	return &copied
 }
 
 // providerTokenKey names one provider token entry: the user's shared entry,
