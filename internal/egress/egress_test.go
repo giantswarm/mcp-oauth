@@ -219,7 +219,7 @@ func TestTransportDropsCredentialsWithoutCheckRedirect(t *testing.T) {
 	t.Cleanup(target.Close)
 	targetURL := localhostURL(t, target)
 
-	t.Run("cookie jar on a port change", func(t *testing.T) {
+	t.Run("cookies and trace propagation after leaving the first origin", func(t *testing.T) {
 		propagator := otel.GetTextMapPropagator()
 		otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
 		t.Cleanup(func() { otel.SetTextMapPropagator(propagator) })
@@ -230,32 +230,57 @@ func TestTransportDropsCredentialsWithoutCheckRedirect(t *testing.T) {
 		require.NoError(t, err)
 		ctx, parent := tracerProvider.Tracer("test").Start(baggage.ContextWithBaggage(t.Context(), privateBaggage), "outbound request")
 		defer parent.End()
-		firstHop := make(chan http.Header, 1)
+		originHeaders := make(chan http.Header, 3)
+		redirectHeaders := make(chan http.Header, 1)
+		returnURL := make(chan string, 1)
+		redirect := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			redirectHeaders <- request.Header.Clone()
+			http.Redirect(writer, request, <-returnURL, http.StatusFound)
+		}))
+		t.Cleanup(redirect.Close)
+		redirectURL := localhostURL(t, redirect)
 		origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			firstHop <- r.Header.Clone()
-			http.SetCookie(w, &http.Cookie{Name: "session", Value: "secret", HttpOnly: true, SameSite: http.SameSiteStrictMode}) //nolint:gosec // plain-http test server: a Secure cookie would never be sent
-			http.Redirect(w, r, targetURL+"/landing", http.StatusFound)
+			originHeaders <- r.Header.Clone()
+			switch r.URL.Path {
+			case "/login":
+				http.SetCookie(w, &http.Cookie{Name: "session", Value: "secret", HttpOnly: true, SameSite: http.SameSiteStrictMode}) //nolint:gosec // plain-http test server: a Secure cookie would never be sent
+				http.Redirect(w, r, "/continue", http.StatusFound)
+			case "/continue":
+				http.Redirect(w, r, redirectURL+"/landing", http.StatusFound)
+			case "/return":
+				w.WriteHeader(http.StatusOK)
+			default:
+				http.NotFound(w, r)
+			}
 		}))
 		t.Cleanup(origin.Close)
+		originURL := localhostURL(t, origin)
+		returnURL <- originURL + "/return"
 		jar, err := cookiejar.New(nil)
 		require.NoError(t, err)
 		client := guardedClient(listedLocalhost(nil))
 		client.Jar = jar
 
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, localhostURL(t, origin)+"/login", nil)
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, originURL+"/login", nil)
 		require.NoError(t, err)
 		resp, err := client.Do(request)
 		require.NoError(t, err)
 		require.NoError(t, resp.Body.Close())
-		firstHeaders := <-firstHop
-		require.NotEmpty(t, firstHeaders.Get("Traceparent"))
-		require.Equal(t, "visibility=internal", firstHeaders.Get("Baggage"))
-		redirectHeaders := <-received
-		require.Empty(t, redirectHeaders.Get("Cookie"))
-		require.Empty(t, redirectHeaders.Get("Traceparent"))
-		require.Empty(t, redirectHeaders.Get("Baggage"))
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		require.Len(t, originHeaders, 3)
+		require.Len(t, redirectHeaders, 1)
+		for range 2 {
+			headers := <-originHeaders
+			require.NotEmpty(t, headers.Get("Traceparent"))
+			require.Equal(t, "visibility=internal", headers.Get("Baggage"))
+		}
+		for _, headers := range []http.Header{<-redirectHeaders, <-originHeaders} {
+			require.Empty(t, headers.Get("Cookie"))
+			require.Empty(t, headers.Get("Traceparent"))
+			require.Empty(t, headers.Get("Baggage"))
+		}
 		spans := recorder.Ended()
-		require.Len(t, spans, 2)
+		require.Len(t, spans, 4)
 		for _, span := range spans {
 			require.Equal(t, parent.SpanContext(), span.Parent())
 		}

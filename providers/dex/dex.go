@@ -556,6 +556,9 @@ func (p *Provider) ExchangeCode(ctx context.Context, code string, verifier strin
 // ValidateToken validates an access token by calling Dex's userinfo endpoint.
 // It parses user information including groups claim if available.
 func (p *Provider) ValidateToken(ctx context.Context, accessToken string) (*providers.UserInfo, error) {
+	if accessToken == "" {
+		return nil, fmt.Errorf("access token is required")
+	}
 	ctx, cancel := providers.EnsureTimeout(ctx, p.requestTimeout)
 	defer cancel()
 
@@ -569,9 +572,6 @@ func (p *Provider) ValidateToken(ctx context.Context, accessToken string) (*prov
 		return nil, fmt.Errorf("userinfo endpoint not available in discovery document")
 	}
 
-	if accessToken == "" {
-		return nil, fmt.Errorf("access token is required")
-	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, doc.UserInfoEndpoint, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create userinfo request: %w", err)

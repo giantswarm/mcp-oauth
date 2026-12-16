@@ -14,7 +14,14 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/baggage"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/giantswarm/mcp-oauth/internal/privateaddr/privateaddrtest"
 	"github.com/giantswarm/mcp-oauth/internal/proxytunnel"
@@ -92,6 +99,8 @@ func TestSSRFProtectedTransport_AllowedPrivateHosts(t *testing.T) {
 // that CA configured.
 func TestFetchClientMetadata_AllowedPrivateHostsAndRootCAs(t *testing.T) {
 	srv := newTLSServerWithFreshCert(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Empty(t, r.Header.Get("Traceparent"))
+		assert.Empty(t, r.Header.Get("Baggage"))
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(ClientMetadata{
 			ClientID:                "https://" + r.Host + r.URL.Path,
@@ -110,7 +119,7 @@ func TestFetchClientMetadata_AllowedPrivateHostsAndRootCAs(t *testing.T) {
 	pool := x509.NewCertPool()
 	pool.AddCert(srv.Certificate())
 
-	fetch := func(t *testing.T, clientID string, cfg Config) (*ClientMetadata, error) {
+	fetch := func(t *testing.T, ctx context.Context, clientID string, cfg Config) (*ClientMetadata, error) {
 		t.Helper()
 		cfg.EnableClientIDMetadataDocuments = true
 		s := &Server{
@@ -119,12 +128,12 @@ func TestFetchClientMetadata_AllowedPrivateHostsAndRootCAs(t *testing.T) {
 			Instrumentation: testInstrumentation(t),
 			Auditor:         testAuditor(),
 		}
-		md, _, err := s.fetchClientMetadata(context.Background(), clientID)
+		md, _, err := s.fetchClientMetadata(ctx, clientID)
 		return md, err
 	}
 
 	t.Run("listed host resolving to loopback is refused", func(t *testing.T) {
-		_, err := fetch(t, byName, Config{
+		_, err := fetch(t, t.Context(), byName, Config{
 			AllowPrivateIPClientMetadataHosts: []string{"localhost"},
 			ClientMetadataRootCAs:             pool,
 		})
@@ -132,13 +141,13 @@ func TestFetchClientMetadata_AllowedPrivateHostsAndRootCAs(t *testing.T) {
 	})
 
 	t.Run("blanket without the pool fails certificate verification", func(t *testing.T) {
-		_, err := fetch(t, byName, Config{AllowPrivateIPClientMetadata: true})
+		_, err := fetch(t, t.Context(), byName, Config{AllowPrivateIPClientMetadata: true})
 		require.ErrorContains(t, err, "certificate")
 		require.NotContains(t, err.Error(), errPrivateIP)
 	})
 
 	t.Run("another private host is refused", func(t *testing.T) {
-		_, err := fetch(t, byIP, Config{
+		_, err := fetch(t, t.Context(), byIP, Config{
 			AllowPrivateIPClientMetadataHosts: []string{"localhost"},
 			ClientMetadataRootCAs:             pool,
 		})
@@ -146,12 +155,30 @@ func TestFetchClientMetadata_AllowedPrivateHostsAndRootCAs(t *testing.T) {
 	})
 
 	t.Run("global bool with the configured pool fetches any private host", func(t *testing.T) {
-		md, err := fetch(t, byIP, Config{
+		previousPropagator := otel.GetTextMapPropagator()
+		otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
+		t.Cleanup(func() { otel.SetTextMapPropagator(previousPropagator) })
+		recorder := tracetest.NewSpanRecorder()
+		tracerProvider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+		t.Cleanup(func() { require.NoError(t, tracerProvider.Shutdown(context.WithoutCancel(t.Context()))) })
+		requestBaggage, err := baggage.Parse("visibility=internal")
+		require.NoError(t, err)
+		ctx, parent := tracerProvider.Tracer("test").Start(baggage.ContextWithBaggage(t.Context(), requestBaggage), "metadata fetch")
+		defer parent.End()
+		md, err := fetch(t, ctx, byIP, Config{
 			AllowPrivateIPClientMetadata: true,
 			ClientMetadataRootCAs:        pool,
 		})
 		require.NoError(t, err)
 		require.Equal(t, "Private Host Client", md.ClientName)
+		var httpSpans []sdktrace.ReadOnlySpan
+		for _, span := range recorder.Ended() {
+			if span.SpanKind() == trace.SpanKindClient {
+				httpSpans = append(httpSpans, span)
+			}
+		}
+		require.Len(t, httpSpans, 1)
+		require.Equal(t, parent.SpanContext(), httpSpans[0].Parent())
 	})
 }
 

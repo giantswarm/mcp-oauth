@@ -211,10 +211,13 @@ covers a refresh-token rotation in `flows.go`.
 ### Outbound requests
 
 The default provider clients and the `outbound` guarded transport use
-OpenTelemetry HTTP instrumentation. This covers provider API calls, OIDC
+OpenTelemetry HTTP instrumentation. This covers provider API calls,
+including Dex UserInfo and Google's OAuth 2.0 v2 userinfo endpoint, OIDC
 discovery and JWKS, token exchange and revocation, ID-JAG, and Client ID
-Metadata Document fetches. Applications configure instrumentation for any
-HTTP clients they supply, such as `dex.Config.HTTPClient`.
+Metadata Document fetches. Explicitly supplied HTTP clients use the
+application's instrumentation policy. Revocation without an explicit HTTP
+client instruments a copy of `http.DefaultClient`, retaining its transport,
+timeout, cookie jar and redirect policy.
 
 Client spans use the parent span's tracer provider when available, or the
 global tracer provider otherwise. The `http.client.request.duration` histogram
@@ -226,6 +229,10 @@ The global propagator controls outgoing headers, including `traceparent`
 when W3C Trace Context is configured and the span context is valid. The
 guarded transport records local telemetry on allowed redirects and suppresses
 outgoing propagation after the redirect chain leaves the first origin.
+Client ID Metadata Document requests record local telemetry and suppress
+outgoing propagation from the first request because the client selects the
+destination. HTTP instrumentation emits spans and metrics. OAuth audit events
+and application logs are emitted separately.
 
 ### Trace Context
 

@@ -172,6 +172,9 @@ func schemeFrom(ctx context.Context) string {
 type Options struct {
 	Policy
 
+	// DisablePropagation disables automatic injection of telemetry headers.
+	DisablePropagation bool
+
 	// RootCAs is the pool destination certificates are verified against; nil
 	// uses the system pool.
 	RootCAs *x509.CertPool
@@ -193,8 +196,8 @@ type Transport struct {
 	// Base is the underlying transport, whose DialContext applies the policy.
 	Base *http.Transport
 
-	originalOriginTransport http.RoundTripper
-	crossOriginTransport    http.RoundTripper
+	initialOriginTransport      http.RoundTripper
+	transportWithoutPropagation http.RoundTripper
 
 	plainHTTP         privateaddr.HostSet
 	plainHTTPAnywhere bool
@@ -223,12 +226,17 @@ func NewTransport(opts Options) *Transport {
 	if opts.RootCAs != nil {
 		base.TLSClientConfig = &tls.Config{RootCAs: opts.RootCAs, MinVersion: tls.VersionTLS12}
 	}
+	transportWithoutPropagation := otelhttp.NewTransport(base, otelhttp.WithPropagators(propagation.NewCompositeTextMapPropagator()))
+	initialOriginTransport := transportWithoutPropagation
+	if !opts.DisablePropagation {
+		initialOriginTransport = otelhttp.NewTransport(base)
+	}
 	return &Transport{
-		Base:                    base,
-		originalOriginTransport: otelhttp.NewTransport(base),
-		crossOriginTransport:    otelhttp.NewTransport(base, otelhttp.WithPropagators(propagation.NewCompositeTextMapPropagator())),
-		plainHTTP:               privateaddr.NewHostSet(opts.PrivateHosts),
-		plainHTTPAnywhere:       opts.AllowPrivateAddresses,
+		Base:                        base,
+		initialOriginTransport:      initialOriginTransport,
+		transportWithoutPropagation: transportWithoutPropagation,
+		plainHTTP:                   privateaddr.NewHostSet(opts.PrivateHosts),
+		plainHTTPAnywhere:           opts.AllowPrivateAddresses,
 	}
 }
 
@@ -251,22 +259,22 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("%w: unsupported scheme %q", ErrRefusedDestination, req.URL.Scheme)
 	}
 	ctx := context.WithValue(req.Context(), schemeKey{}, req.URL.Scheme)
-	if !leftFirstOrigin(req) {
-		return t.originalOriginTransport.RoundTrip(req.WithContext(ctx))
+	if !redirectChainLeftOrigin(req) {
+		return t.initialOriginTransport.RoundTrip(req.WithContext(ctx))
 	}
 	if hasBody(req) {
 		closeBody(req)
 		return nil, errResendBody(req)
 	}
 	stripped := req.Clone(ctx)
-	stripCredentials(stripped.Header)
-	return t.crossOriginTransport.RoundTrip(stripped)
+	stripCrossOriginHeaders(stripped.Header)
+	return t.transportWithoutPropagation.RoundTrip(stripped)
 }
 
-// leftFirstOrigin reports whether req is a redirect and the chain that led to
+// redirectChainLeftOrigin reports whether req is a redirect and the chain that led to
 // it, req included, left the first request's origin. net/http links each
 // redirected request to the response that caused it.
-func leftFirstOrigin(req *http.Request) bool {
+func redirectChainLeftOrigin(req *http.Request) bool {
 	urls := []*url.URL{req.URL}
 	for r := req; r.Response != nil && r.Response.Request != nil; r = r.Response.Request {
 		urls = append(urls, r.Response.Request.URL)
@@ -288,8 +296,7 @@ func errResendBody(req *http.Request) error {
 	return fmt.Errorf("refusing to resend a %s request body on a redirect to another origin %q", req.Method, req.URL.Redacted())
 }
 
-// stripCredentials drops every header but keptAcrossOrigins.
-func stripCredentials(header http.Header) {
+func stripCrossOriginHeaders(header http.Header) {
 	for name := range header {
 		if !keptAcrossOrigins[http.CanonicalHeaderKey(name)] {
 			delete(header, name)
@@ -336,13 +343,13 @@ func CheckRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= maxRedirects {
 		return fmt.Errorf("stopped after %d redirects", maxRedirects)
 	}
-	if !leftFirstOrigin(req) {
+	if !redirectChainLeftOrigin(req) {
 		return nil
 	}
 	if hasBody(req) {
 		return errResendBody(req)
 	}
-	stripCredentials(req.Header)
+	stripCrossOriginHeaders(req.Header)
 	return nil
 }
 

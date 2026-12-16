@@ -168,8 +168,9 @@ func createSSRFProtectedTransport(allowPrivateIP bool, allowedPrivateHosts []str
 			CheckListed:           checkListed,
 			ProxyFor:              proxyFor,
 		},
-		RootCAs:     rootCAs,
-		DialTimeout: 5 * time.Second,
+		DisablePropagation: true,
+		RootCAs:            rootCAs,
+		DialTimeout:        5 * time.Second,
 	})
 }
 
