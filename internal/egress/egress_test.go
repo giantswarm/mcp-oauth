@@ -2,6 +2,7 @@ package egress_test
 
 import (
 	"bytes"
+	"context"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -12,6 +13,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/baggage"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/giantswarm/mcp-oauth/internal/egress"
 	"github.com/giantswarm/mcp-oauth/internal/privateaddr"
@@ -214,7 +220,19 @@ func TestTransportDropsCredentialsWithoutCheckRedirect(t *testing.T) {
 	targetURL := localhostURL(t, target)
 
 	t.Run("cookie jar on a port change", func(t *testing.T) {
+		propagator := otel.GetTextMapPropagator()
+		otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
+		t.Cleanup(func() { otel.SetTextMapPropagator(propagator) })
+		recorder := tracetest.NewSpanRecorder()
+		tracerProvider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+		t.Cleanup(func() { require.NoError(t, tracerProvider.Shutdown(context.WithoutCancel(t.Context()))) })
+		privateBaggage, err := baggage.Parse("visibility=internal")
+		require.NoError(t, err)
+		ctx, parent := tracerProvider.Tracer("test").Start(baggage.ContextWithBaggage(t.Context(), privateBaggage), "outbound request")
+		defer parent.End()
+		firstHop := make(chan http.Header, 1)
 		origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			firstHop <- r.Header.Clone()
 			http.SetCookie(w, &http.Cookie{Name: "session", Value: "secret", HttpOnly: true, SameSite: http.SameSiteStrictMode}) //nolint:gosec // plain-http test server: a Secure cookie would never be sent
 			http.Redirect(w, r, targetURL+"/landing", http.StatusFound)
 		}))
@@ -224,10 +242,23 @@ func TestTransportDropsCredentialsWithoutCheckRedirect(t *testing.T) {
 		client := guardedClient(listedLocalhost(nil))
 		client.Jar = jar
 
-		resp, err := client.Get(localhostURL(t, origin) + "/login")
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, localhostURL(t, origin)+"/login", nil)
+		require.NoError(t, err)
+		resp, err := client.Do(request)
 		require.NoError(t, err)
 		require.NoError(t, resp.Body.Close())
-		require.Empty(t, (<-received).Get("Cookie"))
+		firstHeaders := <-firstHop
+		require.NotEmpty(t, firstHeaders.Get("Traceparent"))
+		require.Equal(t, "visibility=internal", firstHeaders.Get("Baggage"))
+		redirectHeaders := <-received
+		require.Empty(t, redirectHeaders.Get("Cookie"))
+		require.Empty(t, redirectHeaders.Get("Traceparent"))
+		require.Empty(t, redirectHeaders.Get("Baggage"))
+		spans := recorder.Ended()
+		require.Len(t, spans, 2)
+		for _, span := range spans {
+			require.Equal(t, parent.SpanContext(), span.Parent())
+		}
 	})
 
 	t.Run("scheme change under the default redirect policy", func(t *testing.T) {

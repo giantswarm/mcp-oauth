@@ -13,11 +13,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/giantswarm/mcp-oauth/internal/traced"
-
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/giantswarm/mcp-oauth/internal/testutil"
+	"github.com/giantswarm/mcp-oauth/internal/traced"
 	"github.com/giantswarm/mcp-oauth/providers"
 	"github.com/giantswarm/mcp-oauth/providers/oidc"
 )
@@ -587,14 +589,21 @@ func TestValidateToken(t *testing.T) {
 	server := setupMockDexServer(t)
 	defer server.Close()
 
-	provider, err := NewProvider(testConfig(server))
+	recorder := tracetest.NewSpanRecorder()
+	tracerProvider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	t.Cleanup(func() { require.NoError(t, tracerProvider.Shutdown(context.WithoutCancel(t.Context()))) })
+	provider, err := NewProvider(testConfig(server, func(configuration *Config) {
+		client := *configuration.HTTPClient
+		client.Transport = otelhttp.NewTransport(client.Transport)
+		configuration.HTTPClient = &client
+	}))
 	if err != nil {
 		t.Fatalf("NewProvider() failed: %v", err)
 	}
 
-	ctx := context.Background()
-
+	ctx, parent := tracerProvider.Tracer("test").Start(t.Context(), "validate token")
 	userInfo, err := provider.ValidateToken(ctx, "test_token")
+	parent.End()
 	if err != nil {
 		t.Fatalf("ValidateToken() failed: %v", err)
 	}
@@ -602,6 +611,9 @@ func TestValidateToken(t *testing.T) {
 	if userInfo.ID != "user123" {
 		t.Errorf("ValidateToken() ID = %q, want %q", userInfo.ID, "user123")
 	}
+	spans := recorder.Ended()
+	require.Len(t, spans, 2)
+	require.Equal(t, parent.SpanContext(), spans[0].Parent())
 
 	if userInfo.Email != "user@example.com" {
 		t.Errorf("ValidateToken() Email = %q, want %q", userInfo.Email, "user@example.com")

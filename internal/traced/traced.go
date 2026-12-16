@@ -35,6 +35,13 @@ func Default() http.RoundTripper {
 	return otelhttp.NewTransport(processTransport{})
 }
 
+// DefaultClient instruments a copy of the process default client.
+func DefaultClient() *http.Client {
+	client := *http.DefaultClient
+	client.Transport = otelhttp.NewTransport(client.Transport)
+	return &client
+}
+
 type processTransport struct{}
 
 func (processTransport) RoundTrip(req *http.Request) (*http.Response, error) {

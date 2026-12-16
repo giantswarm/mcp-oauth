@@ -23,9 +23,9 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/giantswarm/mcp-oauth/internal/traced"
-
 	"code.dny.dev/ssrf"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel/propagation"
 
 	"github.com/giantswarm/mcp-oauth/internal/privateaddr"
 	"github.com/giantswarm/mcp-oauth/internal/proxytunnel"
@@ -193,8 +193,8 @@ type Transport struct {
 	// Base is the underlying transport, whose DialContext applies the policy.
 	Base *http.Transport
 
-	// traced sends through Base as client spans (internal/traced).
-	traced *traced.Transport
+	originalOriginTransport http.RoundTripper
+	crossOriginTransport    http.RoundTripper
 
 	plainHTTP         privateaddr.HostSet
 	plainHTTPAnywhere bool
@@ -224,10 +224,11 @@ func NewTransport(opts Options) *Transport {
 		base.TLSClientConfig = &tls.Config{RootCAs: opts.RootCAs, MinVersion: tls.VersionTLS12}
 	}
 	return &Transport{
-		Base:              base,
-		traced:            traced.New(base),
-		plainHTTP:         privateaddr.NewHostSet(opts.PrivateHosts),
-		plainHTTPAnywhere: opts.AllowPrivateAddresses,
+		Base:                    base,
+		originalOriginTransport: otelhttp.NewTransport(base),
+		crossOriginTransport:    otelhttp.NewTransport(base, otelhttp.WithPropagators(propagation.NewCompositeTextMapPropagator())),
+		plainHTTP:               privateaddr.NewHostSet(opts.PrivateHosts),
+		plainHTTPAnywhere:       opts.AllowPrivateAddresses,
 	}
 }
 
@@ -251,7 +252,7 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	ctx := context.WithValue(req.Context(), schemeKey{}, req.URL.Scheme)
 	if !leftFirstOrigin(req) {
-		return t.traced.RoundTrip(req.WithContext(ctx))
+		return t.originalOriginTransport.RoundTrip(req.WithContext(ctx))
 	}
 	if hasBody(req) {
 		closeBody(req)
@@ -259,7 +260,7 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	stripped := req.Clone(ctx)
 	stripCredentials(stripped.Header)
-	return t.traced.RoundTrip(stripped)
+	return t.crossOriginTransport.RoundTrip(stripped)
 }
 
 // leftFirstOrigin reports whether req is a redirect and the chain that led to

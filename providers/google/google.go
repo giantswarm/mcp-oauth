@@ -192,15 +192,15 @@ func (p *Provider) ValidateToken(ctx context.Context, accessToken string) (*prov
 	ctx, cancel := providers.EnsureTimeout(ctx, p.requestTimeout)
 	defer cancel()
 
-	// Create HTTP client with the token using oauth2.Config.Client
-	token := &oauth2.Token{
-		AccessToken: accessToken,
-		TokenType:   "Bearer",
+	if accessToken == "" {
+		return nil, fmt.Errorf("access token is required")
 	}
-	client := p.Client(ctx, token)
-
-	// Call Google's userinfo endpoint
-	resp, err := client.Get("https://www.googleapis.com/oauth2/v2/userinfo")
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://www.googleapis.com/oauth2/v2/userinfo", nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create userinfo request: %w", err)
+	}
+	(&oauth2.Token{AccessToken: accessToken}).SetAuthHeader(request)
+	resp, err := p.httpClient.Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get user info: %w", err)
 	}

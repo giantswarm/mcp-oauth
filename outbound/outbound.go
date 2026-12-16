@@ -124,7 +124,8 @@ func NewClient(opts Options, timeout time.Duration) (*http.Client, error) {
 // Same-origin redirects keep every header. The chain stops after 10
 // redirects. A redirect target goes through the same guard as the first
 // request, so a redirect to an internal address is refused like a direct
-// call.
+// call. The transport records telemetry for allowed redirects and suppresses
+// propagation after the chain leaves its first origin.
 func CheckRedirect(req *http.Request, via []*http.Request) error {
 	return egress.CheckRedirect(req, via)
 }

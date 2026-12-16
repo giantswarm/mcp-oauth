@@ -569,18 +569,15 @@ func (p *Provider) ValidateToken(ctx context.Context, accessToken string) (*prov
 		return nil, fmt.Errorf("userinfo endpoint not available in discovery document")
 	}
 
-	// Use custom HTTP client for tests (trusts test TLS certificates)
-	ctx = context.WithValue(ctx, oauth2.HTTPClient, p.httpClient)
-
-	// Create HTTP client with the token
-	token := &oauth2.Token{
-		AccessToken: accessToken,
-		TokenType:   "Bearer",
+	if accessToken == "" {
+		return nil, fmt.Errorf("access token is required")
 	}
-	client := p.Client(ctx, token)
-
-	// Call Dex's userinfo endpoint
-	resp, err := client.Get(doc.UserInfoEndpoint)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, doc.UserInfoEndpoint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create userinfo request: %w", err)
+	}
+	(&oauth2.Token{AccessToken: accessToken}).SetAuthHeader(request)
+	resp, err := p.httpClient.Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get user info: %w", err)
 	}
