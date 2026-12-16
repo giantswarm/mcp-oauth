@@ -1,6 +1,7 @@
 package oidc
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -91,4 +92,24 @@ func TestRevokeAtEndpoint_ErrorsOnNon200(t *testing.T) {
 
 func TestRevokeAtEndpoint_RejectsEmptyEndpoint(t *testing.T) {
 	require.Error(t, RevokeAtEndpoint(t.Context(), nil, "", "tok", "", ""))
+}
+
+func TestRevokeAtEndpointUsesDefaultClientRedirectPolicy(t *testing.T) {
+	redirectError := errors.New("redirect refused")
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/revoke" {
+			http.Redirect(writer, request, "/other", http.StatusTemporaryRedirect)
+			return
+		}
+		writer.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+	originalClient := http.DefaultClient
+	http.DefaultClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		return redirectError
+	}}
+	t.Cleanup(func() { http.DefaultClient = originalClient })
+
+	err := RevokeAtEndpoint(t.Context(), nil, server.URL+"/revoke", "test-token", "", "")
+	require.ErrorIs(t, err, redirectError)
 }

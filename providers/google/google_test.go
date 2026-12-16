@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"golang.org/x/oauth2"
 
 	"github.com/giantswarm/mcp-oauth/internal/testutil"
@@ -713,6 +716,10 @@ func TestProvider_ExchangeCode_WithPKCE(t *testing.T) {
 }
 
 func TestProvider_ValidateToken(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	tracerProvider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	t.Cleanup(func() { require.NoError(t, tracerProvider.Shutdown(context.WithoutCancel(t.Context()))) })
+
 	// Create mock Google userinfo endpoint
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Verify authorization header
@@ -741,17 +748,16 @@ func TestProvider_ValidateToken(t *testing.T) {
 		ClientID:     "test-client-id",
 		ClientSecret: "test-client-secret",
 		RedirectURL:  "https://example.com/callback",
+		HTTPClient:   &http.Client{Transport: otelhttp.NewTransport(&mockTransport{server: server})},
 	})
 	if err != nil {
 		t.Fatalf("NewProvider() error = %v", err)
 	}
 
-	// Override endpoint for testing
-	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, &http.Client{
-		Transport: &mockTransport{server: server},
-	})
-
+	ctx, parent := tracerProvider.Tracer("test").Start(t.Context(), "validate token")
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, &http.Client{Transport: &mockTransport{server: server}})
 	userInfo, err := provider.ValidateToken(ctx, "test-access-token")
+	parent.End()
 	if err != nil {
 		t.Fatalf("ValidateToken() error = %v", err)
 	}
@@ -771,6 +777,9 @@ func TestProvider_ValidateToken(t *testing.T) {
 	if userInfo.Name != "Test User" {
 		t.Errorf("Name = %q, want %q", userInfo.Name, "Test User")
 	}
+	spans := recorder.Ended()
+	require.Len(t, spans, 2)
+	require.Equal(t, parent.SpanContext(), spans[0].Parent())
 }
 
 func TestProvider_ValidateToken_InvalidToken(t *testing.T) {
@@ -784,16 +793,13 @@ func TestProvider_ValidateToken_InvalidToken(t *testing.T) {
 		ClientID:     "test-client-id",
 		ClientSecret: "test-client-secret",
 		RedirectURL:  "https://example.com/callback",
+		HTTPClient:   &http.Client{Transport: &mockTransport{server: server}},
 	})
 	if err != nil {
 		t.Fatalf("NewProvider() error = %v", err)
 	}
 
-	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, &http.Client{
-		Transport: &mockTransport{server: server},
-	})
-
-	_, err = provider.ValidateToken(ctx, "invalid-token")
+	_, err = provider.ValidateToken(t.Context(), "invalid-token")
 	if err == nil {
 		t.Error("ValidateToken() should return error for invalid token")
 	}
@@ -921,13 +927,13 @@ type mockTransport struct {
 	server *httptest.Server
 }
 
-func (m *mockTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	// Redirect userinfo requests to our test server
-	if strings.Contains(req.URL.String(), "googleapis.com/oauth2/v2/userinfo") {
+func (m *mockTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if strings.Contains(request.URL.String(), "googleapis.com/oauth2/v2/userinfo") {
 		testURL, _ := url.Parse(m.server.URL)
-		req.URL = testURL
+		request = request.Clone(request.Context())
+		request.URL = testURL
 	}
-	return http.DefaultTransport.RoundTrip(req)
+	return http.DefaultTransport.RoundTrip(request)
 }
 
 // revokeTransport is a custom http.RoundTripper that redirects revoke requests to our test server.

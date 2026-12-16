@@ -187,20 +187,20 @@ func (p *Provider) ExchangeCode(ctx context.Context, code string, verifier strin
 	return providers.ExchangeCodeWithPKCE(ctx, p, p.httpClient, code, verifier)
 }
 
-// ValidateToken validates an access token by calling Google's userinfo endpoint
+// ValidateToken validates an access token using Google's OAuth 2.0 v2 userinfo endpoint.
 func (p *Provider) ValidateToken(ctx context.Context, accessToken string) (*providers.UserInfo, error) {
+	if accessToken == "" {
+		return nil, fmt.Errorf("access token is required")
+	}
 	ctx, cancel := providers.EnsureTimeout(ctx, p.requestTimeout)
 	defer cancel()
 
-	// Create HTTP client with the token using oauth2.Config.Client
-	token := &oauth2.Token{
-		AccessToken: accessToken,
-		TokenType:   "Bearer",
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://www.googleapis.com/oauth2/v2/userinfo", nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create userinfo request: %w", err)
 	}
-	client := p.Client(ctx, token)
-
-	// Call Google's userinfo endpoint
-	resp, err := client.Get("https://www.googleapis.com/oauth2/v2/userinfo")
+	(&oauth2.Token{AccessToken: accessToken}).SetAuthHeader(request)
+	resp, err := p.httpClient.Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get user info: %w", err)
 	}

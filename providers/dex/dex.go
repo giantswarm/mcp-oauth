@@ -556,6 +556,9 @@ func (p *Provider) ExchangeCode(ctx context.Context, code string, verifier strin
 // ValidateToken validates an access token by calling Dex's userinfo endpoint.
 // It parses user information including groups claim if available.
 func (p *Provider) ValidateToken(ctx context.Context, accessToken string) (*providers.UserInfo, error) {
+	if accessToken == "" {
+		return nil, fmt.Errorf("access token is required")
+	}
 	ctx, cancel := providers.EnsureTimeout(ctx, p.requestTimeout)
 	defer cancel()
 
@@ -569,18 +572,12 @@ func (p *Provider) ValidateToken(ctx context.Context, accessToken string) (*prov
 		return nil, fmt.Errorf("userinfo endpoint not available in discovery document")
 	}
 
-	// Use custom HTTP client for tests (trusts test TLS certificates)
-	ctx = context.WithValue(ctx, oauth2.HTTPClient, p.httpClient)
-
-	// Create HTTP client with the token
-	token := &oauth2.Token{
-		AccessToken: accessToken,
-		TokenType:   "Bearer",
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, doc.UserInfoEndpoint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create userinfo request: %w", err)
 	}
-	client := p.Client(ctx, token)
-
-	// Call Dex's userinfo endpoint
-	resp, err := client.Get(doc.UserInfoEndpoint)
+	(&oauth2.Token{AccessToken: accessToken}).SetAuthHeader(request)
+	resp, err := p.httpClient.Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get user info: %w", err)
 	}

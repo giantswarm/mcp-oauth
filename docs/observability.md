@@ -210,22 +210,29 @@ covers a refresh-token rotation in `flows.go`.
 
 ### Outbound requests
 
-Every HTTP client the library builds sends its requests as OpenTelemetry
-client spans (otelhttp), children of the span in the request's context, and
-counts them in `http.client.request.duration` (`server.address`,
-`http.request.method`, `http.response.status_code`). That covers the
-provider calls (Dex, OIDC discovery, JWKS, token refresh and revocation, the
-Google and GitHub APIs), token exchange, ID-JAG, client metadata documents
-and the `outbound` package's guarded transport.
+The default provider clients and the `outbound` guarded transport use
+OpenTelemetry HTTP instrumentation. This covers provider API calls,
+including Dex UserInfo and Google's OAuth 2.0 v2 userinfo endpoint, OIDC
+discovery and JWKS, token exchange and revocation, ID-JAG, and Client ID
+Metadata Document fetches. Explicitly supplied HTTP clients use the
+application's instrumentation policy. Revocation without an explicit HTTP
+client instruments a copy of `http.DefaultClient`, retaining its transport,
+timeout, cookie jar and redirect policy.
 
-These spans and metrics go to the global OpenTelemetry providers (or the
-provider of the caller's span), not to the `instrumentation` pipeline: a
-service that installs an SDK globally gets them with no configuration, and
-one that does not pays only the no-op cost. A client the caller passes in
-(for example `dex.Config.HTTPClient`) is the caller's and is not wrapped; wrap
-it yourself if you want the same spans.
+Client spans use the parent span's tracer provider when available, or the
+global tracer provider otherwise. The `http.client.request.duration` histogram
+uses the global meter provider. The OAuth `instrumentation.Config` controls
+its own pipeline. Configure the application's OpenTelemetry SDK and sampler
+to control recording and export for outbound HTTP.
 
-`traceparent` is sent on these requests, as for any instrumented client.
+The global propagator controls outgoing headers, including `traceparent`
+when W3C Trace Context is configured and the span context is valid. The
+guarded transport records local telemetry on allowed redirects and suppresses
+outgoing propagation after the redirect chain leaves the first origin.
+Client ID Metadata Document requests record local telemetry and suppress
+outgoing propagation from the first request because the client selects the
+destination. HTTP instrumentation emits spans and metrics. OAuth audit events
+and application logs are emitted separately.
 
 ### Trace Context
 
