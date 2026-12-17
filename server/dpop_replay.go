@@ -14,8 +14,9 @@ const DefaultMemoryDPoPReplayCacheMaxEntries = 100000
 
 // ErrDPoPReplayCacheFull is returned by the in-memory replay cache when it
 // holds its maximum number of unexpired entries and cannot record a new JTI.
-// Callers reject the proof, as for any other cache error.
-var ErrDPoPReplayCacheFull = errors.New("dpop replay cache is full")
+// Callers reject the proof, as for any other cache error. The in-memory
+// assertion replay store (NewMemoryAssertionReplayStore) returns it too.
+var ErrDPoPReplayCacheFull = errors.New("replay cache is full")
 
 // DPoPReplayCache tracks seen DPoP proof JTIs to prevent replay attacks.
 // Implementations must be safe for concurrent use.

@@ -80,6 +80,10 @@ storage unavailable (HTTP 503) until entries expire. Every proof whose `jti` is
 longer than `server.DPoPMaxJTILength` (256 bytes) is rejected, whatever cache is
 in use.
 
+The resource-server middleware records a proof's JTI before the access token is
+validated, so every DPoP request counts toward the limit. Size the limit for the
+peak rate of DPoP requests over five minutes, or use a shared cache.
+
 ## Wiring the middleware
 
 Use `Handler.DPoPMiddleware()` (the method form). It reads the replay cache, nonce provider, and trusted proxy CIDRs from the server, so the issuance path and resource path always share the same cache instance:

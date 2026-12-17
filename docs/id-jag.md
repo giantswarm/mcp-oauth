@@ -103,7 +103,9 @@ The request fails with `invalid_grant` unless the ID-JAG:
   the client store's; Valkey supplies it automatically, including through
   `oauthconfig.Setup`. An explicit option takes precedence. Custom stores
   without that capability require an explicit shared replay store for replicas;
-  the in-memory fallback protects only one process.
+  the in-memory fallback protects only one process and holds at most
+  `server.DefaultMemoryDPoPReplayCacheMaxEntries` (100000) unexpired entries;
+  when it is full, an ID-JAG exchange answers HTTP 503 until entries expire.
 
 The access token's `aud` is the first resource in the claim; all identifiers are
 validated before that one-resource subset is selected (§4.4.1). The issued
