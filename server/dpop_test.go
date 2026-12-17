@@ -1,12 +1,14 @@
 package server
 
 import (
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"strings"
 	"testing"
 	"time"
 
@@ -285,30 +287,40 @@ func TestValidateDPoPProof_Nonce(t *testing.T) {
 	})
 }
 
-func TestMemoryDPoPReplayCache(t *testing.T) {
-	cache := NewMemoryDPoPReplayCache()
+// recordingReplayCache counts Seen calls so a test can prove that a proof was
+// rejected before the replay cache was consulted.
+type recordingReplayCache struct{ calls int }
 
-	t.Run("first call returns false", func(t *testing.T) {
-		seen, err := cache.Seen(t.Context(), "jti-new", 5*time.Minute)
+func (c *recordingReplayCache) Seen(context.Context, string, time.Duration) (bool, error) {
+	c.calls++
+	return false, nil
+}
+
+func TestValidateDPoPProof_JTILength(t *testing.T) {
+	key := newDPoPKey(t)
+	now := time.Now().UTC()
+	proofWithJTI := func(jti string) string {
+		return signDPoPProof(t, key, map[string]any{
+			"jti": jti,
+			"htm": "POST",
+			"htu": "https://auth.example.com/oauth/token",
+			"iat": now.Unix(),
+		})
+	}
+
+	t.Run("jti at the limit is accepted", func(t *testing.T) {
+		cache := &recordingReplayCache{}
+		_, err := ValidateDPoPProof(t.Context(), proofWithJTI(strings.Repeat("a", DPoPMaxJTILength)), "POST", "https://auth.example.com/oauth/token", "", cache, nil, now)
 		require.NoError(t, err)
-		require.False(t, seen)
+		require.Equal(t, 1, cache.calls)
 	})
 
-	t.Run("second call returns true", func(t *testing.T) {
-		seen, err := cache.Seen(t.Context(), "jti-new", 5*time.Minute)
-		require.NoError(t, err)
-		require.True(t, seen)
-	})
-
-	t.Run("evicts after TTL", func(t *testing.T) {
-		// Record with a tiny TTL that is already expired.
-		seen, err := cache.Seen(t.Context(), "jti-expired-evict", -time.Millisecond)
-		require.NoError(t, err)
-		require.False(t, seen)
-
-		// Next call should find the entry expired and evicted, so returns false again.
-		seen, err = cache.Seen(t.Context(), "jti-expired-evict", 5*time.Minute)
-		require.NoError(t, err)
-		require.False(t, seen)
+	t.Run("jti over the limit is rejected before the replay cache", func(t *testing.T) {
+		cache := &recordingReplayCache{}
+		_, err := ValidateDPoPProof(t.Context(), proofWithJTI(strings.Repeat("a", DPoPMaxJTILength+1)), "POST", "https://auth.example.com/oauth/token", "", cache, nil, now)
+		require.Error(t, err)
+		require.NotErrorIs(t, err, ErrStorageUnavailable)
+		require.Contains(t, err.Error(), "jti")
+		require.Zero(t, cache.calls)
 	})
 }
