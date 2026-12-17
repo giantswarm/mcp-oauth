@@ -14,8 +14,7 @@ const DefaultMemoryDPoPReplayCacheMaxEntries = 100000
 
 // ErrDPoPReplayCacheFull is returned by the in-memory replay cache when it
 // holds its maximum number of unexpired entries and cannot record a new JTI.
-// Callers reject the proof, as for any other cache error. The in-memory
-// assertion replay store (NewMemoryAssertionReplayStore) returns it too.
+// Callers reject the proof, as for any other cache error.
 var ErrDPoPReplayCacheFull = errors.New("replay cache is full")
 
 // DPoPReplayCache tracks seen DPoP proof JTIs to prevent replay attacks.
@@ -52,6 +51,10 @@ func NewMemoryDPoPReplayCacheWithLimit(maxEntries int) DPoPReplayCache {
 	if maxEntries <= 0 {
 		maxEntries = DefaultMemoryDPoPReplayCacheMaxEntries
 	}
+	return newMemoryReplayCache(maxEntries)
+}
+
+func newMemoryReplayCache(maxEntries int) *memoryDPoPReplayCache {
 	return &memoryDPoPReplayCache{
 		entries:    make(map[string]time.Time),
 		maxEntries: maxEntries,

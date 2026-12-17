@@ -144,10 +144,7 @@ Audit events contain a specific failure reason without assertion contents.
 
 Server construction uses the token store's replay capability, then the client
 store's. Valkey supplies it automatically, including through `oauthconfig.Setup`.
-With in-memory storage, the default protects one process only and holds at most
-`server.DefaultMemoryDPoPReplayCacheMaxEntries` (100000) unexpired assertions;
-when it is full, client authentication with an assertion answers HTTP 503 until
-entries expire. Custom stores
+With in-memory storage, the default protects one process only. Custom stores
 without that capability must supply a shared `AssertionReplayStore`
 through `WithAssertionReplayStore` when running multiple replicas; an
 explicit option takes precedence over storage selection.

@@ -58,17 +58,27 @@ func TestMemoryDPoPReplayCache_MaxEntries(t *testing.T) {
 		require.True(t, seen)
 	})
 
-	t.Run("expired entries free capacity", func(t *testing.T) {
-		cache := NewMemoryDPoPReplayCacheWithLimit(2)
-		for _, jti := range []string{"a", "b"} {
-			_, err := cache.Seen(t.Context(), jti, -time.Millisecond)
-			require.NoError(t, err)
-		}
+	t.Run("expired entries are evicted before the limit is checked", func(t *testing.T) {
+		cache := NewMemoryDPoPReplayCacheWithLimit(1)
+		_, err := cache.Seen(t.Context(), "a", -time.Millisecond)
+		require.NoError(t, err)
 
-		seen, err := cache.Seen(t.Context(), "c", 5*time.Minute)
+		seen, err := cache.Seen(t.Context(), "b", 5*time.Minute)
 		require.NoError(t, err)
 		require.False(t, seen)
+
+		_, err = cache.Seen(t.Context(), "c", 5*time.Minute)
+		require.ErrorIs(t, err, ErrDPoPReplayCacheFull)
 	})
+}
+
+func TestMemoryAssertionReplayStore_NoEntryLimit(t *testing.T) {
+	store := NewMemoryAssertionReplayStore()
+	for i := range DefaultMemoryDPoPReplayCacheMaxEntries + 1 {
+		seen, err := store.Seen(t.Context(), fmt.Sprintf("assertion-%d", i), 5*time.Minute)
+		require.NoError(t, err)
+		require.False(t, seen)
+	}
 }
 
 // TestMemoryDPoPReplayCache_Scale guards against a Seen call whose cost grows
