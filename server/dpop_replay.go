@@ -3,19 +3,9 @@ package server
 import (
 	"container/heap"
 	"context"
-	"errors"
 	"sync"
 	"time"
 )
-
-// DefaultMemoryDPoPReplayCacheMaxEntries is the entry limit of the cache that
-// NewMemoryDPoPReplayCache returns.
-const DefaultMemoryDPoPReplayCacheMaxEntries = 100000
-
-// ErrDPoPReplayCacheFull is returned by the in-memory replay cache when it
-// holds its maximum number of unexpired entries and cannot record a new JTI.
-// Callers reject the proof, as for any other cache error.
-var ErrDPoPReplayCacheFull = errors.New("replay cache is full")
 
 // DPoPReplayCache tracks seen DPoP proof JTIs to prevent replay attacks.
 // Implementations must be safe for concurrent use.
@@ -30,35 +20,15 @@ type DPoPReplayCache interface {
 // The map answers lookups; the min-heap orders entries by expiry so that each
 // Seen call evicts only the entries that have expired.
 type memoryDPoPReplayCache struct {
-	mu         sync.Mutex
-	entries    map[string]time.Time // jti -> expiry
-	expiries   replayExpiryHeap
-	maxEntries int
+	mu       sync.Mutex
+	entries  map[string]time.Time // jti -> expiry
+	expiries replayExpiryHeap
 }
 
-// NewMemoryDPoPReplayCache returns an in-memory replay cache that holds at
-// most DefaultMemoryDPoPReplayCacheMaxEntries unexpired entries.
+// NewMemoryDPoPReplayCache returns an in-memory replay cache.
 // Expired entries are evicted lazily on each Seen call.
 func NewMemoryDPoPReplayCache() DPoPReplayCache {
-	return NewMemoryDPoPReplayCacheWithLimit(DefaultMemoryDPoPReplayCacheMaxEntries)
-}
-
-// NewMemoryDPoPReplayCacheWithLimit returns an in-memory replay cache that
-// holds at most maxEntries unexpired entries. When the cache is full, Seen
-// returns ErrDPoPReplayCacheFull for a new JTI. A maxEntries of zero or less
-// selects DefaultMemoryDPoPReplayCacheMaxEntries.
-func NewMemoryDPoPReplayCacheWithLimit(maxEntries int) DPoPReplayCache {
-	if maxEntries <= 0 {
-		maxEntries = DefaultMemoryDPoPReplayCacheMaxEntries
-	}
-	return newMemoryReplayCache(maxEntries)
-}
-
-func newMemoryReplayCache(maxEntries int) *memoryDPoPReplayCache {
-	return &memoryDPoPReplayCache{
-		entries:    make(map[string]time.Time),
-		maxEntries: maxEntries,
-	}
+	return &memoryDPoPReplayCache{entries: make(map[string]time.Time)}
 }
 
 func (c *memoryDPoPReplayCache) Seen(_ context.Context, jti string, ttl time.Duration) (bool, error) {
@@ -71,9 +41,6 @@ func (c *memoryDPoPReplayCache) Seen(_ context.Context, jti string, ttl time.Dur
 	// Every entry left in the map expires after now.
 	if _, ok := c.entries[jti]; ok {
 		return true, nil
-	}
-	if len(c.entries) >= c.maxEntries {
-		return false, ErrDPoPReplayCacheFull
 	}
 	exp := now.Add(ttl)
 	c.entries[jti] = exp

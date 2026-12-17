@@ -73,16 +73,10 @@ and `flowStore` are the application's configured stores.
 `NewMemoryDPoPReplayCache()` is the default. A shared cache is required for
 multi-pod deployments to prevent per-pod replay protection.
 
-The in-memory cache holds at most `server.DefaultMemoryDPoPReplayCacheMaxEntries`
-(100000) unexpired proof JTIs; `server.NewMemoryDPoPReplayCacheWithLimit(n)` sets
-another limit. When the cache is full, a proof with a new JTI is rejected as
-storage unavailable (HTTP 503) until entries expire. Every proof whose `jti` is
-longer than `server.DPoPMaxJTILength` (256 bytes) is rejected, whatever cache is
-in use.
-
-The resource-server middleware records a proof's JTI before the access token is
-validated, so every DPoP request counts toward the limit. Size the limit for the
-peak rate of DPoP requests over five minutes, or use a shared cache.
+A proof whose `jti` is longer than 256 bytes is rejected, whatever cache is in
+use. The in-memory cache keeps each JTI for five minutes, so its memory grows
+with the request rate; put a rate limit in front of DPoP endpoints, or use a
+shared cache.
 
 ## Wiring the middleware
 

@@ -310,14 +310,14 @@ func TestValidateDPoPProof_JTILength(t *testing.T) {
 
 	t.Run("jti at the limit is accepted", func(t *testing.T) {
 		cache := &recordingReplayCache{}
-		_, err := ValidateDPoPProof(t.Context(), proofWithJTI(strings.Repeat("a", DPoPMaxJTILength)), "POST", "https://auth.example.com/oauth/token", "", cache, nil, now)
+		_, err := ValidateDPoPProof(t.Context(), proofWithJTI(strings.Repeat("a", dpopMaxJTILength)), "POST", "https://auth.example.com/oauth/token", "", cache, nil, now)
 		require.NoError(t, err)
 		require.Equal(t, 1, cache.calls)
 	})
 
 	t.Run("jti over the limit is rejected before the replay cache", func(t *testing.T) {
 		cache := &recordingReplayCache{}
-		_, err := ValidateDPoPProof(t.Context(), proofWithJTI(strings.Repeat("a", DPoPMaxJTILength+1)), "POST", "https://auth.example.com/oauth/token", "", cache, nil, now)
+		_, err := ValidateDPoPProof(t.Context(), proofWithJTI(strings.Repeat("a", dpopMaxJTILength+1)), "POST", "https://auth.example.com/oauth/token", "", cache, nil, now)
 		require.Error(t, err)
 		require.NotErrorIs(t, err, ErrStorageUnavailable)
 		require.Contains(t, err.Error(), "jti")

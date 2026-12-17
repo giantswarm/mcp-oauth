@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"math"
 	"time"
 )
 
@@ -13,10 +12,10 @@ type AssertionReplayStore interface {
 	Seen(context.Context, string, time.Duration) (bool, error)
 }
 
-// NewMemoryAssertionReplayStore returns a process-local store with no entry
-// limit. Replicas must share a store to prevent cross-replica replay.
+// NewMemoryAssertionReplayStore returns a process-local store.
+// Replicas must share a store to prevent cross-replica replay.
 func NewMemoryAssertionReplayStore() AssertionReplayStore {
-	return newMemoryReplayCache(math.MaxInt)
+	return NewMemoryDPoPReplayCache()
 }
 
 // WithAssertionReplayStore sets the shared assertion replay store.
