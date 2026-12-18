@@ -14,6 +14,7 @@ import (
 	"github.com/giantswarm/mcp-oauth/providers"
 	"github.com/giantswarm/mcp-oauth/providers/mock"
 	"github.com/giantswarm/mcp-oauth/security"
+	"github.com/giantswarm/mcp-oauth/server"
 	"github.com/giantswarm/mcp-oauth/thirdparty"
 )
 
@@ -98,4 +99,24 @@ func TestRegisterThirdPartyGrants_RefusesIncompleteSettings(t *testing.T) {
 		ResourceName: "toolchain-manager", Clients: []oauthconfig.ThirdPartyClient{{Name: "github", NewProvider: newProvider}},
 	})
 	require.ErrorContains(t, err, "is required for third-party grants")
+}
+
+func TestRegisterThirdPartyGrants_RefusesARuntimeWithoutAuthorizationServer(t *testing.T) {
+	authorizationServerOffEnv(t)
+	t.Setenv("OAUTH_ENCRYPTION_KEY", validKeyB64)
+	settings, err := oauthconfig.SettingsFromEnv()
+	require.NoError(t, err)
+	runtime, cleanup, err := oauthconfig.Setup(settings)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, cleanup(context.WithoutCancel(t.Context()))) })
+
+	_, err = runtime.RegisterThirdPartyGrants(http.NewServeMux(), oauthconfig.ThirdPartyGrantsSettings{
+		ResourceName: "toolchain-manager",
+		Clients: []oauthconfig.ThirdPartyClient{{
+			Name:        "github",
+			NewProvider: func(string) (providers.Provider, error) { return mock.NewProvider(), nil },
+		}},
+	})
+
+	require.ErrorIs(t, err, server.ErrAuthorizationServerDisabled)
 }
