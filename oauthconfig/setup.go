@@ -59,6 +59,8 @@ type Runtime struct {
 	Server  *server.Server
 	Handler *handler.Handler
 	store   grantStorage
+	issuer  string
+	logger  *slog.Logger
 }
 
 // ThirdPartyGrantStore returns a store for the server's third-party grants in
@@ -134,7 +136,7 @@ func Setup(settings Settings, options ...server.Option) (*Runtime, func(context.
 		})
 		return cleanupError
 	}
-	return &Runtime{Server: authorizationServer, Handler: handler.New(authorizationServer, logger), store: store}, cleanup, nil
+	return &Runtime{Server: authorizationServer, Handler: handler.New(authorizationServer, logger), store: store, issuer: serverConfig.Issuer, logger: logger}, cleanup, nil
 }
 
 // applyRootCAs points the provider and the forwarded-token JWKS client at

@@ -289,6 +289,20 @@ func (g *Grants) DeleteInvalid(ctx context.Context, key GrantKey, accessToken st
 	return deleted, err
 }
 
+// TokenRejected is the answer to the third-party resource server refusing
+// accessToken of a verified owner and registered client with invalid_token
+// (RFC 6750 section 3.1). It deletes the grant while it still holds
+// accessToken, as DeleteInvalid does, and returns an
+// *AuthorizationRequiredError with a new connect URL, so the caller asks the
+// owner to authorize this server again. A grant refreshed or replaced since is
+// kept: the owner is still asked, since the refused call does not retry.
+func (g *Grants) TokenRejected(ctx context.Context, key GrantKey, accessToken string) error {
+	if _, err := g.DeleteInvalid(ctx, key, accessToken); err != nil {
+		return err
+	}
+	return g.authorizationRequired(key)
+}
+
 // grantRevoker is a provider that can revoke a whole grant, not only one
 // token, such as providers/github.
 type grantRevoker interface {
