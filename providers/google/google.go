@@ -362,3 +362,11 @@ func (p *Provider) AuthorizationServerMetadata() oidc.DiscoveryDocument {
 }
 
 var _ providers.AuthorizationServerMetadataProvider = (*Provider)(nil)
+
+var _ providers.OAuthClientProvider = (*Provider)(nil)
+
+// OAuthClientID returns the client_id the provider sends to its
+// authorization server.
+func (p *Provider) OAuthClientID() string {
+	return p.ClientID
+}

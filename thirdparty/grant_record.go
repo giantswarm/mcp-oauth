@@ -29,6 +29,10 @@ func (key grantKey) LogValue() slog.Value {
 type grantCredentials struct {
 	AccountID string       `json:"account_id"`
 	Token     oauth2.Token `json:"token"`
+	// ClientID is the client_id the grant was issued to, when the
+	// registration's provider reports it. A record written before it was
+	// recorded has none and takes the client_id at its next refresh.
+	ClientID string `json:"client_id,omitempty"`
 }
 
 type grantRecord struct {

@@ -22,6 +22,8 @@ import (
 // Compile-time check that Provider implements the providers.Provider interface.
 var _ providers.AuthorizationServerMetadataProvider = (*Provider)(nil)
 
+var _ providers.OAuthClientProvider = (*Provider)(nil)
+
 // providerName is the name returned by Provider.Name().
 const providerName = "github"
 
@@ -581,4 +583,10 @@ func (p *Provider) GetProviderToken(accessToken string) *oauth2.Token {
 		AccessToken: accessToken,
 		TokenType:   "Bearer",
 	}
+}
+
+// OAuthClientID returns the client_id the provider sends to its
+// authorization server.
+func (p *Provider) OAuthClientID() string {
+	return p.ClientID
 }
