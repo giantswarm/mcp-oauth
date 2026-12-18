@@ -52,11 +52,27 @@ way:
 | `<issuer>/connect/<registration>` | the connect URL |
 | `<issuer>/connect/<registration>/callback` | the registration's redirection endpoint ([RFC 6749 §3.1.2][redirection]) |
 
-Create the flow first, build each provider with `Flow.RedirectURL` of its
-registration (and register that URL at the third party, such as a GitHub App's
-callback URL), create `Grants` with `ConnectURL: flow.URL`, then mount the flow
-with `Flow.Handle(mux, grants)`. A path for a registration `Grants` does not
-have is `404`.
+`oauthconfig.Runtime.RegisterThirdPartyGrants` does all of this in one call
+on the runtime's issuer, identity and token storage, with the key rings from
+`OAUTH_ENCRYPTION_KEY`:
+
+```go
+grants, err := runtime.RegisterThirdPartyGrants(mux, oauthconfig.ThirdPartyGrantsSettings{
+	ResourceName: "toolchain-manager",
+	Clients: []oauthconfig.ThirdPartyClient{{
+		Name: "github", DisplayName: "GitHub",
+		NewProvider: func(redirectURL string) (providers.Provider, error) {
+			return github.NewProvider(&github.Config{ClientID: id, ClientSecret: secret, RedirectURL: redirectURL})
+		},
+	}},
+})
+```
+
+Register each client's redirection endpoint at the third party, such as a
+GitHub App's callback URL. Wired by hand, create the flow first, build each
+provider with `Flow.RedirectURL` of its registration, create `Grants` with
+`ConnectURL: flow.URL`, then mount the flow with `Flow.Handle(mux, grants)`.
+A path for a registration `Grants` does not have is `404`.
 
 1. `connect.Flow.URL` is the `ConnectURL` builder of `GrantsConfig`. It
    returns the registration's connect URL with a link carrying the owner and
@@ -126,6 +142,10 @@ next `Token` returns `AuthorizationRequiredError`. A grant refreshed or saved
 since the token was read is kept, so a late `invalid_token` never deletes the
 grant that replaced it. It does not call the provider, which needs a valid
 token to revoke a grant.
+
+`Grants.TokenRejected` is `DeleteInvalid` followed by the answer the caller
+gives: an `AuthorizationRequiredError` with a new connect URL, so the person
+is asked to authorize this server again.
 
 A server that serves its own connect flow sets `ConnectURL` itself. Its
 connect URL must verify the same authenticated issuer and subject that

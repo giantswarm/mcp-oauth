@@ -1,12 +1,20 @@
 package oauthconfig_test
 
 import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/mcp-oauth/oauthconfig"
+	"github.com/giantswarm/mcp-oauth/providers"
+	"github.com/giantswarm/mcp-oauth/providers/mock"
 	"github.com/giantswarm/mcp-oauth/security"
+	"github.com/giantswarm/mcp-oauth/thirdparty"
 )
 
 func TestNewThirdPartyGrantKeyRingFromEnv(t *testing.T) {
@@ -30,4 +38,64 @@ func TestNewThirdPartyGrantKeyRingFromEnv(t *testing.T) {
 	fileRing, err := oauthconfig.NewThirdPartyGrantKeyRingFromEnvWithPrefix("TEST_GRANT_")
 	require.NoError(t, err)
 	require.Equal(t, ring.ActiveKID(), fileRing.ActiveKID())
+}
+
+func TestRegisterThirdPartyGrants_ServesTheConnectFlowAndAsksForAMissingGrant(t *testing.T) {
+	t.Setenv("OAUTH_ENCRYPTION_KEY", validKeyB64)
+	t.Setenv("OAUTH_ENCRYPTION_KEY_FILE", "")
+	runtime, cleanup, err := oauthconfig.Setup(resolvedGoogleSettings())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, cleanup(context.Background())) })
+
+	var redirectURL string
+	mux := http.NewServeMux()
+	grants, err := runtime.RegisterThirdPartyGrants(mux, oauthconfig.ThirdPartyGrantsSettings{
+		ResourceName: "toolchain-manager",
+		Clients: []oauthconfig.ThirdPartyClient{{
+			Name: "github", DisplayName: "GitHub",
+			NewProvider: func(u string) (providers.Provider, error) {
+				redirectURL = u
+				return mock.NewProvider(), nil
+			},
+		}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "https://auth.example.test/connect/github/callback", redirectURL)
+
+	key := thirdparty.GrantKey{Owner: providers.SubjectIdentifier{Issuer: "https://dex.example.test", Subject: "jane"}, Client: "github"}
+	_, err = grants.Token(t.Context(), key)
+	required, ok := errors.AsType[*thirdparty.AuthorizationRequiredError](err)
+	require.True(t, ok, "got %v", err)
+	require.True(t, strings.HasPrefix(required.ConnectURL, "https://auth.example.test/connect/github?link="), required.ConnectURL)
+
+	connectPage := httptest.NewRecorder()
+	mux.ServeHTTP(connectPage, httptest.NewRequest(http.MethodGet, required.ConnectURL, nil))
+	require.NotEqual(t, http.StatusNotFound, connectPage.Code, "the connect URL is served on mux")
+}
+
+func TestRegisterThirdPartyGrants_RefusesIncompleteSettings(t *testing.T) {
+	t.Setenv("OAUTH_ENCRYPTION_KEY", validKeyB64)
+	t.Setenv("OAUTH_ENCRYPTION_KEY_FILE", "")
+	runtime, cleanup, err := oauthconfig.Setup(resolvedGoogleSettings())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, cleanup(context.Background())) })
+	newProvider := func(string) (providers.Provider, error) { return mock.NewProvider(), nil }
+
+	for name, settings := range map[string]oauthconfig.ThirdPartyGrantsSettings{
+		"no client":          {ResourceName: "toolchain-manager"},
+		"no provider":        {ResourceName: "toolchain-manager", Clients: []oauthconfig.ThirdPartyClient{{Name: "github"}}},
+		"no resource name":   {Clients: []oauthconfig.ThirdPartyClient{{Name: "github", NewProvider: newProvider}}},
+		"name not a segment": {ResourceName: "toolchain-manager", Clients: []oauthconfig.ThirdPartyClient{{Name: "git/hub", NewProvider: newProvider}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := runtime.RegisterThirdPartyGrants(http.NewServeMux(), settings)
+			require.Error(t, err)
+		})
+	}
+
+	t.Setenv("OAUTH_ENCRYPTION_KEY", "")
+	_, err = runtime.RegisterThirdPartyGrants(http.NewServeMux(), oauthconfig.ThirdPartyGrantsSettings{
+		ResourceName: "toolchain-manager", Clients: []oauthconfig.ThirdPartyClient{{Name: "github", NewProvider: newProvider}},
+	})
+	require.ErrorContains(t, err, "is required for third-party grants")
 }
