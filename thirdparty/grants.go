@@ -20,8 +20,13 @@ import (
 
 // ClientRegistration identifies this server's OAuth client at a third-party authorization server.
 type ClientRegistration struct {
-	// Name is the configuration name used in GrantKey.Client. Use a new name
-	// when the authorization server or OAuth client_id changes.
+	// Name is the configuration name used in GrantKey.Client and in the
+	// connect flow's URLs, unique per authorization server. When the provider
+	// reports its client_id (providers.OAuthClientProvider), a grant is bound
+	// to the client_id it was issued to: after a change of client_id under
+	// the same name, the grant is deleted and the owner is asked to authorize
+	// again. Use a new name when the authorization server changes, or when
+	// the client_id changes and the provider does not report it.
 	Name string
 	// Provider must identify the third-party account via ValidateToken at an
 	// endpoint intended to receive the issued access token.
@@ -65,6 +70,7 @@ type GrantsConfig struct {
 // Grants manages the credentials issued under third-party grants.
 type Grants struct {
 	providersByRegistration map[string]providers.Provider
+	clientIDs               map[string]string
 	records                 grantRepository
 	registrations           map[string]ClientRegistration
 	coordinator             *refresh.Coordinator[grantKey, grantRecord]
@@ -82,6 +88,7 @@ func NewGrants(config GrantsConfig) (*Grants, error) {
 	grants := &Grants{
 		providersByRegistration: make(map[string]providers.Provider, len(config.ClientRegistrations)),
 		registrations:           make(map[string]ClientRegistration, len(config.ClientRegistrations)),
+		clientIDs:               make(map[string]string, len(config.ClientRegistrations)),
 		records:                 grantRepository{store: config.Store, ring: config.KeyRing, auditor: config.Auditor},
 		connectURL:              config.ConnectURL,
 	}
@@ -94,6 +101,7 @@ func NewGrants(config GrantsConfig) (*Grants, error) {
 		}
 		grants.providersByRegistration[registration.Name] = registration.Provider
 		grants.registrations[registration.Name] = registration
+		grants.clientIDs[registration.Name] = providers.OAuthClientIDOf(registration.Provider)
 	}
 	coordinator, err := refresh.New(refresh.Config[grantKey, grantRecord]{
 		Store:   grants.records,
@@ -181,6 +189,7 @@ func (g *Grants) ExchangeCode(ctx context.Context, key GrantKey, code, codeVerif
 		if err != nil {
 			return grantRecord{}, err
 		}
+		credentials.ClientID = g.clientIDs[key.Client]
 		previousAccountID = previous.credentials.AccountID
 		return g.records.seal(grantKey(key), credentials)
 	})
@@ -231,6 +240,9 @@ func (g *Grants) Revoke(ctx context.Context, key GrantKey) error {
 	}
 	revoked := false
 	err = g.coordinator.Delete(ctx, grantKey(key), func(ctx context.Context, stored grantRecord) error {
+		if g.issuedToAnotherClient(grantKey(key), stored) {
+			return nil
+		}
 		revoked = true
 		token := stored.credentials.Token
 		var revokeErr error
@@ -327,12 +339,31 @@ func exchangeGrantCredentials(ctx context.Context, provider providers.Provider, 
 	return grantCredentials{AccountID: account.ID, Token: *token}, nil
 }
 
+// issuedToAnotherClient reports whether record was issued to a client_id
+// other than the one the registration's provider uses now. A record or
+// provider without a client_id is not compared.
+func (g *Grants) issuedToAnotherClient(key grantKey, record grantRecord) bool {
+	current := g.clientIDs[key.Client]
+	return current != "" && record.credentials.ClientID != "" && record.credentials.ClientID != current
+}
+
 func (g *Grants) usableGrant(ctx context.Context, key grantKey) (grantRecord, error) {
 	record, version, err := g.records.Load(ctx, key)
 	if err != nil {
 		return grantRecord{}, err
 	}
 	if version == "" {
+		return grantRecord{}, ErrGrantNotFound
+	}
+	if g.issuedToAnotherClient(key, record) {
+		deleted, err := g.records.CompareAndDelete(ctx, key, version)
+		if err != nil {
+			return grantRecord{}, err
+		}
+		if !deleted {
+			return grantRecord{}, refresh.ErrVersionConflict
+		}
+		g.audit(ctx, "grant_client_changed", GrantKey(key))
 		return grantRecord{}, ErrGrantNotFound
 	}
 	if record.credentials.Token.Valid() {
@@ -377,6 +408,7 @@ func (g *Grants) refreshAccessToken(ctx context.Context, key grantKey, stored gr
 	}
 	previousRefreshToken := credentials.Token.RefreshToken
 	credentials.Token = *token
+	credentials.ClientID = g.clientIDs[key.Client]
 	if credentials.Token.RefreshToken == "" {
 		credentials.Token.RefreshToken = previousRefreshToken
 	}

@@ -66,8 +66,11 @@ type ThirdPartyClient struct {
 	// Name is the client registration's name (thirdparty.ClientRegistration):
 	// the Client of its grants' keys and one path segment of its connect URL,
 	// <issuer>/connect/<Name>, and redirection endpoint,
-	// <issuer>/connect/<Name>/callback. Use a new name when the authorization
-	// server or the client ID changes. Required.
+	// <issuer>/connect/<Name>/callback. It stays when the client ID changes:
+	// grants are bound to the client ID their provider reports
+	// (providers.OAuthClientProvider), so a grant of the previous client is
+	// deleted and the person authorizes again. Use a new name when the
+	// authorization server changes. Required.
 	Name string
 	// DisplayName names the third party to people, such as "GitHub".
 	DisplayName string
