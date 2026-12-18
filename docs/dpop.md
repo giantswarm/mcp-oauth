@@ -73,6 +73,11 @@ and `flowStore` are the application's configured stores.
 `NewMemoryDPoPReplayCache()` is the default. A shared cache is required for
 multi-pod deployments to prevent per-pod replay protection.
 
+A proof whose `jti` is longer than 256 bytes is rejected, whatever cache is in
+use. The in-memory cache keeps each JTI for five minutes, so its memory grows
+with the request rate; put a rate limit in front of DPoP endpoints, or use a
+shared cache.
+
 ## Wiring the middleware
 
 Use `Handler.DPoPMiddleware()` (the method form). It reads the replay cache, nonce provider, and trusted proxy CIDRs from the server, so the issuance path and resource path always share the same cache instance:
