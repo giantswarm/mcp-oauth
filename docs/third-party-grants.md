@@ -57,16 +57,22 @@ on the runtime's issuer, identity and token storage, with the key rings from
 `OAUTH_ENCRYPTION_KEY`:
 
 ```go
+githubClient, err := oauthconfig.NewGitHubAppClient(oauthconfig.GitHubAppClientSettings{
+	Name: "github", ClientID: id, ClientSecretFile: secretFile, HTTPClient: githubHTTP,
+})
+if err != nil {
+	return err
+}
 grants, err := runtime.RegisterThirdPartyGrants(mux, oauthconfig.ThirdPartyGrantsSettings{
 	ResourceName: "toolchain-manager",
-	Clients: []oauthconfig.ThirdPartyClient{{
-		Name: "github", DisplayName: "GitHub",
-		NewProvider: func(redirectURL string) (providers.Provider, error) {
-			return github.NewProvider(&github.Config{ClientID: id, ClientSecret: secret, RedirectURL: redirectURL})
-		},
-	}},
+	Clients: []oauthconfig.ThirdPartyClient{githubClient},
 })
 ```
+
+Resolve the authenticated user's key with `runtime.UserGrantKey(ctx, "github")`
+before calling `grants.Token`. The string is the local registration name.
+GitHub App permissions come from its registration. An OAuth App uses its own
+provider configuration and scopes through `ThirdPartyClient.NewProvider`.
 
 Register each client's redirection endpoint at the third party, such as a
 GitHub App's callback URL. Wired by hand, create the flow first, build each

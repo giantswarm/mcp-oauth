@@ -11,9 +11,8 @@ import (
 // ErrGrantNotFound means the store has no grant record for the key.
 var ErrGrantNotFound = errors.New("thirdparty: grant not found")
 
-// ErrUnverifiedCaller means the request carries no validated caller with an
-// issuer and subject, so it names no owner of a grant.
-var ErrUnverifiedCaller = errors.New("thirdparty: a grant is used only for a verified caller with an issuer and subject")
+// ErrUnverifiedCaller means the request carries no validated caller.
+var ErrUnverifiedCaller = errors.New("thirdparty: a grant requires a validated caller")
 
 // ErrDelegatedCaller means an actor acts for the caller (RFC 8693 section
 // 4.1 act): a person's grant is used only for the person, never passed to an
