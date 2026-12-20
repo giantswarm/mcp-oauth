@@ -30,9 +30,13 @@ func (r *Runtime) UserGrantKey(ctx context.Context, registrationName string) (th
 	return key, nil
 }
 
-// SessionOwner names the owner of the MCP session r opens or uses: its
-// [handler.Principal]. A request without one receives a per-request owner, so
-// no later request can use its session.
+// SessionOwner names the owner of the MCP session req opens or uses: its
+// principal ([handler.Principal]). A request without a principal receives a
+// per-request owner, so no later request can use its session.
+//
+// Deprecated: pass [handler.Principal] to mcp-toolkit's
+// CallerBoundLegacySessionOptions, which reads the principal from the request
+// context.
 func (r *Runtime) SessionOwner(req *http.Request) string {
 	if principal, ok := handler.Principal(req.Context()); ok {
 		return principal
