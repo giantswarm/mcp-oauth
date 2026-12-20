@@ -190,30 +190,24 @@ func providerJWKSPrivateIPHosts(provider providers.Provider, listed []string) []
 // trustedIssuerUserInfo converts an identity a trusted issuer vouched for to
 // UserInfo. Its Username is the identity's subject, which the entry's
 // SubjectClaim maps; its ID stays the token's sub.
-func (s *Server) trustedIssuerUserInfo(identity *SubjectIdentity) *providers.UserInfo {
+func (s *Server) trustedIssuerUserInfo(identity *SubjectIdentity, legacyIDToken bool) *providers.UserInfo {
 	userInfo := s.idTokenClaimsToUserInfo(identity.Claims)
 	userInfo.Username = identity.Subject
-	userInfo.ClientID = trustedIssuerClientID(identity.Claims, s.IsOpenIDProviderIssuer(identity.Issuer))
+	if !legacyIDToken {
+		userInfo.ClientID = identity.Claims.AuthorizedParty
+	}
+	if identity.Claims.ClientID != "" {
+		userInfo.ClientID = identity.Claims.ClientID
+	}
 	userInfo.Issuer = identity.Issuer
 	userInfo.TokenSource = providers.TokenSourceTrustedIssuer
 	return userInfo
 }
 
-// trustedIssuerClientID is the client a trusted issuer's token was issued
-// to: its client_id (RFC 9068 section 2.2), else its azp (OIDC Core section
-// 2), else, for an ID token of the OpenID Provider (idToken), its sole
-// audience, which OIDC Core section 2 makes the Relying Party's client ID.
-// Any other token's audience names a resource, not a client.
-func trustedIssuerClientID(claims *oidc.IDTokenClaims, idToken bool) string {
-	switch {
-	case claims.ClientID != "":
-		return claims.ClientID
-	case claims.AuthorizedParty != "":
-		return claims.AuthorizedParty
-	case idToken && len(claims.Audience) == 1:
-		return claims.Audience[0]
-	}
-	return ""
+// isLegacyIDTokenAudience reports whether the configured OpenID Provider's
+// bearer is accepted for a relying party through the legacy audience policy.
+func (s *Server) isLegacyIDTokenAudience(issuer string, resourceAudience bool) bool {
+	return !s.Config.RequireResourceAccessTokens && !resourceAudience && s.IsOpenIDProviderIssuer(issuer)
 }
 
 // idTokenClaimsToUserInfo converts validated ID token claims to UserInfo.

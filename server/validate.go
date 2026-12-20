@@ -723,7 +723,7 @@ func (s *Server) validateTrustedIssuerJWT(ctx context.Context, accessToken strin
 	if err != nil {
 		return nil, err
 	}
-	userInfo := s.trustedIssuerUserInfo(identity)
+	userInfo := s.trustedIssuerUserInfo(identity, s.isLegacyIDTokenAudience(identity.Issuer, resourceAudience))
 	s.logTrustedIssuerJWTAccepted(ctx, accessToken, s.deriveForwardedSessionID(accessToken), identity.Issuer, userInfo)
 	s.Instrumentation.Metrics().RecordTrustedIssuerTokenAccepted(ctx, identity.Issuer, resourceAudience)
 	return userInfo, nil

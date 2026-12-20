@@ -41,6 +41,9 @@ func TestAcceptTrustedIssuerToken_ClientID(t *testing.T) {
 		"ID token names its client in its sole audience": {
 			issuer: idp, typ: "JWT", claims: map[string]any{"aud": "portal"}, want: "portal",
 		},
+		"the OpenID Provider's resource audience does not name a client": {
+			issuer: idp, typ: "JWT", claims: map[string]any{"aud": resourceID}, want: "",
+		},
 		"ID token with azp": {
 			issuer: idp, typ: "JWT", claims: map[string]any{"aud": []string{"portal", resourceID}, "azp": "portal"}, want: "portal",
 		},
@@ -65,9 +68,13 @@ func TestAcceptTrustedIssuerToken_ClientID(t *testing.T) {
 			for k, v := range test.claims {
 				claims[k] = v
 			}
-			acceptance, err := srv.AcceptTrustedIssuerToken(t.Context(), signClaims(t, key, kid, test.typ, claims))
+			token := signClaims(t, key, kid, test.typ, claims)
+			acceptance, err := srv.AcceptTrustedIssuerToken(t.Context(), token)
 			require.NoError(t, err)
 			require.Equal(t, test.want, acceptance.UserInfo.ClientID)
+			user, err := srv.validateTrustedIssuerJWT(t.Context(), token)
+			require.NoError(t, err)
+			require.Equal(t, test.want, user.ClientID)
 		})
 	}
 }
