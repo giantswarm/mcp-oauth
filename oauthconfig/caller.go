@@ -6,7 +6,6 @@ import (
 	"net/http"
 
 	"github.com/giantswarm/mcp-oauth/handler"
-	"github.com/giantswarm/mcp-oauth/internal/helpers"
 	"github.com/giantswarm/mcp-oauth/thirdparty"
 )
 
@@ -31,14 +30,12 @@ func (r *Runtime) UserGrantKey(ctx context.Context, registrationName string) (th
 	return key, nil
 }
 
-// SessionOwner names the owner of the MCP session r opens or uses: the
-// validated token's source, issuer, subject, client and current actor. A
-// request without a validated issuer and subject receives a per-request
-// owner, so no later request can use its session.
+// SessionOwner names the owner of the MCP session r opens or uses: its
+// [handler.Principal]. A request without one receives a per-request owner, so
+// no later request can use its session.
 func (r *Runtime) SessionOwner(req *http.Request) string {
-	user, ok := handler.UserInfoFromContext(req.Context())
-	if !ok || user == nil || user.Issuer == "" || user.ID == "" {
-		return rand.Text()
+	if principal, ok := handler.Principal(req.Context()); ok {
+		return principal
 	}
-	return helpers.EncodeStringTuple(string(user.TokenSource), user.Issuer, user.ID, user.ClientID, user.ActorIssuer, user.ActorSubject)
+	return rand.Text()
 }
