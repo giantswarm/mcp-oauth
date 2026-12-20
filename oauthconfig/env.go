@@ -443,22 +443,26 @@ func (env environment) optionalPositiveInt(name string) (int, error) {
 // upgrade the warning into an error.
 func (env environment) optionalSecret(name string) (string, error) {
 	if raw := env.get(name + "_FILE"); raw != "" {
-		path := filepath.Clean(raw)
-		if err := env.checkSecretFilePermissions(name, path); err != nil {
-			return "", err
-		}
-		b, err := os.ReadFile(path) // #nosec G703 -- the operator's <NAME>_FILE mounted-secret path, read by design
-		if err != nil {
-			return "", fmt.Errorf("%s_FILE: %w", name, err)
-		}
-		return strings.TrimSuffix(string(b), "\n"), nil
+		return env.readSecretFile(slog.String("env_var", name+"_FILE"), raw)
 	}
 	return env.get(name), nil
 }
 
+func (env environment) readSecretFile(label slog.Attr, path string) (string, error) {
+	path = filepath.Clean(path)
+	if err := env.checkSecretFilePermissions(label, path); err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(path) // #nosec G703 -- operator-configured mounted secret
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", label.Value.String(), err)
+	}
+	return strings.TrimSuffix(string(data), "\n"), nil
+}
+
 // checkSecretFilePermissions warns (or errors, under OAUTH_REQUIRE_TIGHT_SECRET_PERMISSIONS)
 // when a secret file's mode violates [secretFileTooOpen]. CWE-732.
-func (env environment) checkSecretFilePermissions(name, path string) error {
+func (env environment) checkSecretFilePermissions(label slog.Attr, path string) error {
 	info, err := os.Stat(path) // #nosec G703 -- the operator's <NAME>_FILE mounted-secret path, checked by design
 	if err != nil {
 		// optionalSecret reports file access failures when reading the file.
@@ -470,10 +474,10 @@ func (env environment) checkSecretFilePermissions(name, path string) error {
 	}
 	mustFail := strings.EqualFold(env.get("OAUTH_REQUIRE_TIGHT_SECRET_PERMISSIONS"), "true")
 	if mustFail {
-		return fmt.Errorf("%s_FILE %q has unsafe permissions (mode %#o); restrict to owner-only access or trusted group read access without group/other write permissions", name, path, perm)
+		return fmt.Errorf("%s %q has unsafe permissions (mode %#o); restrict to owner-only access or trusted group read access without group/other write permissions", label.Value.String(), path, perm)
 	}
 	slog.Default().Warn("Secret file has unsafe permissions; restrict to owner-only access or trusted group read access without group/other write permissions",
-		"env_var", name+"_FILE",
+		label,
 		"path", path,
 		"mode", fmt.Sprintf("%#o", perm),
 		"cwe", "CWE-732")

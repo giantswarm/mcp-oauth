@@ -11,6 +11,14 @@ import (
 // ErrGrantNotFound means the store has no grant record for the key.
 var ErrGrantNotFound = errors.New("thirdparty: grant not found")
 
+// ErrUnverifiedCaller means the request carries no validated caller.
+var ErrUnverifiedCaller = errors.New("thirdparty: a grant requires a validated caller")
+
+// ErrDelegatedCaller means an actor acts for the caller (RFC 8693 section
+// 4.1 act): a person's grant is used only for the person, never passed to an
+// agent acting for them.
+var ErrDelegatedCaller = errors.New("thirdparty: a grant is not used for an actor acting for its owner")
+
 // GrantKey identifies stored credentials for a resource owner and OAuth client.
 type GrantKey struct {
 	// Owner is the verified issuer and subject of the account that signed in

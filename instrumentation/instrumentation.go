@@ -96,6 +96,11 @@ type Config struct {
 	// - "none": Use no-op provider (zero overhead)
 	TracesExporter string
 
+	// TracerProvider records library traces through an application-owned
+	// provider. The application owns export and shutdown. Mutually exclusive
+	// with TracesExporter.
+	TracerProvider trace.TracerProvider
+
 	// OTLPEndpoint is the endpoint for OTLP trace export
 	// Required when TracesExporter="otlp"
 	// Example: "localhost:4318" (default OTLP HTTP port)
@@ -292,6 +297,13 @@ func (i *Instrumentation) initializeMetricsProvider() error {
 
 // initializeTracesProvider initializes the traces provider based on configuration
 func (i *Instrumentation) initializeTracesProvider() error {
+	if i.config.TracerProvider != nil {
+		if i.config.TracesExporter != "" {
+			return fmt.Errorf("TracerProvider and TracesExporter %q are mutually exclusive: the provider decides how traces are exported", i.config.TracesExporter)
+		}
+		i.tracerProvider = i.config.TracerProvider
+		return nil
+	}
 	switch i.config.TracesExporter {
 	case "otlp":
 		// Validate OTLP endpoint is provided
