@@ -193,13 +193,27 @@ func providerJWKSPrivateIPHosts(provider providers.Provider, listed []string) []
 func (s *Server) trustedIssuerUserInfo(identity *SubjectIdentity) *providers.UserInfo {
 	userInfo := s.idTokenClaimsToUserInfo(identity.Claims)
 	userInfo.Username = identity.Subject
-	userInfo.ClientID = identity.Claims.ClientID
-	if userInfo.ClientID == "" {
-		userInfo.ClientID = identity.Claims.AuthorizedParty
-	}
+	userInfo.ClientID = trustedIssuerClientID(identity.Claims, s.IsOpenIDProviderIssuer(identity.Issuer))
 	userInfo.Issuer = identity.Issuer
 	userInfo.TokenSource = providers.TokenSourceTrustedIssuer
 	return userInfo
+}
+
+// trustedIssuerClientID is the client a trusted issuer's token was issued
+// to: its client_id (RFC 9068 section 2.2), else its azp (OIDC Core section
+// 2), else, for an ID token of the OpenID Provider (idToken), its sole
+// audience, which OIDC Core section 2 makes the Relying Party's client ID.
+// Any other token's audience names a resource, not a client.
+func trustedIssuerClientID(claims *oidc.IDTokenClaims, idToken bool) string {
+	switch {
+	case claims.ClientID != "":
+		return claims.ClientID
+	case claims.AuthorizedParty != "":
+		return claims.AuthorizedParty
+	case idToken && len(claims.Audience) == 1:
+		return claims.Audience[0]
+	}
+	return ""
 }
 
 // idTokenClaimsToUserInfo converts validated ID token claims to UserInfo.
