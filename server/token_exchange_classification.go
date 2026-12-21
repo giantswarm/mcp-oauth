@@ -67,7 +67,7 @@ func (s *Server) classifyTrustedIssuerExchangeSubject(ctx context.Context, token
 	if s.Config.RequireResourceAccessTokens && !resourceAudience {
 		return nil
 	}
-	userInfo := s.trustedIssuerUserInfo(identity)
+	userInfo := s.trustedIssuerUserInfo(identity, false)
 	s.logTrustedIssuerJWTAccepted(ctx, token, s.deriveForwardedSessionID(token), identity.Issuer, userInfo)
 	s.Instrumentation.Metrics().RecordTrustedIssuerTokenAccepted(ctx, identity.Issuer, resourceAudience)
 	return userInfo

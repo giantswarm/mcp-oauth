@@ -266,7 +266,7 @@ func (s *Server) AcceptTrustedIssuerToken(ctx context.Context, bearerToken strin
 		return nil, err
 	}
 
-	userInfo := s.trustedIssuerUserInfo(identity)
+	userInfo := s.trustedIssuerUserInfo(identity, s.isLegacyIDTokenAudience(identity.Issuer, resourceAudience))
 
 	var expiresAt time.Time
 	if identity.Claims != nil && identity.Claims.Expiry != nil {

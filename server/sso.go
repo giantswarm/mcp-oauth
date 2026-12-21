@@ -190,16 +190,24 @@ func providerJWKSPrivateIPHosts(provider providers.Provider, listed []string) []
 // trustedIssuerUserInfo converts an identity a trusted issuer vouched for to
 // UserInfo. Its Username is the identity's subject, which the entry's
 // SubjectClaim maps; its ID stays the token's sub.
-func (s *Server) trustedIssuerUserInfo(identity *SubjectIdentity) *providers.UserInfo {
+func (s *Server) trustedIssuerUserInfo(identity *SubjectIdentity, legacyIDToken bool) *providers.UserInfo {
 	userInfo := s.idTokenClaimsToUserInfo(identity.Claims)
 	userInfo.Username = identity.Subject
-	userInfo.ClientID = identity.Claims.ClientID
-	if userInfo.ClientID == "" {
+	if !legacyIDToken {
 		userInfo.ClientID = identity.Claims.AuthorizedParty
+	}
+	if identity.Claims.ClientID != "" {
+		userInfo.ClientID = identity.Claims.ClientID
 	}
 	userInfo.Issuer = identity.Issuer
 	userInfo.TokenSource = providers.TokenSourceTrustedIssuer
 	return userInfo
+}
+
+// isLegacyIDTokenAudience reports whether the configured OpenID Provider's
+// bearer is accepted for a relying party through the legacy audience policy.
+func (s *Server) isLegacyIDTokenAudience(issuer string, resourceAudience bool) bool {
+	return !s.Config.RequireResourceAccessTokens && !resourceAudience && s.IsOpenIDProviderIssuer(issuer)
 }
 
 // idTokenClaimsToUserInfo converts validated ID token claims to UserInfo.

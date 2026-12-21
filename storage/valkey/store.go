@@ -521,9 +521,9 @@ const (
 // records metrics and sets the span status. Call this with defer:
 // defer op.end(&err)
 func (t *tracedOp) end(errPtr *error) {
-	t.cancel()
+	defer t.cancel()
 	if t.span != nil {
-		t.span.End()
+		defer t.span.End()
 	}
 
 	if t.store.inst == nil {
@@ -587,7 +587,6 @@ func (s *Store) startTracedOp(ctx context.Context, operation string) *tracedOp {
 	}
 
 	if s.tracer == nil {
-		op.span = trace.SpanFromContext(ctx)
 		return op
 	}
 
