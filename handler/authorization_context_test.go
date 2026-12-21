@@ -9,21 +9,21 @@ import (
 	"github.com/giantswarm/mcp-oauth/providers"
 )
 
-func TestPrincipal(t *testing.T) {
-	principal := func(user *providers.UserInfo) (string, bool) {
+func TestAuthorizationContextID(t *testing.T) {
+	contextID := func(user *providers.UserInfo) (string, bool) {
 		ctx := t.Context()
 		if user != nil {
 			ctx = handler.ContextWithUserInfo(ctx, user)
 		}
-		return handler.Principal(ctx)
+		return handler.AuthorizationContextID(ctx)
 	}
 	person := func() *providers.UserInfo {
 		return &providers.UserInfo{Issuer: "https://dex.example.test", ID: "jane", ClientID: "portal", TokenSource: providers.TokenSourceOAuth}
 	}
-	jane, ok := principal(person())
+	jane, ok := contextID(person())
 	require.True(t, ok)
-	again, _ := principal(person())
-	require.Equal(t, jane, again, "the same token context is the same principal")
+	again, _ := contextID(person())
+	require.Equal(t, jane, again, "the same token context has the same identifier")
 
 	for name, change := range map[string]func(*providers.UserInfo){
 		"another person":       func(u *providers.UserInfo) { u.ID = "john" },
@@ -34,7 +34,7 @@ func TestPrincipal(t *testing.T) {
 	} {
 		user := person()
 		change(user)
-		other, ok := principal(user)
+		other, ok := contextID(user)
 		require.True(t, ok, name)
 		require.NotEqual(t, jane, other, name)
 	}
@@ -44,7 +44,7 @@ func TestPrincipal(t *testing.T) {
 		"no issuer":  {ID: "jane"},
 		"no subject": {Issuer: "https://dex.example.test"},
 	} {
-		got, ok := principal(user)
+		got, ok := contextID(user)
 		require.False(t, ok, name)
 		require.Empty(t, got, name)
 	}
