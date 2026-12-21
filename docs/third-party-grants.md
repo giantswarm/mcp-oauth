@@ -54,7 +54,9 @@ way:
 
 `oauthconfig.Runtime.RegisterThirdPartyGrants` does all of this in one call
 on the runtime's issuer, identity and token storage, with the key rings from
-`OAUTH_ENCRYPTION_KEY`:
+`OAUTH_ENCRYPTION_KEY`. The connect flow signs the person in at the server's
+own authorization server, so it refuses a runtime with the authorization
+server off (`server.ErrAuthorizationServerDisabled`):
 
 ```go
 githubClient, err := oauthconfig.NewGitHubAppClient(oauthconfig.GitHubAppClientSettings{

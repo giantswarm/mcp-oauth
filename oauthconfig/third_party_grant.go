@@ -9,6 +9,7 @@ import (
 
 	"github.com/giantswarm/mcp-oauth/providers"
 	"github.com/giantswarm/mcp-oauth/security"
+	"github.com/giantswarm/mcp-oauth/server"
 	"github.com/giantswarm/mcp-oauth/thirdparty"
 	"github.com/giantswarm/mcp-oauth/thirdparty/connect"
 )
@@ -104,7 +105,15 @@ type ThirdPartyGrantsSettings struct {
 // Grants.Token returns an *thirdparty.AuthorizationRequiredError with the
 // connect URL when the person has not authorized the client, and
 // Grants.TokenRejected answers a token the third party refused.
+//
+// The connect URL signs the person in at the server's own authorization
+// server (Server.StartIdentityFlow), so a runtime without one
+// (server.Config.DisableAuthorizationServer) is refused with
+// server.ErrAuthorizationServerDisabled.
 func (r *Runtime) RegisterThirdPartyGrants(mux *http.ServeMux, settings ThirdPartyGrantsSettings) (*thirdparty.Grants, error) {
+	if r.Server.Config.DisableAuthorizationServer {
+		return nil, fmt.Errorf("oauthconfig: third-party grants sign people in at the server's own authorization server: %w", server.ErrAuthorizationServerDisabled)
+	}
 	if len(settings.Clients) == 0 {
 		return nil, errors.New("oauthconfig: third-party grants need at least one client")
 	}
