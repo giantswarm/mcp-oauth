@@ -231,6 +231,10 @@ auditor := security.NewAuditor(logger, true) // true = enabled
 srv, err := server.New(provider, store, store, store, cfg, logger, server.WithAuditor(auditor))
 ```
 
+`server.New` writes no audit records without this option. `oauthconfig.Setup`
+enables the auditor on `Settings.Logger` by default; pass `server.WithAuditor`
+to it only to replace that auditor.
+
 Brokered exchange key-binding refusals and downstream failures record the
 validated subject in `audit.user_id_hash`. Delegated exchange events
 record `audit.details.actor_sub_hash`, and forwarded-token acceptance events
