@@ -44,9 +44,9 @@ func TestUserGrantKey(t *testing.T) {
 			user: person("jane"),
 			want: thirdparty.GrantKey{Owner: providers.SubjectIdentifier{Issuer: "https://dex.example.test", Subject: "jane"}, Client: "github"},
 		},
-		"no validated caller":          {wantErr: thirdparty.ErrUnverifiedCaller},
+		"no validated caller":          {wantErr: thirdparty.ErrNoUser},
 		"no issuer":                    {user: &providers.UserInfo{ID: "jane", TokenSource: providers.TokenSourceTrustedIssuer}, wantErr: server.ErrNoSubjectIdentifier},
-		"an agent acting for a person": {user: agent, wantErr: thirdparty.ErrDelegatedCaller},
+		"an agent acting for a person": {user: agent, wantErr: thirdparty.ErrActorRefused},
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {

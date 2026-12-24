@@ -41,7 +41,7 @@ func TestSelfIssuedJWTIdentityPreservesOptionalActorIssuer(t *testing.T) {
 	require.Empty(t, identity.ActorIssuer)
 	require.Equal(t, "agent", identity.ActorSubject)
 	require.Equal(t, []oidc.ActorClaim{{Subject: "agent"}, {Subject: "prior-agent"}}, identity.ActorChain)
-	require.True(t, identity.IsOBO())
+	require.True(t, identity.HasActor())
 }
 
 func TestValidatedSelfIssuedJWTExposesActor(t *testing.T) {
@@ -57,7 +57,7 @@ func TestValidatedSelfIssuedJWTExposesActor(t *testing.T) {
 		identity, err := authorizationServer.ValidateToken(t.Context(), bearer)
 		require.NoError(t, err)
 		require.Equal(t, authorizationServer.Config.Issuer, identity.Issuer)
-		require.Equal(t, actor != nil, identity.IsOBO())
+		require.Equal(t, actor != nil, identity.HasActor())
 		if actor != nil {
 			require.Equal(t, actor.Iss, identity.ActorIssuer)
 			require.Equal(t, actor.Sub, identity.ActorSubject)

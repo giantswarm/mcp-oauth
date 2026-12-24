@@ -25,9 +25,7 @@ runtime, cleanup, err := oauthconfig.Setup(oauthconfig.Settings{
 if err != nil {
     return err
 }
-runtime.Handler.RegisterOAuthRoutes(mux, handler.OAuthRoutesOptions{
-    MCPPath: "/mcp", IncludeMetadata: true,
-})
+runtime.Handler.RegisterOAuthRoutes(mux, handler.OAuthRoutesOptions{IncludeMetadata: true})
 ```
 
 Call `cleanup` with the process shutdown context after HTTP requests drain.
@@ -318,7 +316,7 @@ stored state on that pair. `Username` is the name this server knows the user by:
 the claim a trusted issuer's `subjectClaim` selects, such as a verified email, and
 `ID` otherwise.
 `Issuer` identifies the validated bearer issuer, including forwarded ID tokens
-and locally issued tokens. `IsOBO` recognizes a validated actor for every token
+and locally issued tokens. `HasActor` recognizes a validated actor for every token
 source, including self-issued access tokens. Applications must use these fields
 for delegation decisions instead of parsing the bearer again.
 
