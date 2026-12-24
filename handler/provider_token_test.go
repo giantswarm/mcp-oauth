@@ -1,8 +1,10 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -48,7 +50,8 @@ func TestProviderIDTokenFromValidatedBearer(t *testing.T) {
 				providerToken = providerToken.WithExtra(map[string]any{"id_token": "provider-id-token"})
 			}
 			require.NoError(t, saveTestAccessToken(t.Context(), store, "local-access", providerToken))
-			handler := New(authorizationServer, nil)
+			var logs bytes.Buffer
+			handler := New(authorizationServer, slog.New(slog.NewJSONHandler(&logs, nil)))
 			called := false
 			next := handler.RequireProviderIDToken(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 				called = true
@@ -76,6 +79,9 @@ func TestProviderIDTokenFromValidatedBearer(t *testing.T) {
 				require.Equal(t, http.StatusUnauthorized, response.Code, response.Body.String())
 				require.Contains(t, response.Header().Get("WWW-Authenticate"), `error="invalid_token"`)
 				require.False(t, called)
+				require.Contains(t, logs.String(), `"token_source":"oauth"`)
+				require.Contains(t, logs.String(), `"issuer":"`+testIssuer+`"`)
+				require.NotContains(t, logs.String(), "local-access")
 			case "storage unavailable":
 				require.Equal(t, http.StatusServiceUnavailable, response.Code, response.Body.String())
 				require.False(t, called)

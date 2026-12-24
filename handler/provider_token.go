@@ -65,6 +65,7 @@ func (h *Handler) RequireProviderIDToken(next http.Handler) http.Handler {
 		token, err := ProviderIDTokenFromContext(request.Context())
 		if err != nil {
 			if errors.Is(err, ErrProviderIDTokenUnavailable) || errors.Is(err, storage.ErrTokenNotFound) {
+				h.logMissingProviderIDToken(request)
 				h.writeUnauthorizedError(w, request, constants.ErrorCodeInvalidToken, "Provider ID token is unavailable")
 			} else {
 				h.writeStorageUnavailable(w, request, endpointValidateToken, request.Method, nil, time.Now(), err)
@@ -74,4 +75,17 @@ func (h *Handler) RequireProviderIDToken(next http.Handler) http.Handler {
 		ctx := context.WithValue(request.Context(), providerIDTokenKey{}, token)
 		next.ServeHTTP(w, request.WithContext(ctx))
 	})
+}
+
+// logMissingProviderIDToken names the source and issuer of a bearer that is
+// valid but yields no provider ID token, which a trusted issuer not marked as
+// [server.TrustedIssuer.OpenIDProvider] causes.
+func (h *Handler) logMissingProviderIDToken(request *http.Request) {
+	var source providers.TokenSource
+	var issuer string
+	if user, ok := UserInfoFromContext(request.Context()); ok && user != nil {
+		source, issuer = user.TokenSource, user.Issuer
+	}
+	h.logger.WarnContext(request.Context(), "Validated bearer refused: no provider ID token",
+		"token_source", source, "issuer", issuer, "path", request.URL.Path)
 }
