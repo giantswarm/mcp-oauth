@@ -83,7 +83,7 @@ func TestTrustedIssuerBearer_ActorProfile(t *testing.T) {
 					}
 					require.NoError(t, err)
 					require.Equal(t, "user-subject-123", info.ID)
-					require.Equal(t, actor.actor != nil, info.IsOBO())
+					require.Equal(t, actor.actor != nil, info.HasActor())
 					if actor.actor != nil {
 						require.Equal(t, actor.actor.Issuer, info.ActorIssuer)
 						require.Equal(t, actor.actor.Subject, info.ActorSubject)

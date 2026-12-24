@@ -66,7 +66,7 @@ func TestSetupIDJAGReplayAcrossReplicasLive(t *testing.T) {
 			TokenEndpointAuthSigningAlg: "ES256", JWKS: clientJWKS,
 		}))
 		mux := http.NewServeMux()
-		runtime.Handler.RegisterOAuthRoutes(mux, handler.OAuthRoutesOptions{MCPPath: "/mcp", IncludeMetadata: true})
+		runtime.Handler.RegisterOAuthRoutes(mux, handler.OAuthRoutesOptions{IncludeMetadata: true})
 		mux.Handle("/mcp", runtime.Handler.ValidateToken(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 		})))

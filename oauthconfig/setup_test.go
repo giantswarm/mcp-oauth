@@ -45,7 +45,7 @@ func TestSetupResolvedSettingsAndRoutes(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, cleanup(context.WithoutCancel(t.Context()))) })
 	require.Equal(t, []string{"platform"}, runtime.Server.Config.TrustedAudiences)
 	mux := http.NewServeMux()
-	runtime.Handler.RegisterOAuthRoutes(mux, handler.OAuthRoutesOptions{MCPPath: "/mcp", IncludeMetadata: true})
+	runtime.Handler.RegisterOAuthRoutes(mux, handler.OAuthRoutesOptions{IncludeMetadata: true})
 	mux.Handle("/mcp", runtime.Handler.ValidateToken(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })))
 	listener := httptest.NewServer(mux)
 	t.Cleanup(listener.Close)

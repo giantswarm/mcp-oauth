@@ -143,7 +143,7 @@ func TestIDJAG(t *testing.T) {
 
 	var user *providers.UserInfo
 	mux := http.NewServeMux()
-	runtime.Handler.RegisterOAuthRoutes(mux, handler.OAuthRoutesOptions{MCPPath: "/mcp", IncludeMetadata: true})
+	runtime.Handler.RegisterOAuthRoutes(mux, handler.OAuthRoutesOptions{IncludeMetadata: true})
 	mux.Handle("/mcp", runtime.Handler.ValidateToken(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, _ = handler.UserInfoFromContext(r.Context())
 		w.WriteHeader(http.StatusNoContent)

@@ -16,10 +16,10 @@ import (
 func (r *Runtime) UserGrantKey(ctx context.Context, registrationName string) (thirdparty.GrantKey, error) {
 	user, ok := handler.UserInfoFromContext(ctx)
 	if !ok || user == nil {
-		return thirdparty.GrantKey{}, thirdparty.ErrUnverifiedCaller
+		return thirdparty.GrantKey{}, thirdparty.ErrNoUser
 	}
-	if user.IsOBO() {
-		return thirdparty.GrantKey{}, thirdparty.ErrDelegatedCaller
+	if user.HasActor() {
+		return thirdparty.GrantKey{}, thirdparty.ErrActorRefused
 	}
 	owner, err := r.Server.SubjectIdentifier(user)
 	if err != nil {
