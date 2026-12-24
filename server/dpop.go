@@ -19,6 +19,11 @@ const (
 	dpopMaxClockSkew = 5 * time.Minute
 	dpopProofTTL     = 5 * time.Minute
 
+	// dpopMaxJTILength is the maximum length, in bytes, of a DPoP proof jti
+	// claim. ValidateDPoPProof rejects a longer jti before it reaches the
+	// replay cache.
+	dpopMaxJTILength = 256
+
 	// DPoPSupportedAlgs is the space-separated list of accepted DPoP proof
 	// signature algorithms, used in WWW-Authenticate challenges (RFC 9449 §7.1).
 	DPoPSupportedAlgs = "RS256 RS384 RS512 ES256 ES384 ES512 PS256 PS384 PS512"
@@ -130,6 +135,9 @@ func parseDPoPJWS(proof string) (*jose.JSONWebKey, dpopRawClaims, error) {
 func validateDPoPClaims(claims dpopRawClaims, method, uri, accessToken string, now time.Time) error {
 	if claims.ID == "" {
 		return fmt.Errorf("dpop: jti claim is required")
+	}
+	if len(claims.ID) > dpopMaxJTILength {
+		return fmt.Errorf("dpop: jti claim exceeds %d bytes", dpopMaxJTILength)
 	}
 	if !strings.EqualFold(claims.HTM, method) {
 		return fmt.Errorf("dpop: htm claim %q does not match request method %q", claims.HTM, method)
