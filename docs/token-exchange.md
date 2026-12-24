@@ -113,7 +113,7 @@ The policy also applies to forwarded ID tokens (`TrustedAudiences`) from the pro
 
 ### Logging the subject and current actor
 
-`*providers.UserInfo` implements `slog.LogValuer`, so `logger.InfoContext(ctx, "operation", slog.Any("user", userInfo))` records `user.issuer` and `user.subject`, plus the current actor's supplied `user.actor.issuer` and `user.actor.subject` fields. Missing actor fields do not suppress the subject. Prior actors are not included in this log projection. A nil user or missing top-level issuer or subject produces an empty group, which the standard slog handlers omit; the formatter does not validate or authorize an identity.
+`*providers.UserInfo` implements `slog.LogValuer`, so `logger.InfoContext(ctx, "operation", slog.Any("user", userInfo))` records `user.issuer` and `user.subject`, plus the current actor's supplied `user.actor.issuer` and `user.actor.subject` fields. Missing actor fields do not suppress the subject. Prior actors are not included in this log projection. A nil user or missing top-level issuer or subject produces an empty group, which the standard slog handlers omit; the formatter does not validate or authorize an identity. `handler.UserLogValuer(ctx)` returns the request's validated user as a `slog.LogValuer`, nil without one, for an audit callback such as mcp-toolkit's `toolpolicy.Options.User`.
 
 The formatter excludes profile fields such as `Email`, `Name` and `Groups`, but a subject value can itself be an email address or other personal identifier. Protect these audit records accordingly. The `user.*` keys are an application log schema, not an OAuth, MCP or A2A wire format. See the [authorization audit](mcp-2026-07-28.md) for the library's remaining conformance gaps.
 

@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"path"
 	"slices"
@@ -415,6 +416,18 @@ const userInfoKey contextKey = "user_info"
 func UserInfoFromContext(ctx context.Context) (*providers.UserInfo, bool) {
 	userInfo, ok := ctx.Value(userInfoKey).(*providers.UserInfo)
 	return userInfo, ok
+}
+
+// UserLogValuer returns the validated user of the request as a log value, its
+// issuer, subject and actor (providers.UserInfo.LogValue), and nil without
+// one. It fits an audit log's user callback, such as mcp-toolkit's
+// toolpolicy.Options.User.
+func UserLogValuer(ctx context.Context) slog.LogValuer {
+	userInfo, ok := UserInfoFromContext(ctx)
+	if !ok || userInfo == nil {
+		return nil
+	}
+	return userInfo
 }
 
 // ContextWithUserInfo creates a context with the given user info.
