@@ -37,6 +37,12 @@ clients. Storage defaults to memory. Setting `Valkey` requires an `Encryptor`
 before any persistent connection is opened. `Logger` is also the Dex provider's
 logger unless `Dex.Logger` is set.
 
+The audit log is on: `Setup` writes OAuth audit records (`security_audit`) to
+`Logger`. Pass `server.WithAuditor` as an option to replace the auditor, for
+example `security.NewAuditor(logger, true, security.WithPIIRedaction(true))`
+to hash client IDs and addresses, or `security.NewAuditor(nil, false)` to turn
+the audit log off.
+
 `ProtectedPaths` lists the server's own paths, such as its MCP endpoint or a
 REST API prefix, that get protected resource metadata of their own (RFC 9728)
 when `Server.ResourceMetadataByPath` (or `OAUTH_ADDITIONAL_RESOURCES`) does not

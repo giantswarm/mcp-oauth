@@ -23,6 +23,7 @@ import (
 	"github.com/giantswarm/mcp-oauth/providers"
 	"github.com/giantswarm/mcp-oauth/providers/dex"
 	"github.com/giantswarm/mcp-oauth/providers/google"
+	"github.com/giantswarm/mcp-oauth/security"
 	"github.com/giantswarm/mcp-oauth/server"
 	"github.com/giantswarm/mcp-oauth/storage/valkey"
 	"github.com/giantswarm/mcp-oauth/thirdparty"
@@ -198,6 +199,40 @@ func TestSetupGivesDexTheLogger(t *testing.T) {
 		require.Equal(t, own, strings.Contains(dexLog.String(), warning), name)
 		require.Equal(t, own, settings.Dex.Logger != nil, "%s: the caller's Dex config is not changed", name)
 	}
+}
+
+func TestSetupAuditLog(t *testing.T) {
+	const record = `"msg":"security_audit"`
+	refuseRefresh := func(t *testing.T, settingsLog *bytes.Buffer, options ...server.Option) {
+		t.Helper()
+		settings := resolvedGoogleSettings()
+		settings.Logger = slog.New(slog.NewJSONHandler(settingsLog, nil))
+		runtime, cleanup, err := oauthconfig.Setup(settings, options...)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, cleanup(context.WithoutCancel(t.Context()))) })
+		_, err = runtime.Server.RefreshAccessToken(t.Context(), "unknown-refresh-token", "client")
+		require.Error(t, err)
+	}
+	t.Run("on by default", func(t *testing.T) {
+		var settingsLog bytes.Buffer
+		refuseRefresh(t, &settingsLog)
+		require.Equal(t, 1, strings.Count(settingsLog.String(), record))
+		require.Contains(t, settingsLog.String(), `"event_type":"auth_failure"`)
+		require.Contains(t, settingsLog.String(), `"reason":"client_unknown"`)
+		require.NotContains(t, settingsLog.String(), "unknown-refresh-token")
+	})
+	t.Run("the caller's auditor replaces it", func(t *testing.T) {
+		var settingsLog, auditLog bytes.Buffer
+		auditor := security.NewAuditor(slog.New(slog.NewJSONHandler(&auditLog, nil)), true)
+		refuseRefresh(t, &settingsLog, server.WithAuditor(auditor))
+		require.Equal(t, 1, strings.Count(auditLog.String(), record))
+		require.NotContains(t, settingsLog.String(), record)
+	})
+	t.Run("the caller turns it off", func(t *testing.T) {
+		var settingsLog bytes.Buffer
+		refuseRefresh(t, &settingsLog, server.WithAuditor(security.NewAuditor(nil, false)))
+		require.NotContains(t, settingsLog.String(), record)
+	})
 }
 
 func TestSetupProtectedPaths(t *testing.T) {

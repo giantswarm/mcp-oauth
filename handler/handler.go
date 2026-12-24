@@ -147,13 +147,13 @@ type OAuthRoutesOptions struct {
 	// IncludeMetadata controls whether the two discovery bundles
 	// (Protected Resource Metadata per RFC 9728 and Authorization Server
 	// Metadata per RFC 8414) are registered alongside the OAuth flow
-	// endpoints. Default true — this is what every consumer today does by
-	// hand.
+	// endpoints. The zero value registers neither: set it to true to get
+	// them.
 	IncludeMetadata bool
 }
 
 // RegisterOAuthRoutes registers the OAuth flow endpoints on mux and, when
-// opts.IncludeMetadata is true (the default), also registers the Protected
+// opts.IncludeMetadata is true, also registers the Protected
 // Resource Metadata and Authorization Server Metadata routes via the two
 // existing Register*Routes helpers.
 //

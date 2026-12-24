@@ -32,7 +32,8 @@ import (
 // own tokens; see [TrustedIssuersFromEnv]. IdPAuthorizationServers are the
 // issuers whose ID-JAGs are exchanged for access tokens; see
 // [IdPAuthorizationServersFromEnv]. Logger is also the Dex provider's logger
-// unless Dex sets its own.
+// unless Dex sets its own, and receives the audit log unless a
+// server.WithAuditor option replaces the auditor.
 type Settings struct {
 	Server                  *server.Config
 	TrustedIssuers          []server.TrustedIssuer
@@ -104,8 +105,9 @@ func Setup(settings Settings, options ...server.Option) (*Runtime, func(context.
 		settings.Dex = &dexConfig
 	}
 	// Settings go first so that a caller's explicit options, such as
-	// server.WithSubjectTokenValidator, take precedence.
+	// server.WithSubjectTokenValidator or server.WithAuditor, take precedence.
 	options = append([]server.Option{
+		server.WithAuditor(security.NewAuditor(logger, true)),
 		server.WithTrustedIssuers(settings.TrustedIssuers),
 		server.WithIdPAuthorizationServers(settings.IdPAuthorizationServers),
 	}, options...)
