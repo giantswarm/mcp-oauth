@@ -101,7 +101,7 @@ type ThirdPartyGrantsSettings struct {
 // connect key rings are derived from OAUTH_ENCRYPTION_KEY or
 // OAUTH_ENCRYPTION_KEY_FILE, which is required.
 //
-// Use [Runtime.UserGrantKey] to look up a verified user's grant.
+// Use [Runtime.UserGrant] for a verified user's grant.
 // Grants.Token returns an *thirdparty.AuthorizationRequiredError with the
 // connect URL when the person has not authorized the client, and
 // Grants.TokenRejected answers a token the third party refused.

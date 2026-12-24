@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"net/http"
 
+	"golang.org/x/oauth2"
+
 	"github.com/giantswarm/mcp-oauth/handler"
 	"github.com/giantswarm/mcp-oauth/thirdparty"
 )
@@ -28,6 +30,44 @@ func (r *Runtime) UserGrantKey(ctx context.Context, registrationName string) (th
 		return thirdparty.GrantKey{}, err
 	}
 	return key, nil
+}
+
+// UserGrant is the validated user's grant for one of the server's OAuth client
+// registrations. Each method resolves the user from the request context with
+// [Runtime.UserGrantKey], so a request without a validated user or with a
+// delegated actor is refused.
+type UserGrant struct {
+	runtime          *Runtime
+	grants           *thirdparty.Grants
+	registrationName string
+}
+
+// UserGrant returns the validated user's grant for registrationName, held in
+// grants, which [Runtime.RegisterThirdPartyGrants] returns.
+func (r *Runtime) UserGrant(grants *thirdparty.Grants, registrationName string) *UserGrant {
+	return &UserGrant{runtime: r, grants: grants, registrationName: registrationName}
+}
+
+// Token returns the user's access token at the third party, refreshed when it
+// expired. It is thirdparty.Grants.Token for the user: without a usable grant
+// it returns an *thirdparty.AuthorizationRequiredError with the connect URL.
+func (g *UserGrant) Token(ctx context.Context) (*oauth2.Token, error) {
+	key, err := g.runtime.UserGrantKey(ctx, g.registrationName)
+	if err != nil {
+		return nil, err
+	}
+	return g.grants.Token(ctx, key)
+}
+
+// TokenRejected answers the third party refusing accessToken with
+// invalid_token (RFC 6750 section 3.1). It is thirdparty.Grants.TokenRejected
+// for the user.
+func (g *UserGrant) TokenRejected(ctx context.Context, accessToken string) error {
+	key, err := g.runtime.UserGrantKey(ctx, g.registrationName)
+	if err != nil {
+		return err
+	}
+	return g.grants.TokenRejected(ctx, key, accessToken)
 }
 
 // SessionOwner names the owner of the MCP session req opens or uses: its
