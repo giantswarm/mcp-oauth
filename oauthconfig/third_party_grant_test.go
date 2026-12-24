@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
 
+	"github.com/giantswarm/mcp-oauth/handler"
 	"github.com/giantswarm/mcp-oauth/oauthconfig"
 	"github.com/giantswarm/mcp-oauth/providers"
 	"github.com/giantswarm/mcp-oauth/providers/mock"
@@ -72,6 +74,64 @@ func TestRegisterThirdPartyGrants_ServesTheConnectFlowAndAsksForAMissingGrant(t 
 	connectPage := httptest.NewRecorder()
 	mux.ServeHTTP(connectPage, httptest.NewRequest(http.MethodGet, required.ConnectURL, nil))
 	require.NotEqual(t, http.StatusNotFound, connectPage.Code, "the connect URL is served on mux")
+}
+
+func TestUserGrant(t *testing.T) {
+	t.Setenv("OAUTH_ENCRYPTION_KEY", validKeyB64)
+	t.Setenv("OAUTH_ENCRYPTION_KEY_FILE", "")
+	runtime := callerRuntime(t)
+	grants, err := runtime.RegisterThirdPartyGrants(http.NewServeMux(), oauthconfig.ThirdPartyGrantsSettings{
+		ResourceName: "toolchain-manager",
+		Clients: []oauthconfig.ThirdPartyClient{{
+			Name:        "github",
+			NewProvider: func(string) (providers.Provider, error) { return mock.NewProvider(), nil },
+		}},
+	})
+	require.NoError(t, err)
+	grant := runtime.UserGrant(grants, "github")
+
+	jane := handler.ContextWithUserInfo(t.Context(), person("jane"))
+	john := handler.ContextWithUserInfo(t.Context(), person("john"))
+	key, err := runtime.UserGrantKey(jane, "github")
+	require.NoError(t, err)
+	require.NoError(t, grants.ExchangeCode(t.Context(), key, "code", oauth2.GenerateVerifier()))
+
+	token, err := grant.Token(jane)
+	require.NoError(t, err)
+	require.NotEmpty(t, token.AccessToken)
+	_, err = grant.Token(john)
+	requireAuthorizationRequired(t, err)
+
+	requireAuthorizationRequired(t, grant.TokenRejected(john, token.AccessToken))
+	_, err = grant.Token(jane)
+	require.NoError(t, err, "a token rejected for another user leaves the grant")
+
+	requireAuthorizationRequired(t, grant.TokenRejected(jane, token.AccessToken))
+	_, err = grant.Token(jane)
+	requireAuthorizationRequired(t, err)
+
+	agent := person("jane")
+	agent.ActorSubject = "system:serviceaccount:agents:sre"
+	for name, test := range map[string]struct {
+		ctx     context.Context
+		wantErr error
+	}{
+		"no validated user":          {ctx: t.Context(), wantErr: thirdparty.ErrUnverifiedCaller},
+		"an agent acting for a user": {ctx: handler.ContextWithUserInfo(t.Context(), agent), wantErr: thirdparty.ErrDelegatedCaller},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := grant.Token(test.ctx)
+			require.ErrorIs(t, err, test.wantErr)
+			require.ErrorIs(t, grant.TokenRejected(test.ctx, "token"), test.wantErr)
+		})
+	}
+}
+
+func requireAuthorizationRequired(t *testing.T, err error) {
+	t.Helper()
+	required, ok := errors.AsType[*thirdparty.AuthorizationRequiredError](err)
+	require.True(t, ok, "got %v", err)
+	require.NotEmpty(t, required.ConnectURL)
 }
 
 func TestRegisterThirdPartyGrants_RefusesIncompleteSettings(t *testing.T) {

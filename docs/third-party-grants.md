@@ -71,8 +71,12 @@ grants, err := runtime.RegisterThirdPartyGrants(mux, oauthconfig.ThirdPartyGrant
 })
 ```
 
-Resolve the authenticated user's key with `runtime.UserGrantKey(ctx, "github")`
-before calling `grants.Token`. The string is the local registration name.
+`runtime.UserGrant(grants, "github")` is the authenticated user's grant. The
+string is the local registration name. `Token(ctx)` returns the user's access
+token and `TokenRejected(ctx, accessToken)` answers the third party refusing it.
+Both refuse a request without a validated user (`thirdparty.ErrUnverifiedCaller`)
+and an agent acting for one (`thirdparty.ErrDelegatedCaller`).
+`runtime.UserGrantKey(ctx, "github")` resolves the key alone.
 GitHub App permissions come from its registration. An OAuth App uses its own
 provider configuration and scopes through `ThirdPartyClient.NewProvider`.
 
