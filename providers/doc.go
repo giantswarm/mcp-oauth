@@ -20,6 +20,7 @@
 // Implementations are provided in subpackages:
 //   - providers/google: Google OAuth 2.0 provider (implements JWKSProvider and AuthorizationServerMetadataProvider)
 //   - providers/github: GitHub OAuth provider (implements AuthorizationServerMetadataProvider)
+//   - providers/gitlab: GitLab OAuth provider for one instance, gitlab.com or self-managed (implements AuthorizationServerMetadataProvider)
 //   - providers/dex: Dex OIDC provider (implements JWKSProvider and AuthorizationServerMetadataProvider, supports multiple connectors)
 //   - providers/mock: Mock provider for testing (implements JWKSProvider and AuthorizationServerMetadataProvider)
 //   - providers/oidc: Generic OIDC discovery and validation utilities
