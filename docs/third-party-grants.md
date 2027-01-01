@@ -77,6 +77,23 @@ token and `TokenRejected(ctx, accessToken)` answers the third party refusing it.
 Both refuse a request without a validated user (`thirdparty.ErrNoUser`)
 and an agent acting for one (`thirdparty.ErrActorRefused`).
 `runtime.UserGrantKey(ctx, "github")` resolves the key alone.
+A GitLab instance, self-managed or gitlab.com, is a client of its own. Register
+an application there with the `read_api` scope and the registration's redirection
+endpoint as its callback URL:
+
+```go
+gitlabClient, err := oauthconfig.NewGitLabClient(oauthconfig.GitLabClientSettings{
+	Name: "gitlab", DisplayName: "GitLab", URL: "https://gitlab.example.com",
+	ClientID: id, ClientSecretFile: secretFile, HTTPClient: gitlabHTTP,
+})
+```
+
+A server with several instances names each registration differently. For an
+instance with a private certificate authority, pass an `HTTPClient` that trusts
+it: `oidc.NewDefaultDialHTTPClient` with the pool of `oauthconfig.LoadRootCAs`.
+GitLab's access tokens expire after two hours and its refresh tokens work once;
+`Grants` refreshes and stores the new pair.
+
 GitHub App permissions come from its registration. An OAuth App uses its own
 provider configuration and scopes through `ThirdPartyClient.NewProvider`.
 
