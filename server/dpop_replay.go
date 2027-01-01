@@ -1,6 +1,7 @@
 package server
 
 import (
+	"container/heap"
 	"context"
 	"sync"
 	"time"
@@ -16,9 +17,12 @@ type DPoPReplayCache interface {
 }
 
 // memoryDPoPReplayCache is an in-memory DPoPReplayCache with TTL eviction.
+// The map answers lookups; the min-heap orders entries by expiry so that each
+// Seen call evicts only the entries that have expired.
 type memoryDPoPReplayCache struct {
-	mu      sync.Mutex
-	entries map[string]time.Time // jti -> expiry
+	mu       sync.Mutex
+	entries  map[string]time.Time // jti -> expiry
+	expiries replayExpiryHeap
 }
 
 // NewMemoryDPoPReplayCache returns an in-memory replay cache.
@@ -32,15 +36,49 @@ func (c *memoryDPoPReplayCache) Seen(_ context.Context, jti string, ttl time.Dur
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	for k, exp := range c.entries {
-		if now.After(exp) {
-			delete(c.entries, k)
-		}
-	}
+	c.evictExpired(now)
 
-	if exp, ok := c.entries[jti]; ok && now.Before(exp) {
+	// Every entry left in the map expires after now.
+	if _, ok := c.entries[jti]; ok {
 		return true, nil
 	}
-	c.entries[jti] = now.Add(ttl)
+	exp := now.Add(ttl)
+	c.entries[jti] = exp
+	heap.Push(&c.expiries, replayExpiry{jti: jti, exp: exp})
 	return false, nil
+}
+
+// evictExpired pops every heap entry that expires at or before now. A heap
+// entry deletes its map entry only when the map still holds the same expiry,
+// so a stale heap entry never removes a newer record of the same JTI.
+func (c *memoryDPoPReplayCache) evictExpired(now time.Time) {
+	for len(c.expiries) > 0 && !c.expiries[0].exp.After(now) {
+		head := heap.Pop(&c.expiries).(replayExpiry)
+		if exp, ok := c.entries[head.jti]; ok && exp.Equal(head.exp) {
+			delete(c.entries, head.jti)
+		}
+	}
+}
+
+type replayExpiry struct {
+	jti string
+	exp time.Time
+}
+
+// replayExpiryHeap is a min-heap of entries ordered by expiry.
+type replayExpiryHeap []replayExpiry
+
+func (h replayExpiryHeap) Len() int           { return len(h) }
+func (h replayExpiryHeap) Less(i, j int) bool { return h[i].exp.Before(h[j].exp) }
+func (h replayExpiryHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+
+func (h *replayExpiryHeap) Push(x any) { *h = append(*h, x.(replayExpiry)) }
+
+func (h *replayExpiryHeap) Pop() any {
+	old := *h
+	n := len(old)
+	item := old[n-1]
+	old[n-1] = replayExpiry{}
+	*h = old[:n-1]
+	return item
 }
