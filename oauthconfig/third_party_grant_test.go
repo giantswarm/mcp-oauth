@@ -116,8 +116,8 @@ func TestUserGrant(t *testing.T) {
 		ctx     context.Context
 		wantErr error
 	}{
-		"no validated user":          {ctx: t.Context(), wantErr: thirdparty.ErrUnverifiedCaller},
-		"an agent acting for a user": {ctx: handler.ContextWithUserInfo(t.Context(), agent), wantErr: thirdparty.ErrDelegatedCaller},
+		"no validated user":          {ctx: t.Context(), wantErr: thirdparty.ErrNoUser},
+		"an agent acting for a user": {ctx: handler.ContextWithUserInfo(t.Context(), agent), wantErr: thirdparty.ErrActorRefused},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := grant.Token(test.ctx)

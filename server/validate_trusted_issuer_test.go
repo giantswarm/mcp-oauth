@@ -67,7 +67,7 @@ func TestValidateToken_TrustedIssuer_Accepts(t *testing.T) {
 	require.NotNil(t, userInfo)
 	require.Equal(t, testSubject, userInfo.ID)
 	require.Equal(t, providers.TokenSourceTrustedIssuer, userInfo.TokenSource)
-	require.False(t, userInfo.IsOBO(), "IsOBO() must be false for an external-issuer token with no act claim")
+	require.False(t, userInfo.HasActor(), "HasActor() must be false for an external-issuer token with no act claim")
 	require.True(t, userInfo.IsExternalIssuer(), "IsExternalIssuer() must be true for an external-issuer token")
 	require.False(t, userInfo.IsSSO(), "IsSSO() must be false for an external-issuer token")
 	require.Equal(t, testIssuer, userInfo.Issuer, "Issuer must be propagated from the trusted-issuer entry")

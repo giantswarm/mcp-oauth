@@ -82,7 +82,7 @@ func TestAcceptTrustedIssuerToken_HappyPath(t *testing.T) {
 	require.Equal(t, sub, acc.UserInfo.ID)
 	require.Equal(t, k8sIssuer, acc.UserInfo.Issuer)
 	require.Equal(t, providers.TokenSourceTrustedIssuer, acc.UserInfo.TokenSource)
-	require.False(t, acc.UserInfo.IsOBO(), "a trusted-issuer token with no actor is not OBO")
+	require.False(t, acc.UserInfo.HasActor(), "a trusted-issuer token without act has no actor")
 	require.True(t, acc.UserInfo.IsExternalIssuer())
 	require.False(t, acc.UserInfo.IsSSO())
 	require.Empty(t, acc.UserInfo.Email, "SA tokens carry no email")

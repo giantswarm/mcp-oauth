@@ -680,7 +680,7 @@ func TestAuthorizationURLOptions_Struct(t *testing.T) {
 	})
 }
 
-func TestUserInfo_IsOBO(t *testing.T) {
+func TestUserInfo_HasActor(t *testing.T) {
 	tests := []struct {
 		name     string
 		info     *UserInfo
@@ -698,6 +698,7 @@ func TestUserInfo_IsOBO(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.expected, tt.info.HasActor())
 			require.Equal(t, tt.expected, tt.info.IsOBO())
 		})
 	}

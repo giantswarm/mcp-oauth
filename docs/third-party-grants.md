@@ -74,8 +74,8 @@ grants, err := runtime.RegisterThirdPartyGrants(mux, oauthconfig.ThirdPartyGrant
 `runtime.UserGrant(grants, "github")` is the authenticated user's grant. The
 string is the local registration name. `Token(ctx)` returns the user's access
 token and `TokenRejected(ctx, accessToken)` answers the third party refusing it.
-Both refuse a request without a validated user (`thirdparty.ErrUnverifiedCaller`)
-and an agent acting for one (`thirdparty.ErrDelegatedCaller`).
+Both refuse a request without a validated user (`thirdparty.ErrNoUser`)
+and an agent acting for one (`thirdparty.ErrActorRefused`).
 `runtime.UserGrantKey(ctx, "github")` resolves the key alone.
 A GitLab instance, self-managed or gitlab.com, is a client of its own. Register
 an application there with the `read_api` scope and the registration's redirection

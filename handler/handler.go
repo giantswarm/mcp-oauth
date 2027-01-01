@@ -136,12 +136,13 @@ func (h *Handler) recordRateLimitReject(ctx context.Context, span trace.Span, en
 
 // OAuthRoutesOptions controls the bundle registered by [Handler.RegisterOAuthRoutes].
 type OAuthRoutesOptions struct {
-	// MCPPath is forwarded to RegisterProtectedResourceMetadataRoutes for
-	// backward compatibility with single-path consumers. Kept because a few
-	// examples still pass it, but prefer configuring
-	// [Config.ResourceMetadataByPath] instead — when that map is non-empty,
-	// MCPPath is ignored (with a single warn log at registration time so the
-	// conflict is visible).
+	// MCPPath also serves the main resource's metadata at the well-known path
+	// of MCPPath.
+	//
+	// Deprecated: describe the path as a protected resource of its own, with
+	// oauthconfig.Settings.ProtectedPaths or [Config.ResourceMetadataByPath].
+	// Its metadata then names the path's URL as the resource (RFC 9728
+	// section 3.3), which clients send as the resource parameter (RFC 8707).
 	MCPPath string
 
 	// IncludeMetadata controls whether the two discovery bundles
@@ -182,7 +183,6 @@ type OAuthRoutesOptions struct {
 // block every consumer writes today:
 //
 //	handler.RegisterOAuthRoutes(mux, oauth.OAuthRoutesOptions{
-//	    MCPPath:         "/mcp",
 //	    IncludeMetadata: true,
 //	})
 func (h *Handler) RegisterOAuthRoutes(mux *http.ServeMux, opts OAuthRoutesOptions) {

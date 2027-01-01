@@ -183,7 +183,7 @@ const (
 	// server, so it must be impersonated or exchanged rather than passed
 	// through. Use UserInfo.Issuer to identify the originating issuer. When the
 	// token carries an RFC 8693 §4.1 act claim it is a delegated identity
-	// (on-behalf-of); IsOBO() reports that case.
+	// (on-behalf-of); HasActor reports that case.
 	TokenSourceTrustedIssuer TokenSource = "trusted-issuer"
 )
 
@@ -333,9 +333,14 @@ func (u *UserInfo) IsExternalIssuer() bool {
 	return u != nil && u.TokenSource == TokenSourceTrustedIssuer
 }
 
-// IsOBO reports whether the validated identity carries an RFC 8693 actor.
+// HasActor reports whether the validated identity carries an RFC 8693 actor.
 // UserInfo.ID is the subject; ActorChain and the actor fields describe the
 // acting party independently of the token's authentication source.
-func (u *UserInfo) IsOBO() bool {
+func (u *UserInfo) HasActor() bool {
 	return u != nil && (len(u.ActorChain) != 0 || u.ActorIssuer != "" || u.ActorSubject != "")
 }
+
+// IsOBO is [UserInfo.HasActor].
+//
+// Deprecated: Use [UserInfo.HasActor].
+func (u *UserInfo) IsOBO() bool { return u.HasActor() }
